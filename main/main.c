@@ -78,7 +78,7 @@ void app_main(void)
         oe_preload == ESP_OK && oe_config == ESP_OK && oe_retain == ESP_OK;
 
     ESP_LOGI(TAG, "HoneyComb V%s", esp_app_get_description()->version);
-    ESP_LOGI(TAG, "M02.A/B FOUNDATION");
+    ESP_LOGI(TAG, "M02.C.1 FOUNDATION");
     report_inactive_command("Gate", HC_GPIO_MOSFET_GATE, "LOW",
                             gate_preload, gate_config, gate_retain);
     report_inactive_command("/OE", HC_GPIO_LEVEL_SHIFTER_OE, "HIGH",
@@ -87,7 +87,7 @@ void app_main(void)
                   "Render/SPI-DMA, Input, Monitor, ESP-NOW");
     ESP_LOGW(TAG, "LED activation prohibited; GPIO19 transport not initialized");
     if (gpio_commands_ok) {
-        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting M02.C foundation");
+        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting M02.C.1 foundation");
     } else {
         ESP_LOGE(TAG, "FOUNDATION_ONLY / GPIO_INIT_FAILED; electrical state unknown");
     }

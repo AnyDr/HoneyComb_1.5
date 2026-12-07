@@ -15,37 +15,58 @@
 #include "system_monitor_config.h"
 #include "task_config.h"
 
-#define HC_ACK_SAFETY (1U << HC_TASK_SAFETY)
-#define HC_ACK_CONTROL (1U << HC_TASK_CONTROL)
-#define HC_ACK_TELEMETRY (1U << HC_TASK_TELEMETRY)
-#define HC_ACK_INPUT (1U << HC_TASK_INPUT)
-#define HC_ACK_MONITOR (1U << HC_TASK_MONITOR)
-#define HC_ACK_RENDER (1U << HC_TASK_RENDER)
-
-#define HC_OP_SAFETY (1U << (6U + HC_TASK_SAFETY))
-#define HC_OP_CONTROL (1U << (6U + HC_TASK_CONTROL))
-#define HC_OP_TELEMETRY (1U << (6U + HC_TASK_TELEMETRY))
-#define HC_OP_INPUT (1U << (6U + HC_TASK_INPUT))
-#define HC_OP_MONITOR (1U << (6U + HC_TASK_MONITOR))
-#define HC_OP_RENDER (1U << (6U + HC_TASK_RENDER))
-
+#define HC_ACK_BIT(id) (1U << (id))
+#define HC_PREPARED_BIT(id) (1U << (6U + (id)))
 #define HC_STARTUP_RELEASE_BIT (1U << 12)
 #define HC_STARTUP_ABORT_BIT (1U << 13)
+#define HC_STARTUP_PREPARE_BIT (1U << 14)
+#define HC_MONITOR_PREPARE_BIT (1U << 15)
+#define HC_MONITOR_RELEASE_BIT (1U << 16)
 #define HC_STARTUP_ACK_TIMEOUT_MS 1000U
-#define HC_STARTUP_OPERATION_TIMEOUT_MS 5000U
+#define HC_STARTUP_PREPARE_TIMEOUT_MS 5000U
+
+_Static_assert(HC_TASK_COUNT == 6, "Startup event bit layout assumes six tasks");
+_Static_assert(sizeof(EventBits_t) >= 4, "Startup requires 24 usable event bits");
 
 static const char *const TAG = "HC_BOOT";
 static EventGroupHandle_t s_startup_events;
 
 bool hc_bootstrap_acknowledge_task(hc_task_id_t id)
 {
-    if (s_startup_events == NULL || id >= HC_TASK_COUNT) {
+    if (s_startup_events == NULL || (unsigned)id >= HC_TASK_COUNT) {
         return false;
     }
-    if (xEventGroupSetBits(s_startup_events, (1U << id)) == 0) {
-        return false;
-    }
+    xEventGroupSetBits(s_startup_events, HC_ACK_BIT(id));
     return true;
+}
+
+bool hc_bootstrap_wait_prepare(hc_task_id_t id)
+{
+    if (s_startup_events == NULL || (unsigned)id >= HC_TASK_COUNT) {
+        return false;
+    }
+    EventBits_t bits = xEventGroupWaitBits(s_startup_events,
+        HC_STARTUP_PREPARE_BIT | HC_STARTUP_ABORT_BIT,
+        pdFALSE, pdFALSE, portMAX_DELAY);
+    return (bits & HC_STARTUP_PREPARE_BIT) != 0 &&
+           (bits & HC_STARTUP_ABORT_BIT) == 0 &&
+           (id != HC_TASK_MONITOR || (bits & HC_MONITOR_PREPARE_BIT) != 0);
+}
+
+bool hc_bootstrap_mark_prepared(hc_task_id_t id)
+{
+    if (s_startup_events == NULL || !hc_tasks_mark_prepared(id)) {
+        return false;
+    }
+    xEventGroupSetBits(s_startup_events, HC_PREPARED_BIT(id));
+    return true;
+}
+
+static EventBits_t wait_terminal_bits(void)
+{
+    return xEventGroupWaitBits(s_startup_events,
+        HC_STARTUP_RELEASE_BIT | HC_STARTUP_ABORT_BIT,
+        pdFALSE, pdFALSE, portMAX_DELAY);
 }
 
 bool hc_bootstrap_wait_terminal(bool *release_received)
@@ -53,35 +74,26 @@ bool hc_bootstrap_wait_terminal(bool *release_received)
     if (release_received == NULL || s_startup_events == NULL) {
         return false;
     }
-    EventBits_t bits = xEventGroupWaitBits(
-        s_startup_events,
-        HC_STARTUP_RELEASE_BIT | HC_STARTUP_ABORT_BIT,
-        pdFALSE,
-        pdFALSE,
-        portMAX_DELAY);
-    if ((bits & HC_STARTUP_RELEASE_BIT) != 0 &&
-        (bits & HC_STARTUP_ABORT_BIT) == 0) {
-        *release_received = true;
-        return true;
+    EventBits_t bits = wait_terminal_bits();
+    *release_received = (bits & HC_STARTUP_RELEASE_BIT) != 0 &&
+                        (bits & HC_STARTUP_ABORT_BIT) == 0;
+    return *release_received || (bits & HC_STARTUP_ABORT_BIT) != 0;
+}
+
+bool hc_bootstrap_wait_task_release(hc_task_id_t id)
+{
+    if (s_startup_events == NULL || (unsigned)id >= HC_TASK_COUNT) {
+        return false;
     }
-    if ((bits & HC_STARTUP_ABORT_BIT) != 0 &&
-        (bits & HC_STARTUP_RELEASE_BIT) == 0) {
-        *release_received = false;
-        return true;
-    }
-    return false;
+    EventBits_t bits = wait_terminal_bits();
+    return (bits & HC_STARTUP_RELEASE_BIT) != 0 &&
+           (bits & HC_STARTUP_ABORT_BIT) == 0 &&
+           (id != HC_TASK_MONITOR || (bits & HC_MONITOR_RELEASE_BIT) != 0);
 }
 
 bool hc_bootstrap_mark_operation(hc_task_id_t id)
 {
-    if (s_startup_events == NULL || id >= HC_TASK_COUNT) {
-        return false;
-    }
-    if (!hc_tasks_mark_operational(id)) {
-        return false;
-    }
-    xEventGroupSetBits(s_startup_events, (1U << (6U + id)));
-    return true;
+    return hc_tasks_mark_operational(id);
 }
 
 static TaskFunction_t task_entry(hc_task_id_t id)
@@ -104,16 +116,9 @@ static bool create_task(hc_task_id_t id)
     if (config == NULL || entry == NULL) {
         return false;
     }
-
     TaskHandle_t handle = NULL;
-    BaseType_t result = xTaskCreatePinnedToCore(
-        entry,
-        config->name,
-        config->stack_bytes,
-        NULL,
-        config->priority,
-        &handle,
-        config->core);
+    BaseType_t result = xTaskCreatePinnedToCore(entry, config->name,
+        config->stack_bytes, NULL, config->priority, &handle, config->core);
     if (result != pdPASS || handle == NULL) {
         hc_tasks_mark_created(id, NULL);
         ESP_LOGE(TAG, "HC_TASK: %s creation FAILED", config->name);
@@ -121,45 +126,52 @@ static bool create_task(hc_task_id_t id)
     }
     hc_tasks_mark_created(id, handle);
     ESP_LOGI(TAG, "HC_TASK: %s CREATED core=%u priority=%u stack=%u",
-             config->name,
-             (unsigned)config->core,
-             (unsigned)config->priority,
+             config->name, (unsigned)config->core, (unsigned)config->priority,
              (unsigned)config->stack_bytes);
     return true;
 }
 
-static void abort_created_tasks(void)
+static bool publish_startup_status(hc_subsystem_status_t foundation,
+                                   hc_subsystem_status_t monitor)
 {
-    xEventGroupSetBits(s_startup_events, HC_STARTUP_ABORT_BIT);
-    for (hc_task_id_t id = HC_TASK_SAFETY; id < HC_TASK_COUNT; id++) {
-        hc_task_registry_entry_t entry;
-        if (hc_tasks_get_entry(id, &entry) &&
-            entry.creation_succeeded && entry.handle != NULL) {
-            hc_tasks_mark_aborted(id);
-            vTaskSuspend(entry.handle);
-        }
-    }
+    const hc_system_snapshot_t system = {
+        .timestamp_us = esp_timer_get_time(),
+        .foundation_revision = 1,
+        .led_activation_allowed = false,
+        .gpio_inactive_commands_confirmed = true,
+        .monitor_status = monitor,
+        .foundation_status = foundation,
+    };
+    return hc_snapshots_publish_system(&system);
 }
 
-static void suspend_optional_monitor(void)
+static bool abort_created_tasks(const char *reason, hc_subsystem_status_t monitor)
 {
-    hc_task_registry_entry_t monitor;
-    if (hc_tasks_get_entry(HC_TASK_MONITOR, &monitor) &&
-        monitor.creation_succeeded && monitor.handle != NULL) {
-        hc_tasks_mark_optional_failed(HC_TASK_MONITOR);
-        vTaskSuspend(monitor.handle);
+    /* Only bootstrap decides RELEASE or ABORT, exactly once. No external
+     * suspend/delete: tasks park themselves without holding any lock. */
+    for (hc_task_id_t id = HC_TASK_SAFETY; id < HC_TASK_COUNT; id++) {
+        hc_task_registry_entry_t entry;
+        if (hc_tasks_get_entry(id, &entry) && entry.creation_succeeded) {
+            hc_tasks_mark_aborted(id);
+        }
     }
+    if (monitor == HC_SUBSYSTEM_UNIMPLEMENTED) {
+        monitor = HC_SUBSYSTEM_NOT_INITIALIZED;
+    }
+    (void)publish_startup_status(HC_SUBSYSTEM_FAILED, monitor);
+    xEventGroupSetBits(s_startup_events, HC_STARTUP_ABORT_BIT);
+    ESP_LOGE(TAG, "FOUNDATION startup FAILED: %s", reason);
+    ESP_LOGW(TAG, "LED activation prohibited; STANDBY / FOUNDATION_FAILED");
+    return false;
 }
 
 bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
 {
-    ESP_LOGI(TAG, "M02.C FOUNDATION");
-
+    ESP_LOGI(TAG, "M02.C.1 FOUNDATION");
     if (!gpio_inactive_commands_ok) {
         ESP_LOGE(TAG, "FOUNDATION startup aborted: inactive GPIO initialization failed");
         return false;
     }
-
     if (!hc_tasks_init()) {
         ESP_LOGE(TAG, "FOUNDATION startup aborted: Task Registry resource FAILED");
         return false;
@@ -174,112 +186,90 @@ bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
     }
     if (!hc_emergency_init()) {
         ESP_LOGE(TAG, "FOUNDATION startup aborted: emergency channel FAILED");
+        (void)publish_startup_status(HC_SUBSYSTEM_FAILED, HC_SUBSYSTEM_NOT_INITIALIZED);
         return false;
     }
-
     s_startup_events = xEventGroupCreate();
     if (s_startup_events == NULL) {
         ESP_LOGE(TAG, "FOUNDATION startup aborted: startup event group FAILED");
+        (void)publish_startup_status(HC_SUBSYSTEM_FAILED, HC_SUBSYSTEM_NOT_INITIALIZED);
         return false;
     }
 
     const hc_task_id_t mandatory_ids[] = {
-        HC_TASK_SAFETY,
-        HC_TASK_CONTROL,
-        HC_TASK_TELEMETRY,
-        HC_TASK_INPUT,
-        HC_TASK_RENDER,
+        HC_TASK_SAFETY, HC_TASK_CONTROL, HC_TASK_TELEMETRY,
+        HC_TASK_INPUT, HC_TASK_RENDER,
     };
-    for (UBaseType_t i = 0; i < sizeof(mandatory_ids) / sizeof(mandatory_ids[0]); i++) {
-        if (!create_task(mandatory_ids[i])) {
-            abort_created_tasks();
-            ESP_LOGE(TAG, "FOUNDATION startup FAILED");
-            ESP_LOGW(TAG, "LED activation prohibited; STANDBY / FOUNDATION_FAILED");
-            return false;
+    hc_subsystem_status_t monitor_status = HC_SYS_MONITOR_ENABLED ?
+        HC_SUBSYSTEM_NOT_INITIALIZED : HC_SUBSYSTEM_DISABLED;
+    if (!HC_SYS_MONITOR_ENABLED) {
+        hc_tasks_mark_optional_status(HC_TASK_MONITOR, HC_SUBSYSTEM_DISABLED);
+    }
+    EventBits_t mandatory_ack = 0;
+    EventBits_t mandatory_prepared = 0;
+    for (unsigned i = 0; i < sizeof(mandatory_ids) / sizeof(mandatory_ids[0]); ++i) {
+        const hc_task_id_t id = mandatory_ids[i];
+        if (!create_task(id)) {
+            return abort_created_tasks("mandatory task creation", monitor_status);
         }
+        mandatory_ack |= HC_ACK_BIT(id);
+        mandatory_prepared |= HC_PREPARED_BIT(id);
     }
 
-    bool monitor_created = false;
-    if (HC_SYS_MONITOR_ENABLED != 0) {
-        monitor_created = create_task(HC_TASK_MONITOR);
-        if (!monitor_created) {
+    bool monitor_allowed = false;
+    if (HC_SYS_MONITOR_ENABLED) {
+        monitor_allowed = create_task(HC_TASK_MONITOR);
+        if (!monitor_allowed) {
             hc_tasks_mark_optional_failed(HC_TASK_MONITOR);
-            ESP_LOGW(TAG, "HC_TASK: HC_Monitor optional task creation FAILED");
+            monitor_status = HC_SUBSYSTEM_FAILED;
+            ESP_LOGW(TAG, "HC_TASK: HC_Monitor optional creation FAILED");
+        } else {
+            monitor_status = HC_SUBSYSTEM_UNIMPLEMENTED;
         }
     } else {
-        hc_tasks_mark_optional_failed(HC_TASK_MONITOR);
         ESP_LOGI(TAG, "HC_TASK: HC_Monitor omitted by configuration");
     }
 
-    const EventBits_t mandatory_ack_mask =
-        HC_ACK_SAFETY | HC_ACK_CONTROL | HC_ACK_TELEMETRY |
-        HC_ACK_INPUT | HC_ACK_RENDER;
-    EventBits_t desired_ack_mask = mandatory_ack_mask;
-    if (monitor_created) {
-        desired_ack_mask |= HC_ACK_MONITOR;
+    EventBits_t desired_ack = mandatory_ack |
+        (monitor_allowed ? HC_ACK_BIT(HC_TASK_MONITOR) : 0U);
+    EventBits_t ack = xEventGroupWaitBits(s_startup_events, desired_ack,
+        pdFALSE, pdTRUE, pdMS_TO_TICKS(HC_STARTUP_ACK_TIMEOUT_MS));
+    if (monitor_allowed && (ack & HC_ACK_BIT(HC_TASK_MONITOR)) == 0) {
+        monitor_allowed = false;
+        monitor_status = HC_SUBSYSTEM_TIMEOUT;
+        hc_tasks_mark_optional_status(HC_TASK_MONITOR, monitor_status);
+        ESP_LOGW(TAG, "HC_TASK: HC_Monitor ACK timeout; excluded");
+    }
+    if ((ack & mandatory_ack) != mandatory_ack) {
+        return abort_created_tasks("mandatory ACK timeout", monitor_status);
     }
 
-    EventBits_t ack = xEventGroupWaitBits(
-        s_startup_events,
-        desired_ack_mask,
-        pdFALSE,
-        pdTRUE,
-        pdMS_TO_TICKS(HC_STARTUP_ACK_TIMEOUT_MS));
-    if ((ack & mandatory_ack_mask) != mandatory_ack_mask) {
-        abort_created_tasks();
-        ESP_LOGE(TAG, "FOUNDATION startup ACK timeout");
-        ESP_LOGW(TAG, "LED activation prohibited; STANDBY / FOUNDATION_FAILED");
-        return false;
+    /* PREPARE is not RELEASE. All tasks remain behind the terminal gate. */
+    xEventGroupSetBits(s_startup_events, HC_STARTUP_PREPARE_BIT |
+        (monitor_allowed ? HC_MONITOR_PREPARE_BIT : 0U));
+    EventBits_t desired_prepared = mandatory_prepared |
+        (monitor_allowed ? HC_PREPARED_BIT(HC_TASK_MONITOR) : 0U);
+    EventBits_t prepared = xEventGroupWaitBits(s_startup_events, desired_prepared,
+        pdFALSE, pdTRUE, pdMS_TO_TICKS(HC_STARTUP_PREPARE_TIMEOUT_MS));
+    if (monitor_allowed && (prepared & HC_PREPARED_BIT(HC_TASK_MONITOR)) == 0) {
+        monitor_allowed = false;
+        monitor_status = HC_SUBSYSTEM_TIMEOUT;
+        hc_tasks_mark_optional_status(HC_TASK_MONITOR, monitor_status);
+        ESP_LOGW(TAG, "HC_TASK: HC_Monitor PREPARE timeout; excluded");
+    }
+    if ((prepared & mandatory_prepared) != mandatory_prepared) {
+        return abort_created_tasks("mandatory PREPARE timeout", monitor_status);
     }
 
-    if (monitor_created && (ack & HC_ACK_MONITOR) == 0) {
-        suspend_optional_monitor();
-        ESP_LOGW(TAG, "HC_TASK: HC_Monitor startup ACK timeout; optional task suspended");
+    /* Bootstrap publishes the final startup decision before handing System
+     * Snapshot ownership to the future Monitor. READY here means the barrier
+     * passed, not functional readiness nor measured post-release execution. */
+    if (!publish_startup_status(HC_SUBSYSTEM_READY, monitor_status)) {
+        return abort_created_tasks("system snapshot publication", monitor_status);
     }
-
-    xEventGroupSetBits(s_startup_events, HC_STARTUP_RELEASE_BIT);
-    ESP_LOGI(TAG, "HC_BOOT: startup release granted");
-
-    const EventBits_t mandatory_op_mask =
-        HC_OP_SAFETY | HC_OP_CONTROL | HC_OP_TELEMETRY |
-        HC_OP_INPUT | HC_OP_RENDER;
-    EventBits_t operation = xEventGroupWaitBits(
-        s_startup_events,
-        mandatory_op_mask,
-        pdFALSE,
-        pdTRUE,
-        pdMS_TO_TICKS(HC_STARTUP_OPERATION_TIMEOUT_MS));
-
-    if ((operation & mandatory_op_mask) != mandatory_op_mask) {
-        for (hc_task_id_t id = HC_TASK_SAFETY; id < HC_TASK_COUNT; id++) {
-            if (id == HC_TASK_MONITOR) {
-                continue;
-            }
-            hc_task_registry_entry_t entry;
-            if (hc_tasks_get_entry(id, &entry) &&
-                entry.creation_succeeded && !entry.operational &&
-                entry.handle != NULL) {
-                hc_tasks_mark_aborted(id);
-                vTaskSuspend(entry.handle);
-            }
-        }
-        ESP_LOGE(TAG, "FOUNDATION operation acknowledgement timeout");
-        ESP_LOGW(TAG, "LED activation prohibited; STANDBY / FOUNDATION_FAILED");
-        return false;
-    }
-
-    hc_system_snapshot_t system = {
-        .timestamp_us = esp_timer_get_time(),
-        .foundation_revision = 1,
-        .led_activation_allowed = false,
-        .gpio_inactive_commands_confirmed = true,
-        .monitor_status = monitor_created ? HC_SUBSYSTEM_READY :
-                                           HC_SUBSYSTEM_NOT_INITIALIZED,
-        .foundation_status = HC_SUBSYSTEM_READY,
-    };
-    hc_snapshots_publish_system(&system);
-
-    ESP_LOGI(TAG, "Foundation startup complete");
+    xEventGroupSetBits(s_startup_events, HC_STARTUP_RELEASE_BIT |
+        (monitor_allowed ? HC_MONITOR_RELEASE_BIT : 0U));
+    ESP_LOGI(TAG, "Foundation startup barrier passed; RELEASE granted");
     ESP_LOGW(TAG, "Functional subsystems not implemented");
     ESP_LOGW(TAG, "LED activation prohibited");
     ESP_LOGI(TAG, "STANDBY / FOUNDATION_ONLY");

@@ -24,7 +24,11 @@ typedef enum {
     HC_STARTUP_RELEASED,
     HC_STARTUP_OPERATIONAL,
     HC_STARTUP_ABORTED,
-    HC_STARTUP_OPTIONAL_FAILED
+    HC_STARTUP_OPTIONAL_FAILED,
+    HC_STARTUP_PREPARED,
+    HC_STARTUP_DISABLED,
+    HC_STARTUP_TIMEOUT,
+    HC_STARTUP_CREATION_FAILED
 } hc_startup_status_t;
 
 typedef enum {
@@ -34,8 +38,16 @@ typedef enum {
     HC_SUBSYSTEM_READY,
     HC_SUBSYSTEM_DEGRADED,
     HC_SUBSYSTEM_FAILED,
-    HC_SUBSYSTEM_TIMEOUT
+    HC_SUBSYSTEM_TIMEOUT,
+    HC_SUBSYSTEM_DISABLED
 } hc_subsystem_status_t;
+
+/* Index 0 is reserved for foundation task notifications. Bits are wake-up
+ * hints; queues and the emergency latch remain authoritative. */
+#define HC_NOTIFY_INDEX           0U
+#define HC_NOTIFY_CONTROL_COMMAND (1U << 0)
+#define HC_NOTIFY_CONTROL_EMERGENCY (1U << 1)
+#define HC_NOTIFY_RENDER_STATE    (1U << 2)
 
 typedef enum {
     HC_COMMAND_SOURCE_EC11 = 0,

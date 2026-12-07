@@ -3,7 +3,6 @@
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "freertos/queue.h"
 
 #include "hc_bootstrap.h"
 #include "hc_commands.h"
@@ -11,138 +10,128 @@
 #include "hc_snapshots.h"
 #include "hc_tasks.h"
 
-#define HC_CONTROL_COMMAND_BIT (1U << 0)
-#define HC_CONTROL_EMERGENCY_BIT (1U << 1)
-
 static const char *const TAG = "HC_FOUNDATION";
+
+static void park_aborted(hc_task_id_t id)
+{
+    hc_tasks_mark_aborted(id);
+    /* All locks have been released. Only suspend self; even an accidental
+     * resume cannot enter normal operation. Resources retained until reboot. */
+    for (;;) {
+        vTaskSuspend(NULL);
+    }
+}
 
 static bool acknowledge_release(hc_task_id_t id)
 {
-    if (!hc_bootstrap_acknowledge_task(id)) {
-        return false;
+    return hc_tasks_mark_entry_started(id) &&
+           hc_bootstrap_acknowledge_task(id) &&
+           hc_bootstrap_wait_prepare(id) &&
+           hc_bootstrap_mark_prepared(id) &&
+           hc_bootstrap_wait_task_release(id) &&
+           hc_bootstrap_mark_operation(id);
+}
+
+static void wait_notification(void)
+{
+    uint32_t notification = 0;
+    /* Do not clear bits on entry. An event arriving before this wait is
+     * pending. Clear observed bits on exit; authoritative state is rechecked. */
+    (void)xTaskNotifyWaitIndexed(HC_NOTIFY_INDEX, 0U, UINT32_MAX,
+                                 &notification, portMAX_DELAY);
+}
+
+static void idle_foundation(hc_task_id_t id)
+{
+    if (!acknowledge_release(id)) {
+        park_aborted(id);
     }
-    bool released = false;
-    if (!hc_bootstrap_wait_terminal(&released)) {
-        hc_tasks_mark_aborted(id);
-        vTaskSuspend(NULL);
-        return false;
+    for (;;) {
+        wait_notification();
     }
-    if (!released) {
-        hc_tasks_mark_aborted(id);
-        vTaskSuspend(NULL);
-        return false;
-    }
-    return hc_bootstrap_mark_operation(id);
 }
 
 void hc_task_safety_entry(void *parameters)
 {
-    hc_task_id_t id = HC_TASK_SAFETY;
-    hc_tasks_mark_entry_started(id);
-    if (!acknowledge_release(id)) {
-        vTaskSuspend(NULL);
-    }
+    (void)parameters;
+    idle_foundation(HC_TASK_SAFETY);
+}
 
-    uint32_t notification = 0;
-    for (;;) {
-        xTaskNotifyWaitIndexed(0, UINT32_MAX, 0, &notification, portMAX_DELAY);
+static bool observe_emergency(uint32_t *handled_generation)
+{
+    hc_emergency_state_t emergency;
+    if (!hc_emergency_get(&emergency)) {
+        /* No functional Safety yet; unavailable state must not permit work. */
+        return true;
     }
+    if (emergency.latched && emergency.generation != *handled_generation) {
+        *handled_generation = emergency.generation;
+        /* Control observes only; Safety owns its snapshot. */
+        ESP_LOGW(TAG, "Emergency latch observed by HC_Control generation=%lu",
+                 (unsigned long)emergency.generation);
+    }
+    return emergency.latched;
 }
 
 void hc_task_control_entry(void *parameters)
 {
-    hc_task_id_t id = HC_TASK_CONTROL;
-    hc_tasks_mark_entry_started(id);
-    if (!acknowledge_release(id)) {
-        vTaskSuspend(NULL);
+    (void)parameters;
+    if (!acknowledge_release(HC_TASK_CONTROL)) {
+        park_aborted(HC_TASK_CONTROL);
     }
-
     uint32_t handled_emergency_generation = 0;
-    uint32_t notification = 0;
-
     for (;;) {
-        xTaskNotifyWaitIndexed(
-            0,
-            UINT32_MAX,
-            0,
-            &notification,
-            portMAX_DELAY);
-
-        hc_emergency_state_t emergency;
-        if (hc_emergency_get(&emergency) &&
-            emergency.latched &&
-            emergency.generation != handled_emergency_generation) {
-            handled_emergency_generation = emergency.generation;
-
-            hc_safety_snapshot_t safety = {
-                .timestamp_us = emergency.timestamp_us,
-                .revision = emergency.generation,
-                .emergency_latched = true,
-                .reason = emergency.reason,
-                .safety_status = HC_SUBSYSTEM_UNIMPLEMENTED,
-            };
-            hc_snapshots_publish_safety(&safety);
-            ESP_LOGW(TAG, "Emergency latch observed by HC_Control generation=%lu",
-                     (unsigned long)emergency.generation);
-        }
-
+        /* Initial check also handles an emergency published before startup. */
+        (void)observe_emergency(&handled_emergency_generation);
         hc_command_t command;
         while (hc_commands_receive(&command)) {
-            if (hc_emergency_get(&emergency) && emergency.latched) {
-                continue;
-            }
+            /* Check before each individual disposition, not just each batch. */
+            const bool blocked = observe_emergency(&handled_emergency_generation);
+            (void)hc_commands_record_completion(&command, blocked ?
+                HC_COMMAND_RESULT_SAFETY_BLOCKED : HC_COMMAND_RESULT_UNSUPPORTED);
         }
+        /* No latch-driven polling. A concurrent send/publish sets a pending
+         * notification after storing authoritative data, waking this wait. */
+        wait_notification();
     }
 }
 
 void hc_task_telemetry_entry(void *parameters)
 {
-    hc_task_id_t id = HC_TASK_TELEMETRY;
-    hc_tasks_mark_entry_started(id);
-    if (!acknowledge_release(id)) {
-        vTaskSuspend(NULL);
-    }
-    uint32_t notification = 0;
-    for (;;) {
-        xTaskNotifyWaitIndexed(0, UINT32_MAX, 0, &notification, portMAX_DELAY);
-    }
+    (void)parameters;
+    idle_foundation(HC_TASK_TELEMETRY);
 }
 
 void hc_task_input_entry(void *parameters)
 {
-    hc_task_id_t id = HC_TASK_INPUT;
-    hc_tasks_mark_entry_started(id);
-    if (!acknowledge_release(id)) {
-        vTaskSuspend(NULL);
-    }
-    uint32_t notification = 0;
-    for (;;) {
-        xTaskNotifyWaitIndexed(0, UINT32_MAX, 0, &notification, portMAX_DELAY);
-    }
+    (void)parameters;
+    idle_foundation(HC_TASK_INPUT);
 }
 
 void hc_task_monitor_entry(void *parameters)
 {
-    hc_task_id_t id = HC_TASK_MONITOR;
-    hc_tasks_mark_entry_started(id);
-    if (!acknowledge_release(id)) {
-        vTaskSuspend(NULL);
-    }
-    uint32_t notification = 0;
-    for (;;) {
-        xTaskNotifyWaitIndexed(0, UINT32_MAX, 0, &notification, portMAX_DELAY);
-    }
+    (void)parameters;
+    idle_foundation(HC_TASK_MONITOR);
 }
 
 void hc_task_render_entry(void *parameters)
 {
-    hc_task_id_t id = HC_TASK_RENDER;
-    hc_tasks_mark_entry_started(id);
-    if (!acknowledge_release(id)) {
-        vTaskSuspend(NULL);
+    (void)parameters;
+    if (!acknowledge_release(HC_TASK_RENDER)) {
+        park_aborted(HC_TASK_RENDER);
     }
-    uint32_t notification = 0;
+    bool seen = false;
+    uint32_t last_revision = 0;
     for (;;) {
-        xTaskNotifyWaitIndexed(0, UINT32_MAX, 0, &notification, portMAX_DELAY);
+        /* Peek does not consume the shared latest state. First pass observes
+         * the bootstrap state, then only notifications trigger new reads. */
+        hc_render_state_t state;
+        if (hc_snapshots_peek_render(&state) && state.valid &&
+            (!seen || state.revision != last_revision)) {
+            seen = true;
+            last_revision = state.revision;
+            hc_tasks_record_render_revision(last_revision);
+        }
+        wait_notification();
     }
 }

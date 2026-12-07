@@ -4,7 +4,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
-#include <string.h>
 
 #include "resource_config.h"
 #include "hc_tasks.h"
@@ -63,8 +62,7 @@ bool hc_snapshots_init(void)
         .renderer_status = HC_SUBSYSTEM_UNIMPLEMENTED,
         .transport_status = HC_SUBSYSTEM_NOT_INITIALIZED,
     };
-    xQueueOverwrite(s_render_mailbox, &render);
-    return true;
+    return xQueueOverwrite(s_render_mailbox, &render) == pdPASS;
 }
 
 bool hc_snapshots_publish_control(const hc_control_state_t *snapshot)
@@ -94,14 +92,15 @@ bool hc_snapshots_publish_render(const hc_render_state_t *snapshot)
     if (snapshot == NULL || s_render_mailbox == NULL) {
         return false;
     }
-    if (xQueueOverwrite(s_render_mailbox, snapshot) != pdPASS) {
+    /* M02.C.1 has no transport and must never grant TX permission. */
+    hc_render_state_t safe = *snapshot;
+    safe.tx_permission = false;
+    if (xQueueOverwrite(s_render_mailbox, &safe) != pdPASS) {
         return false;
     }
-    hc_task_registry_entry_t render;
-    if (hc_tasks_get_entry(HC_TASK_RENDER, &render) &&
-        render.creation_succeeded && render.operational &&
-        render.handle != NULL) {
-        xTaskNotify(render.handle, (1U << 2), eSetBits);
+    TaskHandle_t render = hc_tasks_get_notification_handle(HC_TASK_RENDER);
+    if (render != NULL) {
+        xTaskNotifyIndexed(render, HC_NOTIFY_INDEX, HC_NOTIFY_RENDER_STATE, eSetBits);
     }
     return true;
 }
@@ -170,6 +169,7 @@ bool hc_snapshots_publish_system(const hc_system_snapshot_t *snapshot)
         return false;
     }
     s_system = *snapshot;
+    s_system.led_activation_allowed = false; /* Foundation-only invariant. */
     xSemaphoreGive(s_snapshot_mutex);
     return true;
 }
