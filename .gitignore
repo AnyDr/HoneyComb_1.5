@@ -1,0 +1,36 @@
+# Standard generated build directories and root build artifacts.
+/build/
+/build-*/
+/build_*/
+/*.elf
+/*.bin
+/*.map
+/compile_commands.json
+
+# Generated root SDK config. Reproducible defaults remain versioned.
+# Preserve matching effective sdkconfig under verification/qualified/ for
+# qualified builds; these root-only patterns do not ignore those snapshots.
+/sdkconfig
+/sdkconfig.old
+
+# Local editor/machine settings.
+/.vscode/
+/.idea/
+/*.code-workspace
+
+# Local diagnostic captures (qualified verification resources stay versioned).
+/logs/
+/*.log
+/monitor*.txt
+
+# Temporary/cache files.
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+__pycache__/
+*.pyc
+.cache/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,97 @@
+#include <stdbool.h>
+#include "driver/gpio.h"
+#include "esp_app_desc.h"
+#include "esp_err.h"
+#include "esp_log.h"
+#include "board_config.h"
+#include "task_config.h"
+#include "resource_config.h"
+#include "led_transport_config.h"
+#include "system_monitor_config.h"
+
+static const char *const TAG = "HC_BOOT";
+
+static void report_inactive_command(const char *signal, int pin, const char *level,
+                                    esp_err_t preload, esp_err_t output,
+                                    esp_err_t retain)
+{
+    if (preload == ESP_OK && output == ESP_OK && retain == ESP_OK) {
+        ESP_LOGI(TAG, "%s=%s commanded on GPIO%d (not electrically verified)",
+                 signal, level, pin);
+    } else {
+        ESP_LOGE(TAG, "%s GPIO%d initialization FAILED: preload=%s output=%s retain=%s",
+                 signal, pin, esp_err_to_name(preload),
+                 preload == ESP_OK ? esp_err_to_name(output) : "SKIPPED",
+                 esp_err_to_name(retain));
+    }
+}
+
+void app_main(void)
+{
+    /* Earliest application operations: preload both inactive output latches.
+     * In ESP-IDF 5.5.1 gpio_set_level() writes the latch without enabling output;
+     * gpio_config() enables output without replacing that latched value.
+     * ROM/reset/bootloader electrical behavior is outside this guarantee.
+     */
+    const esp_err_t gate_preload = gpio_set_level(HC_GPIO_MOSFET_GATE,
+                                                 HC_MOSFET_INACTIVE_LEVEL);
+    const esp_err_t oe_preload = gpio_set_level(HC_GPIO_LEVEL_SHIFTER_OE,
+                                               HC_LEVEL_SHIFTER_INACTIVE_LEVEL);
+
+    const gpio_config_t gate_output = {
+        .pin_bit_mask = HC_GPIO_BIT(HC_GPIO_MOSFET_GATE),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    const gpio_config_t oe_output = {
+        .pin_bit_mask = HC_GPIO_BIT(HC_GPIO_LEVEL_SHIFTER_OE),
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+
+    /* Handle each signal independently. If its preload failed, do not enable
+     * its output driver with an unknown latch. Still attempt the other signal.
+     */
+    esp_err_t gate_config = ESP_ERR_INVALID_STATE;
+    esp_err_t oe_config = ESP_ERR_INVALID_STATE;
+    if (gate_preload == ESP_OK) {
+        gate_config = gpio_config(&gate_output);
+    }
+    if (oe_preload == ESP_OK) {
+        oe_config = gpio_config(&oe_output);
+    }
+
+    /* Best effort to retain BOTH inactive commands, including failure paths.
+     * No first-error abort, active level, output toggle or automatic retry loop.
+     */
+    const esp_err_t gate_retain = gpio_set_level(HC_GPIO_MOSFET_GATE,
+                                                HC_MOSFET_INACTIVE_LEVEL);
+    const esp_err_t oe_retain = gpio_set_level(HC_GPIO_LEVEL_SHIFTER_OE,
+                                              HC_LEVEL_SHIFTER_INACTIVE_LEVEL);
+    const bool gpio_commands_ok =
+        gate_preload == ESP_OK && gate_config == ESP_OK && gate_retain == ESP_OK &&
+        oe_preload == ESP_OK && oe_config == ESP_OK && oe_retain == ESP_OK;
+
+    ESP_LOGI(TAG, "HoneyComb V%s", esp_app_get_description()->version);
+    ESP_LOGI(TAG, "M02.A/B FOUNDATION");
+    report_inactive_command("Gate", HC_GPIO_MOSFET_GATE, "LOW",
+                            gate_preload, gate_config, gate_retain);
+    report_inactive_command("/OE", HC_GPIO_LEVEL_SHIFTER_OE, "HIGH",
+                            oe_preload, oe_config, oe_retain);
+    ESP_LOGW(TAG, "Functional subsystems not implemented: Control, Safety, Telemetry, "
+                  "Render/SPI-DMA, Input, Monitor, ESP-NOW");
+    ESP_LOGW(TAG, "LED activation prohibited; GPIO19 transport not initialized");
+    if (gpio_commands_ok) {
+        ESP_LOGI(TAG, "STANDBY / FOUNDATION_ONLY");
+    } else {
+        ESP_LOGE(TAG, "FOUNDATION_ONLY / GPIO_INIT_FAILED; electrical state unknown");
+    }
+
+    /* No TX-permission grant, transport initialization or LED start path exists.
+     * No application tasks/resources are created. app_main returns to the SDK.
+     */
+}
