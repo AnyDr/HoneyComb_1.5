@@ -8,6 +8,7 @@
 #include "resource_config.h"
 #include "led_transport_config.h"
 #include "system_monitor_config.h"
+#include "hc_bootstrap.h"
 
 static const char *const TAG = "HC_BOOT";
 
@@ -86,12 +87,16 @@ void app_main(void)
                   "Render/SPI-DMA, Input, Monitor, ESP-NOW");
     ESP_LOGW(TAG, "LED activation prohibited; GPIO19 transport not initialized");
     if (gpio_commands_ok) {
-        ESP_LOGI(TAG, "STANDBY / FOUNDATION_ONLY");
+        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting M02.C foundation");
     } else {
         ESP_LOGE(TAG, "FOUNDATION_ONLY / GPIO_INIT_FAILED; electrical state unknown");
     }
 
-    /* No TX-permission grant, transport initialization or LED start path exists.
-     * No application tasks/resources are created. app_main returns to the SDK.
-     */
+    if (!hc_bootstrap_start(gpio_commands_ok)) {
+        ESP_LOGE(TAG, "FOUNDATION_ONLY / STARTUP_FAILED");
+        ESP_LOGW(TAG, "LED activation prohibited");
+        return;
+    }
+
+    /* app_main returns after successful foundation initialization. */
 }

@@ -1,6 +1,13 @@
 idf_component_register(
-    SRCS "main.c"
-    INCLUDE_DIRS "." "config"
+    SRCS
+        "main.c"
+        "core/hc_tasks.c"
+        "core/hc_bootstrap.c"
+        "core/hc_commands.c"
+        "core/hc_snapshots.c"
+        "core/hc_emergency.c"
+        "core/hc_task_entries.c"
+    INCLUDE_DIRS "." "config" "core"
     # SPI dependency supplies SDK types/constants for configuration checks only.
-    PRIV_REQUIRES esp_driver_gpio esp_driver_spi esp_app_format log
+    PRIV_REQUIRES esp_driver_gpio esp_driver_spi esp_app_format esp_timer log
 )

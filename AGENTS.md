@@ -14,3 +14,8 @@
 - Do not commit, tag, add remotes or push without authorization. Preserve effective build metadata for qualified builds.
 - Report all modified files and verification results. Distinguish facts from assumptions; never claim an unperformed build, test or electrical check passed.
 - Stop at the approved milestone boundary. M02.C requires separate operator approval.
+
+M02.C implementation boundary:
+- Six application task entry points exist only as foundation placeholders.
+- Command FIFO, Render mailbox, snapshots and emergency latch are infrastructure only.
+- No functional driver, safety algorithm, LED activation or System Monitor collection belongs in M02.C.
