@@ -1,0 +1,2 @@
+"ID","Chapter","Load","Rail_V_nominal","Current_A_measured","Current_A_design","Power_W_design","Status","Notes"
+"MCU-PWR-01","01","Existing ESP32 controller","3.3","","","","OPEN","Controller-specific current and Wi-Fi peak not measured; no attribution of whole-system standby current; verify rail capacity and voltage dips."

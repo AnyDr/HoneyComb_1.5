@@ -6,7 +6,7 @@ English | [Русский](../ru/README.md) | [Project README](../../README.md)
 
 | Chapter | Status |
 |---|---|
-| 01 — Main Controller | IN PROGRESS; publication pending |
+| [01 — Main Controller](01_Main_Controller.md) | DESIGN APPROVED; qualification pending |
 
 Additional numbered chapters will be added after their scope and decisions are agreed. Do not create empty chapter placeholders.
 

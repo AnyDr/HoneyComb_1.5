@@ -1,0 +1,2 @@
+"ID","Chapter","Item","Manufacturer","Model","Quantity","Specification","Status","Evidence / Notes"
+"MCU-BOM-01","01","Existing controller assembly","Espressif (SoC)","ESP32-D0WD-V3 rev. 3.1","1","3.3 V logic; dual-core; external 4 MiB Flash","RETAINED; BOARD_REVISION_TBD","V1.0 boot baseline; exact assembly and Flash part pending hardware files"
