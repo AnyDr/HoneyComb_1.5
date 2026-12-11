@@ -109,7 +109,7 @@ Software cannot guarantee GPIO levels during ROM, bootloader, reset, brownout or
 
 System Monitor operates in ACTIVE and STANDBY. Its 5 s report covers CPU per core (idle-runtime delta; U64 ESP_TIMER), heap/DMA free, minimum and largest block, task status and stack high-water marks, queues, subsystem status, sensor validity/age, render/TX and network statistics, emergency status, timing, uptime and reset reason. Unavailable data and the first CPU sample are N/A, not zero. MCU die temperature is N/A; DS18B20 measures MOSFET temperature independently.
 
-Periodic UART logging is independent of collection/publication; boot reports and warnings/errors remain active when periodic output is disabled. Explicit Monitor disable omits collection. Stack warning threshold is ≤25% remaining, critical ≤512 B, with critical taking precedence. These thresholds and CPU load are diagnostic, not independent shutdown triggers. Watchdog progress supervision is distinct from idle-task coverage; enabling TWDT alone does not guarantee panic/reset.
+Periodic UART logging is independent of collection/publication; boot reports and warnings/errors remain active when periodic output is disabled. Explicit Monitor disable omits collection. Stack warning threshold is ≤25% remaining, critical ≤512 B, with critical taking precedence. These thresholds and CPU load are diagnostic, not independent shutdown triggers. Functional progress differs from idle-task watchdog coverage. Require dual-core IWDT 300 ms, TWDT 5000 ms with explicit panic, both idle tasks and Safety/Control/Telemetry/Render registration; progress policy and qualification: [05 — Safety System](05_Safety_System.md).
 
 Saved dumps are reported, not automatically erased. Matching ELF/BIN/MAP, effective sdkconfig, partitions, SDK version and Git commit accompany qualified firmware. No unbounded history or recurring application heap allocation.
 
@@ -126,7 +126,7 @@ Qualification evidence is recorded in Verification Matrix (MCU-01–MCU-15). The
 
 - [ ] **MCU-O01 — Reset-state.** Scope Gate, /OE and DATA during cold boot, software/watchdog reset, brownout and power restoration; isolate LED load; no unintended activation.
 - [ ] **MCU-O02 — Backfeed and electrical isolation.** Identify all backfeed paths; verify mitigation or adequate independent protection before powered full-load tests.
-- [ ] **MCU-O03 — Watchdog policy and deadlines.** Determine effective TWDT panic policy, critical task progress checks, timeouts and measured latency; test faults without debugger masking.
+- [ ] **MCU-O03 — Watchdog policy and deadlines.** Verify effective IWDT/TWDT, panic, registration, both idle tasks, progress timeouts 100/250/15000 ms, Safety/Control cross-monitoring and measured latency under legitimate waits/load and isolated faults without debugger masking; see [05 — Safety System](05_Safety_System.md).
 - [ ] **MCU-O04 — Controller qualification.** Full Clean Build, effective U64 config, partitions, runtime CPU/heap/stack diagnostics, logging ON/OFF and stability tests; backup and separate flash authorization.
 - [ ] **MCU-O05 — Core Dump and flash qualification.** Verify 4 MiB boot, ELF dump capacity, capture and decode with matching artifacts; no automatic deletion.
 - [ ] **MCU-O06 — Hardware design files and board identification.** Identify actual board/module and Flash part; supply schematic, Gerber/drill and CAD; verify power rails, controller current including Wi-Fi peaks, ADC and UART/OneWire levels, grounding, decoupling and pull resistors.

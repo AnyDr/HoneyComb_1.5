@@ -12,7 +12,7 @@ Created during the V1.5 architecture review on 2026-12-11. Single shared English
 | MCU temperature | Classic ESP32; temperature acquisition not qualified | Require MCU die-temperature monitoring with official SDK sensor support when selecting the next MCU; keep die and MOSFET temperature as distinct diagnostic channels. Qualify accuracy and thresholds separately. | OPEN |
 | DC/DC readiness | NanoBuck EN/PG unused | Evaluate Power Good on both rails; verify logic and response to rail faults. | OPEN |
 | Voltage monitoring | 12 V nominal setpoint; actual rails not measured by firmware | Evaluate actual supply/rail voltage measurement. | OPEN |
-| Hardware current protection | Supervisory software; independent conductor protection not confirmed | Design independently rated fast protection; select against conductors and fault current. | OPEN |
+| Hardware current protection | Supervisory software; independent conductor protection not confirmed | Design independently rated fast protection; select against conductors and fault current. Evaluate independent hardware power inhibition on MCU/Control stall or reset; consider retained protective inhibit across power loss where required. No claim that watchdog reset provides isolation. | OPEN |
 | Current sensor interface | Existing 3.3 V HW-525 and ADC calibration | Improve accuracy and independent sensor-fault detection; verify range and return topology; detect loss of module power, open signal and plausible stuck outputs where practicable. Consider sensitivity suited to actual operating range. | OPEN |
 | Power distribution | Existing strip injection and connections | Evaluate more reliable serviceable power connections. | OPEN |
 

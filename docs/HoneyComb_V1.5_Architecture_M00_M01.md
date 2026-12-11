@@ -136,13 +136,9 @@ Required functional subsystems: Control, Safety, Telemetry, Render, SPI/DMA. Sen
 
 All POWER ON requests use same readiness checks: mandatory tasks, SPI/DMA, Safety authorization, previous DMA quiescent, no active trip. Exact denial reason logged and communicated to command source. See chapter 04 for the owner-approved sensor fault/startup and retained-emergency recovery policy; require valid current and temperature for supervised normal powered qualification tests. Diagnostic configuration must not bypass protection or power a real load unsafely.
 
-### 7.2 Safety
+### 7.2 Safety, errors and watchdogs
 
-Пороги и энергосистема: [02 — Power Supply & Power Management](ru/02_Power_Supply_and_Management.md). Сохраняются фактические filter/sample windows, recovery/latching, status classifications и audible behavior. Remote diagnostic categories and sensor health policy: [04](ru/04_Telemetry_and_Sensors.md). Проверить reset/recovery/latch semantics включая MCU reset; не добавлять произвольные пороги.
-
-### 7.3 Errors and watchdogs
-
-Information, warning, subsystem failure, critical/fatal. High CPU, low stack reserve, dropped frames, queue overload are diagnostic unless actual functional failure occurs. Failed mandatory initialization blocks start. Required runtime failure must lead to appropriate protective response; exact per-failure policy and timeout to verify. Distinguish recoverable electrical safety trip from panic/reset due to software corruption. Enable RTC watchdog during boot as configured by SDK, interrupt watchdog, task watchdog, brownout detection and stack checks. Monitor critical tasks Safety, Control, Telemetry, Render with meaningful service/progress checks. Handle normal event waits, especially Render in STANDBY; choose timeouts from measurements and safety requirements. Do not treat watchdog reset as certified electrical isolation.
+См. [05 — Safety System](ru/05_Safety_System.md): защитные алгоритмы, классификация F0–F4, аварийная защёлка, восстановление, watchdogs и progress, диагностика и квалификация. Электрические ограничения глав 01/02 сохраняются.
 
 ### 7.4 Core Dump and boot report
 
@@ -193,8 +189,8 @@ Exact task stubs/readiness, file tree, source reuse and test boundaries to agree
 | O08 | Original R06 monitor ON/OFF and remaining effects qualification | M02/M06/M09 |
 | O09 | Electrical backfeed, reset output levels, actual current range qualification | Hardware R&D / safe supervised qualification |
 | O10 | Cause of ~43.8 ms Power service and former RMT flicker | Investigation as needed; compare M03/M04 |
-| O11 | Sensor loss policy in TEL-O04; safety latch behavior across reset remains open | M05/M09 |
-| O12 | ESP-NOW channel, power save, security, pairing and protocol | M08 |
+| O11 | Sensor loss / recovery / RAM-only reset limitation: TEL-O04; SAF-O01–04 | M05/M09 |
+| O12 | ESP-NOW channel, power save, security, pairing and common multi-node protocol including home server and wired ESP32 gateway | M08 |
 
 ## 10. Decision boundary
 

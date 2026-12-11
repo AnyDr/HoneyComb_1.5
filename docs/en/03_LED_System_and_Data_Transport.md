@@ -117,7 +117,7 @@ STANDBY has no TX; static descriptor interval=0 means dirty-only; dynamic follow
 
 Deadline misses, stale frames, CPU/budget/stack warnings are diagnostics, not independent trips. Init/alloc failure blocks activation. Animation/Encoder/SPI failure with active load triggers protective shutdown; timeout/wrong descriptor also quarantine. Memory corruption/stack overflow is fatal, panic/Core Dump/reset.
 
-Render retains first cause, last error, timestamp/count; locally inhibits TX and notifies Safety through an independent fixed fault record. Safety sole latch publisher; Control owns GPIO. Do not wait for Monitor, FIFO or logging. No automatic reinit loops; reboot for transport recovery, manual activation only after readiness/Safety. Matching result restores ownership but not protective authorization. TWDT supervises progress allowing valid idle/dirty-only waits, separately from 100 ms TX timeout. MCU-O03 covers TWDT policy/latency. Panic/Core Dump and reset-state: chapter 01.
+Render retains first cause, last error, timestamp/count; locally inhibits TX and notifies Safety through an independent fixed fault record. Safety sole latch publisher; Control owns GPIO. Do not wait for Monitor, FIFO or logging. No automatic reinit loops; reboot for transport recovery, manual activation only after readiness/Safety. Matching result restores ownership but not protective authorization. Render progress: event-driven with ≤50 ms check, initial 250 ms timeout, TWDT registration; separate from 100 ms TX timeout. Legitimate idle/dirty-only waits, F3/F4 and emergency channel: [05 — Safety System](05_Safety_System.md); MCU-O03 qualifies latency. Panic/Core Dump and reset-state: chapter 01.
 
 ```mermaid
 flowchart TD
