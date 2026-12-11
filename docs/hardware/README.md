@@ -9,4 +9,4 @@ Use actual, identified hardware revisions and clear filenames. Keep associated f
 
 Общая плоская папка для Gerber и сверловки PCB, принципиальной схемы и 3D-моделей. Указываем фактическую ревизию и понятные имена файлов; без вложенных папок, дубликатов, временных экспортов и архивов заменённых версий.
 
-Status / Статус: reserved; actual design files have not yet been supplied or verified.
+[PCB schematic](image.png) · [Gerber / drill package](Gerber_PCB_V_1.5.zip). The owner confirms the unchanged assembled platform is operational; the external HW-525 primary connection separates SYSTEM GND from PSU DC− despite both PCB netlist pins being named GND. See [power architecture](../en/02_Power_Supply_and_Management.md). CAD is not supplied here. / Владелец подтверждает работоспособность неизменённой платформы; фактическое внешнее подключение датчика описано в [главе питания](../ru/02_Power_Supply_and_Management.md). CAD в этой папке отсутствует.

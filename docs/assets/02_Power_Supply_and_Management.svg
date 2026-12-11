@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="590" viewBox="0 0 1000 590" role="img" aria-labelledby="title desc"><title id="title">HoneyComb — Power Supply and Management</title><desc id="desc">Functional power paths with parallel 3.3 and 5 V supplies, low-side LED switch and common return via external Hall sensor.</desc><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#52657c"/></marker></defs><rect width="1000" height="590" rx="14" fill="#fff"/><g font-family="Arial, Helvetica, sans-serif" fill="#26364a"><text x="30" y="34" font-size="20" font-weight="700">HONEYCOMB / POWER SUPPLY &amp; MANAGEMENT</text><text x="30" y="57" font-size="14" fill="#52657c">12 V DC · always-on control · switched LED return · total current sensing</text><path d="M 190 135 H 950" fill="none" stroke="#52657c" stroke-width="2.2"/>
+<path d="M 340 135 V 168" fill="none" stroke="#52657c" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 570 135 V 168" fill="none" stroke="#52657c" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 850 135 V 168" fill="none" stroke="#52657c" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 340 224 V 254" fill="none" stroke="#52657c" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 570 224 V 254" fill="none" stroke="#52657c" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 850 224 V 308" fill="none" stroke="#52657c" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 340 310 V 430" fill="none" stroke="#52657c" stroke-width="2.2"/>
+<path d="M 570 310 V 430" fill="none" stroke="#52657c" stroke-width="2.2"/>
+<path d="M 850 364 V 430" fill="none" stroke="#52657c" stroke-width="2.2"/>
+<path d="M 900 430 H 340 M 480 430 V 459" fill="none" stroke="#52657c" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 480 515 V 535 H 110 V 166" fill="none" stroke="#52657c" stroke-width="2.2" marker-end="url(#arrow)"/>
+<path d="M 430 280 H 480" fill="none" stroke="#527fa8" stroke-width="2.2" marker-end="url(#arrow)" stroke-dasharray="6 4"/>
+<path d="M 660 280 H 727 V 336 H 760" fill="none" stroke="#527fa8" stroke-width="2.2" marker-end="url(#arrow)" stroke-dasharray="6 4"/>
+<circle cx="340" cy="430" r="3" fill="#52657c"/><circle cx="480" cy="430" r="3" fill="#52657c"/><circle cx="570" cy="430" r="3" fill="#52657c"/><circle cx="850" cy="430" r="3" fill="#52657c"/><rect x="30" y="110" width="160" height="56" rx="9" fill="#f1f5f9" stroke="#829ab1" stroke-width="1.5"/><text x="110" y="134" text-anchor="middle" font-size="15" font-weight="700">KNOA PSU</text><text x="110" y="154" text-anchor="middle" font-size="12">12 V setpoint</text>
+<rect x="250" y="168" width="180" height="56" rx="9" fill="#e8f0f8" stroke="#829ab1" stroke-width="1.5"/><text x="340" y="192" text-anchor="middle" font-size="15" font-weight="700">NanoBuck U5</text><text x="340" y="212" text-anchor="middle" font-size="12">3.3 V rail</text>
+<rect x="480" y="168" width="180" height="56" rx="9" fill="#e8f0f8" stroke="#829ab1" stroke-width="1.5"/><text x="570" y="192" text-anchor="middle" font-size="15" font-weight="700">NanoBuck U6</text><text x="570" y="212" text-anchor="middle" font-size="12">5 V rail</text>
+<rect x="760" y="168" width="180" height="56" rx="9" fill="#e8f0f8" stroke="#829ab1" stroke-width="1.5"/><text x="850" y="192" text-anchor="middle" font-size="15" font-weight="700">LED Load</text><text x="850" y="212" text-anchor="middle" font-size="12">888 WS2815</text>
+<rect x="250" y="254" width="180" height="56" rx="9" fill="#f1f5f9" stroke="#829ab1" stroke-width="1.5"/><text x="340" y="278" text-anchor="middle" font-size="15" font-weight="700">Controller / sensors</text><text x="340" y="298" text-anchor="middle" font-size="12">ESP32, Hall, DS18B20</text>
+<rect x="480" y="254" width="180" height="56" rx="9" fill="#f1f5f9" stroke="#829ab1" stroke-width="1.5"/><text x="570" y="278" text-anchor="middle" font-size="15" font-weight="700">Auxiliary</text><text x="570" y="298" text-anchor="middle" font-size="12">Driver / shifter / VC-02</text>
+<rect x="760" y="308" width="180" height="56" rx="9" fill="#f1f5f9" stroke="#829ab1" stroke-width="1.5"/><text x="850" y="332" text-anchor="middle" font-size="15" font-weight="700">IRLB3036</text><text x="850" y="352" text-anchor="middle" font-size="12">Low-side switch</text>
+<rect x="390" y="459" width="180" height="56" rx="9" fill="#e8f0f8" stroke="#829ab1" stroke-width="1.5"/><text x="480" y="483" text-anchor="middle" font-size="15" font-weight="700">HW-525 / ACS758</text><text x="480" y="503" text-anchor="middle" font-size="12">IP+ to IP−</text>
+<text x="205" y="125" font-size="12" fill="#52657c">+12 V</text>
+<text x="860" y="266" font-size="12" fill="#52657c">LED return</text>
+<text x="615" y="419" font-size="12" fill="#52657c">SYSTEM GND</text>
+<text x="125" y="526" font-size="12" fill="#52657c">PSU DC− (no parallel return)</text>
+<text x="433" y="271" font-size="12" fill="#52657c">GPIO18</text>
+<text x="673" y="272" font-size="12" fill="#52657c">Gate</text>
+<text x="30" y="568" font-size="12" fill="#52657c">Solid: power paths (functional)   ·   Dashed: gate control   ·   PE / DATA isolation constraints: see chapter</text></g></svg>

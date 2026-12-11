@@ -5,3 +5,4 @@ Shared SVG assets use concise English technical labels, neutral blue-grey palett
 | Asset | Purpose |
 |---|---|
 | [01_Main_Controller.svg](01_Main_Controller.svg) | Controller functional allocation |
+| [02_Power_Supply_and_Management.svg](02_Power_Supply_and_Management.svg) | Functional power distribution and common-return sensing |
