@@ -136,7 +136,10 @@ ESP-NOW carries cumulative counters, instantaneous values, device ID and unique 
 
 [BOM](../registers/BOM.csv) · [Power Budget](../registers/Power_Budget.csv) · [Resource Map](../registers/Resource_Map.csv) · [Task Map](../registers/Task_Map.csv) · [Animation Catalogue](../registers/Animation_Catalogue.csv) · [Verification Matrix](../registers/Verification_Matrix.csv) · [Open Issues](../registers/Open_Issues.csv)
 
-- [PCB schematic](../hardware/image.png) · [Gerber / drill / FlyingProbeTesting](../hardware/Gerber_PCB_V_1.5.zip) · [Hardware](../hardware/README.md).
+- [PCB schematic](../hardware/image.png) · [Gerber / drill / FlyingProbeTesting](../hardware/Gerber_PCB_V_1.5.zip).
+
+Actual hardware files comprise the schematic and Gerber/drill package; mechanical CAD has not been supplied. The owner confirms operation of the unchanged assembly; the actual external HW-525 connection avoiding shunting is described in section 2.
+
 - [PN Labs NanoBuck](https://pnlabs.ca/shop/nanobuck-adjustable-step-down-regulator-33v-5v-9v-12v) · [Microchip TC4420](https://www.microchip.com/en-us/product/TC4420) · [Infineon IRLB3036](https://www.infineon.com/part/IRLB3036).
 - [Hardware baseline](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/docs/hardware.md) · [DATA wiring map](../assets/Honeycomb_Wiring_Patch_5.2.png) · [LED address map](../references/honeycomb_led_address_map.xlsx).
 - [Power sequence](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/core/state.c) · [Safety configuration](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/hw/safety_config.h) · [Current calibration](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/hw/current_sensor_config.h) · [System transition configuration](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/animations/system_transition_config.h).

@@ -19,3 +19,11 @@ The chapters describe the final V1.5 architecture, not the history of implementa
 English and Russian chapter filenames, headings, technical content and diagrams are mirrored. Prefer shared SVG assets and compact Mermaid diagrams where they clarify logic. Use English technical labels in shared graphics; do not duplicate image files. Use official primary sources and central English registers for technical data. Do not create empty chapters or supersede existing material without verified replacement and approval.
 
 Accept unchanged hardware against the confirmed baseline; verify software changes, new features and targeted regressions. Retain unresolved safety constraints.
+
+### Shared materials and repository hygiene
+
+- `docs/assets/`: shared SVG and images referenced directly by chapters. English technical labels, neutral blue-grey palette, light background, readable typography and consistent line weights. Diagrams are functional, not decorative; compact state flows may use Mermaid.
+- `docs/hardware/`: flat directory of actual Gerber/drill packages, electrical schematics (native files or readable exports), and mechanical CAD/STEP/STL as applicable. Identified revisions, clear names, necessary artifacts only; no temporary exports, subdirectories or copies of superseded versions.
+- `docs/references/`: shared primary sources and necessary source data. Identify exact components, document revisions, URLs and relevant sections/pages in the corresponding chapters. Retain local document copies only when necessary and permitted; no language-specific duplication.
+- Do not maintain empty directories or auxiliary README files without an independent purpose. Module directories and `verification/` appear when actual source, tests or evidence exist. Git retains prior versions.
+- With each approved chapter, move unique information from M00/M01 and PROJECT_STATUS to the relevant chapters and registers, removing only verified duplicates. After the full cross-document audit, remove both transitional documents and update all references. Retain verification evidence in Verification Matrix and the authorized work boundary in AGENTS.md.

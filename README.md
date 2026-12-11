@@ -16,6 +16,8 @@ The architecture review is in progress; further implementation is paused until a
 
 ## Directories
 
+The table describes module responsibilities; unimplemented directories are not kept empty. `verification/` appears when tests or verification evidence exist.
+
 | Path | Responsibility |
 |---|---|
 | `main/config` | Centralized compile-time configuration |
