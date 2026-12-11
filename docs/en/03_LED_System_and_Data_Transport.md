@@ -1,0 +1,177 @@
+# 03 — LED System & Data Transport
+
+[Architecture](README.md) · [Русский](../ru/03_LED_System_and_Data_Transport.md)
+
+## 1. Purpose
+
+LED System drives 888 addressable WS2815B-V1 pixels, retaining the physical strip and V1.0 visual semantics. Geometry and Animation Engine are independent of encoding and SPI transport. HC_Render (Core 1, priority 10, stack 6144 B) owns frame resources; Control authorizes TX and Safety initiates protective shutdown. [Power](02_Power_Supply_and_Management.md).
+
+![LED data pipeline](../assets/03_LED_System_and_Data_Transport.svg)
+
+## 2. Geometry
+
+Xnbada, WS2815B-V1 (revision owner-confirmed), 12 V, SMD5050, IP30, 96 LED/m; 74 segments × 12 LEDs, 9.25 m, envelope about 1767 × 884 mm. DATA chain: addresses 0–887, 15 jumpers. X right, Y up, origin bottom left. Firmware coordinates are two uint16_t values in 0.1 mm units, Decimal ROUND_HALF_UP on generation; 888 × 4 = 3552 B immutable Flash data. Preserve existing table without recalculation or rotation. Lookup validates address and pointer, leaves output unchanged on error and exposes no mutable pointer. Workbook is generator input; CSV is V1.0 table reference. Generator and module code migrate during implementation.
+
+![DATA wiring](../assets/Honeycomb_Wiring_Patch_5.2.png)
+
+## 3. Protocol and electrical interface
+
+GPIO19 (3.3 V) → SN74HCT125N (5 V, non-inverting tri-state) → 330 Ω → WS2815 DIN. /OE GPIO26, 10 kΩ pull-up to 3.3 V, 1 µF local capacitance. HCT125: VCC 4.5–5.5 V, VIH ≥2.0 V, VIL ≤0.8 V; WS2815B-V1 at VDD=12 V/25 °C: VIH ≥2.7 V, VIL ≤1.5 V. Unused HCT inputs require defined levels. /OE HIGH does not guarantee LOW or galvanic isolation; disable is not assured on 3.3 V failure. Backfeed/reset-state: MCU-O01/02. No second DATA GPIO. 24 bit/pixel, datasheet GRB, MSB first; physical R/G swap separate. No per-pixel color feedback.
+
+SPI encodes 0 as 1000, 1 as 1100. Both profiles nominally satisfy the table; A is on the minimum bit-period boundary. Authorized DATA is LOW before first frame and between frames. Mode 0 alone does not establish MOSI idle; verify waveform before TX authorization.
+
+| Parameter | WS2815B-V1 | V1.0 RMT |
+| --- | --- | --- |
+| T0H | 220–380 ns | 350 ns |
+| T0L | 900–5000 ns | 950 ns |
+| T1H | 580–840 ns | 700 ns |
+| T1L | 600–5000 ns | 700 ns |
+| Data cycle | ≥1250 ns | 1300 / 1400 ns |
+| Reset | >280 µs | 300 µs |
+
+## 4. SPI transport
+
+Profile B is preferred for tests; A is the comparison. Compile-time selection, no runtime switching. Identical 128 zero reset bytes (minimum formula at B yields 124 B; agreed 128 B retained). APB 80 MHz, divisors supported by spi_ll_master_cal_clock(); spi_device_get_actual_freq() reports calculated kHz, not scope measurement. Initialize SPI/DMA once; check spi_bus_get_max_transaction_len(); retain resources in STANDBY. SPI Master Driver: spi_device_queue_trans(), spi_device_get_trans_result(); no polling or RMT. Init failure blocks activation. MCU-O07 determines final profile.
+
+| Parameter | Configuration |
+| --- | --- |
+| Host / pins | SPI2_HOST; MOSI GPIO19; MISO/SCLK/CS = -1 |
+| Mode / bit order | 0 / MSB first |
+| Command / address / dummy | 0 / 0 / 0 bits |
+| RX | NULL |
+| DMA / ISR | SPI_DMA_CH_AUTO / Core 1 |
+| Queue / outstanding | 1 / ≤1 |
+| Owner | HC_Render |
+| Transfer | Interrupt-driven DMA |
+| Framebuffer | 2664 B (888 × 3) |
+| Encoded data / reset | 10656 B / 128 B |
+| Buffer / max transfer | 10784 B / 86272 bits |
+| DMA count | 2 default; 1 explicit |
+
+| Parameter | Profile A | Profile B |
+| --- | --- | --- |
+| Requested SPI (Hz) | 3200000 | 3076923 |
+| APB divider (80 MHz) | 25 | 26 |
+| SPI bit (ns) | 312.5 | 325 |
+| T0H / T0L (ns) | 312.5 / 937.5 | 325 / 975 |
+| T1H / T1L (ns) | 625 / 625 | 650 / 650 |
+| LED bit (ns) | 1250 | 1300 |
+| Reset (µs) | 320 | 332.8 |
+| Data TX (ms) | 26.640 | 27.7056 |
+| Total TX (ms) | 26.960 | 28.0384 |
+| Nominal ceiling (FPS) | 37.09 | 35.67 |
+| SPI reserve at 30 FPS (ms) | 6.373 | 5.295 |
+
+## 5. Frame encoding
+
+Animation Engine writes normalized GRB, 0–255. Encoder performs floor(channel × brightness / 255), R/G swap (HC_LED_SWAP_RG=1) and encoding into a free DMA buffer in one pass. Scaling does not mutate framebuffer. Apply brightness exactly once; freeze/capture and stateful effects reviewed in Animation Engine. LUT 256 × 4 B = 1024 B in Flash, explicit byte order independent of endianness. Reset padding zeroed once; Encoder writes first 10656 B. 0x88 (encoded black) differs from 0x00 (LOW). Flash tables 4576 B; frame RAM 24232 B, single 13448 B. Excludes stacks, driver, IPC and effect state.
+
+| Logical color | Normalized GRB | Physical bytes (brightness 255) |
+| --- | --- | --- |
+| Red | 00 FF 00 | FF 00 00 |
+| Green | FF 00 00 | 00 FF 00 |
+| Blue | 00 00 FF | 00 00 FF |
+| White | FF FF FF | FF FF FF |
+
+| Byte | Encoded bytes |
+| --- | --- |
+| 00 | 88 88 88 88 |
+| 01 | 88 88 88 8C |
+| 55 | 8C 8C 8C 8C |
+| A5 | C8 C8 8C 8C |
+| FF | CC CC CC CC |
+
+## 6. DMA and ownership
+
+Two 10784 B buffers and two persistent spi_transaction_t descriptors, at most one accepted outstanding transaction. Internal DMA-capable memory, ≥4 B alignment and SDK requirements; SPI_TRANS_DMA_BUFFER_ALIGN_MANUAL prevents hidden DMA copies. Allocate once at init; no automatic single-buffer fallback. Render writes only ENCODING; READY may be discarded before submission; IN_FLIGHT and QUARANTINED immutable until matching descriptor returns. Timeout is not completion. Next-frame preparation overlaps current DMA TX.
+
+Control owns TX permission, Safety owns emergency latch. Short synchronized admission checks permission and latch; revocation forbids new admissions, previously admitted transactions accounted as outstanding until result. Qualify actual submission/revoke race and admission point; Control independently disables /OE and Gate without waiting for DMA. No SPI APIs or lengthy I/O inside SMP critical sections. Reauthorization requires quiescence. TX timeout 100 ms is initial deadline from successful submission; a nonblocking check with no result before deadline is not a fault.
+
+```mermaid
+flowchart LR
+    A[FREE] --> B[ENCODING]
+    B --> C[READY]
+    C -->|Admission / queue OK| D[IN_FLIGHT]
+    C -->|Discard| A
+    B -->|Error before submission| A
+    D -->|Matching result| A
+    D -->|Timeout / uncertain ownership| E[QUARANTINED]
+    E -->|Matching result| A
+```
+
+## 7. Scheduling and performance
+
+Render is event-driven on Core 1 at 160 MHz; one one-shot esp_timer created at init, callback only wakes Render. Events: Control mailbox, timer, SPI completion notification, revoke/emergency. Notifications are hints; authoritative state/result checked before waiting; callbacks do not compute frames. Timer also bounds waiting for TX deadline; no busy-spin. Timer resolution does not guarantee scheduling precision.
+
+STANDBY has no TX; static descriptor interval=0 means dirty-only; dynamic follows descriptor interval, target up to 30 FPS. Absolute period 33333.333… µs, deadlines 33333, 66666, 100000 µs etc.; no 10 ms tick rounding. Latest State Wins for ordinary frames: skip missed slots, no catch-up bursts; discard stale READY. Effect time uses monotonic elapsed, preserve stateful/random semantics. Ordinary frames do not displace ON/OFF; intermediate visual frames may be skipped, final black frame mandatory for normal OFF. Emergency preempts independently of DMA. Computation and TX overlap; targets not WCET or measured CPU load; do not increase CPU/priority without justification.
+
+| Metric | Initial target |
+| --- | --- |
+| Animation Render | ≤6000 µs |
+| Brightness / Swap / Encoding | ≤2000 µs |
+| Scheduling / IPC | ≤1000 µs |
+| Total computation | ≤9000 µs/frame |
+| CPU budget at 30 FPS | ≤27% of one core |
+
+## 8. Faults and recovery
+
+Deadline misses, stale frames, CPU/budget/stack warnings are diagnostics, not independent trips. Init/alloc failure blocks activation. Animation/Encoder/SPI failure with active load triggers protective shutdown; timeout/wrong descriptor also quarantine. Memory corruption/stack overflow is fatal, panic/Core Dump/reset.
+
+Render retains first cause, last error, timestamp/count; locally inhibits TX and notifies Safety through an independent fixed fault record. Safety sole latch publisher; Control owns GPIO. Do not wait for Monitor, FIFO or logging. No automatic reinit loops; reboot for transport recovery, manual activation only after readiness/Safety. Matching result restores ownership but not protective authorization. TWDT supervises progress allowing valid idle/dirty-only waits, separately from 100 ms TX timeout. MCU-O03 covers TWDT policy/latency. Panic/Core Dump and reset-state: chapter 01.
+
+```mermaid
+flowchart TD
+    A[Render fault] --> B[Inhibit local TX]
+    B --> C[Retained fault / notify Safety]
+    C --> D[Safety latch / notify Control]
+    D --> E[Disable OE / Gate]
+    B --> F[Retain uncertain DMA]
+    C --> G[Diagnostics]
+```
+
+## 9. Diagnostics
+
+Render Mailbox and Render Snapshot are separate: Control does not overwrite Render metrics; Render does not authorize its own TX. Use existing single-owner snapshot infrastructure without a new task. Requested/Prepared/Submitted/Completed Revision distinct; completion confirms transmission, not LED color. Boot config and errors independent of periodic UART. Counters bounded with overflow handling; no per-frame history. Metrics have timestamp, validity/age; N/A not zero. HC_Monitor aggregates every 5000 ms; logging ON/OFF does not change collection. ESP-NOW metrics under later agreed protocol. Actual TX FPS = Δcompleted / actual interval in seconds. Static 0 FPS between changes is normal. Software elapsed durations can include preemption; not physical measurements or WCET. No per-frame logs.
+
+| Object | Publisher | Consumer |
+| --- | --- | --- |
+| Render Mailbox (1) | Control | Render |
+| Render Snapshot | Render | Control / Monitor / ESP-NOW |
+| Render Fault Record | Render | Safety |
+| Safety Snapshot | Safety | Control / Monitor / ESP-NOW |
+| System Snapshot | Monitor | Diagnostics |
+
+| Group | Metrics |
+| --- | --- |
+| Transport | Status, requested Hz, driver kHz, transfer/max length B, calculated reset µs, TX permission, last error |
+| Performance | Target / actual completion FPS; render/encode/TX duration AVG/MAX µs; frame interval AVG/MIN/MAX µs |
+| Scheduling | Jitter µs; deadline misses; dropped prepared frames |
+| Transactions | Prepared/submitted/completed, encode/TX errors, timeouts, max in-flight |
+| Memory | Framebuffer / LUT / DMA storage B; buffer count/state; quarantine |
+| Presentation | Requested/prepared/submitted/completed revision |
+| Faults | First cause, last error, timestamps, occurrence count |
+| System resources | Existing CPU0/1, heap/DMA heap, largest block, stack HWM |
+
+## 10. Registers and sources
+
+[BOM](../registers/BOM.csv) · [Resource Map](../registers/Resource_Map.csv) · [Task Map](../registers/Task_Map.csv) · [Verification Matrix](../registers/Verification_Matrix.csv) · [Open Issues](../registers/Open_Issues.csv) · [References](../references/README.md)
+
+- [Source address workbook](../references/honeycomb_led_address_map.xlsx) · [Wiring Map](../assets/Honeycomb_Wiring_Patch_5.2.png) · [V1.0 coordinate reference](../references/LED_Geometry_V1.0.csv).
+- [Worldsemi WS2815B-V1, pp. 3–4](https://www.gainer-led.com/uploads/42875/files/WS2815B-V1.pdf?rnd=617) · [TI SN74HCT125 SCLS069G, §§5.2–5.5](https://www.ti.com/lit/ds/symlink/sn74hct125.pdf).
+- [ESP-IDF 5.5.1 SPI Master](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32/api-reference/peripherals/spi_master.html) · [esp_timer](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32/api-reference/system/esp_timer.html) · [Clock divider source](https://github.com/espressif/esp-idf/blob/v5.5.1/components/hal/esp32/include/hal/spi_ll.h).
+- [SPI driver source](https://github.com/espressif/esp-idf/blob/v5.5.1/components/esp_driver_spi/src/gpspi/spi_master.c) · [SPI declarations](https://github.com/espressif/esp-idf/blob/v5.5.1/components/esp_driver_spi/include/driver/spi_master.h) · [Transport config](../../main/config/led_transport_config.h) · [Resource config](../../main/config/resource_config.h) · [Task config](../../main/config/task_config.h) · [System Monitor](../../main/diagnostics/hc_system_monitor.c).
+- [V1.0 geometry source](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/geometry/led_geometry.c) · [Generator](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/tools/generate_led_geometry.py) · [Color baseline](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/hw/led.c) · [RMT baseline](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/led_strip_encoder.c) · [Animation descriptor](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/animations/animation_registry.h).
+
+## 11. Open issues and verification
+
+Accept unchanged hardware against V1.0. Verify changed transport/software, not general strip/buffer requalification. A/B: SPI frequency with identical 128 B, double/single at same profile, Monitor logging ON/OFF; one factor per experiment. Safety and Current Monitoring remain active under powered load. Satisfy MCU-O01/02 and chapter 02 before full-load testing; fault injection with physically isolated LED power/DATA. Evidence in Verification Matrix (LED-01–LED-07); related MCU-O01/02/03/07 and PWR-O01/02/03 not duplicated. Agree closure before removal from both chapters and Open Issues.
+
+- [ ] **LED-O01 — Geometry Migration.** All 888 address/coordinate pairs equal the pinned V1.0 table; invalid lookup leaves output unchanged.
+- [ ] **LED-O02 — Frame Encoding.** Exhaustive 256 LUT and 65536 brightness combinations, R/G swap, byte order, address bounds, reset padding, V1.0 physical-byte equivalence and color regression.
+- [ ] **LED-O03 — DMA Management.** Verify internal DMA alignment, no recurring frame allocations/bounce copies, one outstanding descriptor, correct return/quarantine, no new admission after revoke, no reuse until matching result; explicit single/double mode.
+- [ ] **LED-O04 — Frame Scheduling.** Verify absolute deadlines and fractional cadence, dirty-only static frames, descriptor intervals, latest revision, missed-slot skipping, mandatory final transition frames; no busy-spin or false completion.
+- [ ] **LED-O05 — Performance.** Measure all enabled dynamic effects under Telemetry and ESP-NOW, 30 FPS target where descriptor requests it, render/encode/IPC targets 6/2/1 ms, jitter, heap/stack, no persistent leaks or protective deadline regression; compare one factor at a time.
+- [ ] **LED-O06 — Fault Handling.** Inject init, encoding, SPI submission/result, wrong descriptor, timeout and progress faults; local TX inhibit, independent retained fault to Safety, protective shutdown, quarantine, reboot without automatic activation.
+- [ ] **LED-O07 — Render Diagnostics.** Verify Render Snapshot single writer distinct from Control mailbox, validity/age, actual completion-based FPS, counters/aggregates, log ON/OFF independence and ESP-NOW publication.
+
+**MCU-O07 — linked SPI verification:** measure both profiles before/after HCT125 in safe setup, pulses, Reset, Idle, no gaps, chain integrity, profile selection and color/flicker regression. Close in chapter 01.

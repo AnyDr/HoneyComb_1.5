@@ -43,7 +43,7 @@ HoneyComb V1.5 uses an ESP32-D0WD-V3 controller on the existing PCB. It coordina
 
 GPIO35 is input-only without internal pulls. MCU GPIO uses 3.3 V logic; 5 V and 12 V are not connected directly to GPIO. Pin assignments are centralized and checked for conflicts and output capability at compile time. Gate LOW and /OE HIGH are inactive commands.
 
-SPI2 uses GPIO19 MOSI, automatic DMA and a 3.2 MHz clock; MISO, SCLK and CS are not routed for LED transmission. UART1 receives VC-02 at 115200 8N1; TX is unused. UART2 implements the DS18B20 OneWire interface. LEDC drives the buzzer. SPI0/1 serve Flash; SPI3 and I²C are reserved. ADC2, RMT, PCNT, MCPWM, I²S, Bluetooth/BLE, DAC, capacitive touch and ULP are unused. RTC, RNG, timers and watchdogs serve SDK/application needs; JTAG is a service interface. Only required peripherals are initialized.
+SPI2 uses GPIO19 MOSI, automatic DMA and 3.2 / 3.077 MHz profiles (preferred candidate 3.077 MHz; see [chapter 03](03_LED_System_and_Data_Transport.md)); MISO, SCLK and CS are not routed for LED transmission. UART1 receives VC-02 at 115200 8N1; TX is unused. UART2 implements the DS18B20 OneWire interface. LEDC drives the buzzer. SPI0/1 serve Flash; SPI3 and I²C are reserved. ADC2, RMT, PCNT, MCPWM, I²S, Bluetooth/BLE, DAC, capacitive touch and ULP are unused. RTC, RNG, timers and watchdogs serve SDK/application needs; JTAG is a service interface. Only required peripherals are initialized.
 
 ## 4. Execution and memory
 
@@ -130,4 +130,4 @@ Qualification evidence is recorded in Verification Matrix (MCU-01–MCU-15). The
 - [ ] **MCU-O04 — Controller qualification.** Full Clean Build, effective U64 config, partitions, runtime CPU/heap/stack diagnostics, logging ON/OFF and stability tests; backup and separate flash authorization.
 - [ ] **MCU-O05 — Core Dump and flash qualification.** Verify 4 MiB boot, ELF dump capacity, capture and decode with matching artifacts; no automatic deletion.
 - [ ] **MCU-O06 — Hardware design files and board identification.** Identify actual board/module and Flash part; supply schematic, Gerber/drill and CAD; verify power rails, controller current including Wi-Fi peaks, ADC and UART/OneWire levels, grounding, decoupling and pull resistors.
-- [ ] **MCU-O07 — SPI transport profile.** Verify the 3.2 MHz clock, symbol timing, reset duration and idle waveform against the actual WS2815 revision; qualify DMA ownership and scheduling in the transport chapter.
+- [ ] **MCU-O07 — SPI transport profile.** Compare 3.2 and 3.077 MHz on owner-confirmed WS2815B-V1 with identical 128 B reset; scope before/after HCT125, reset/idle, chain and colors; select qualified profile. DMA and scheduling: [chapter 03](03_LED_System_and_Data_Transport.md).

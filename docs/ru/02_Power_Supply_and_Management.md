@@ -30,7 +30,7 @@ TC4420 управляет Gate через 100 Ω; вход и Gate имеют pu
 
 Xnbada WS2815 SMD5050, 12 В, IP30, чёрная PCB, 96 LED/m: 888 адресуемых LED в 74 сегментах по 12, 125 mm на сегмент и 9,25 m ленты. DATA проходит одной последовательной цепью, адреса 0–887; 15 межсегментных перемычек отмечены в карте. Питание инжектируется примерно каждые 2 m. Алюминиевая лента распределяет тепло между LED PCB и пластиковым корпусом.
 
-Все отрицательные подключения LED находятся на стороне Drain. При LOW ключ разрывает возврат, но +12 В остаётся подключённым, LED ground плавает. High-Z буфер не является гальванической изоляцией. Точные места инжекции и сечения не заданы в источниках; существующая разводка сохраняется, новая топология не вводится. Паспортная ревизия WS2815 и схема первого BI не установлены; не предполагается второй GPIO DATA. Карта адресов и направления DATA общие для питания и Render.
+Все отрицательные подключения LED находятся на стороне Drain. При LOW ключ разрывает возврат, но +12 В остаётся подключённым, LED ground плавает. High-Z буфер не является гальванической изоляцией. Точные места инжекции и сечения не заданы в источниках; существующая разводка сохраняется, новая топология не вводится. Ревизия WS2815B-V1 подтверждена владельцем; схема первого BI не установлена, второй GPIO DATA не предполагается. См. [главу 03](03_LED_System_and_Data_Transport.md). Карта адресов и направления DATA общие для питания и Render.
 
 ## 4. Управление питанием
 
@@ -138,7 +138,7 @@ ESP-NOW передаёт накопительные показатели, мгн
 
 - [PCB schematic](../hardware/image.png) · [Gerber / drill / FlyingProbeTesting](../hardware/Gerber_PCB_V_1.5.zip) · [Hardware](../hardware/README.md).
 - [PN Labs NanoBuck](https://pnlabs.ca/shop/nanobuck-adjustable-step-down-regulator-33v-5v-9v-12v) · [Microchip TC4420](https://www.microchip.com/en-us/product/TC4420) · [Infineon IRLB3036](https://www.infineon.com/part/IRLB3036).
-- [Hardware baseline](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/docs/hardware.md) · [DATA wiring map](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/assets/photo/Honeycomb_Wiring_Patch_5.2.png) · [LED address map](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/data/geometry/honeycomb_led_address_map.xlsx).
+- [Hardware baseline](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/docs/hardware.md) · [DATA wiring map](../assets/Honeycomb_Wiring_Patch_5.2.png) · [LED address map](../references/honeycomb_led_address_map.xlsx).
 - [Power sequence](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/core/state.c) · [Safety configuration](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/hw/safety_config.h) · [Current calibration](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/hw/current_sensor_config.h) · [System transition configuration](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/animations/system_transition_config.h).
 
 ## 8. Открытые вопросы и проверки

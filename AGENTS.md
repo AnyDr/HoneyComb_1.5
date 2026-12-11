@@ -1,6 +1,6 @@
 # HoneyComb V1.5 agent rules
 
-- Read `docs/HoneyComb_V1.5_Architecture_M00_M01.md` completely. Preserve it unchanged; distinguish APPROVED, BASELINE, PROVISIONAL and OPEN.
+- Read `docs/ru/README.md` or `docs/en/README.md`, relevant approved chapters and registers, the remaining baseline/requirements in `docs/HoneyComb_V1.5_Architecture_M00_M01.md`, and `docs/PROJECT_STATUS.md`. Approved chapters supersede migrated duplicate requirements; preserve remaining unique requirements, evidence and APPROVED/BASELINE/PROVISIONAL/OPEN distinctions. Architecture document consolidation requires owner approval. Implementation remains paused until architecture and cross-audit are complete.
 - Follow the current authorized milestone. Use PLAN -> explicit operator `APPLY` before file changes. Existing approval applies to the agreed scope.
 - Preserve V1.0 and unrelated files. Work only inside this project; do not rename/move the workspace or change global SDK/Git settings.
 - Do not invent APIs, behavior, migration source or hardware characteristics. Verify against installed ESP-IDF 5.5.1 and actual source; report architectural uncertainties.

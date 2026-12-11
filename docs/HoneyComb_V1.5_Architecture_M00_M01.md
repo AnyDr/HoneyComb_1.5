@@ -6,7 +6,7 @@
 
 ## 0. Назначение и правила применения
 
-Документ фиксирует утверждённые решения M00 и M01 и служит исходной спецификацией для дальнейших этапов. Он не является заданием агенту на изменение кода и не подтверждает электрическую или программную квалификацию новой архитектуры.
+Документ сохраняет исходный M00 baseline и ещё не перенесённые требования M01. Актуальные согласованные главы [RU](ru/README.md) / [EN](en/README.md) и общие реестры заменяют дублированные разделы; история первоначального документа доступна в Git. Уникальные требования остаются здесь до переноса и аудита. Он не является заданием агенту на изменение кода и не подтверждает электрическую или программную квалификацию новой архитектуры.
 
 - **APPROVED** — согласованное проектное решение, которое следует сохранять при реализации.
 - **BASELINE** — наблюдение в существующей V1.0 с диагностическим патчем M00.1.
@@ -53,32 +53,15 @@ V1.0 сохранить как эталон поведения и резервн
 
 Закрыт как достаточный для проектирования. Не полная квалификация: отдельные эффекты измерены неполно, Monitor ON/OFF comparison отложен, Wi-Fi не проверен, электрические ограничения открыты. В дальнейших тестах сохранить исходные метрики и сравнивать с ними результаты.
 
-## 3. M01.A — FreeRTOS Task Architecture (APPROVED)
+## 3. M01.A — FreeRTOS Task Architecture
 
-| Task | Core | Priority | Stack, B | Ответственность |
-|---|---:|---:|---:|---|
-| HC_Safety | 0 | 14 | 3072 | Защитные правила, актуальность измерений, фиксация аварии, emergency notification |
-| HC_Control | 0 | 12 | 4096 | Единственный владелец прикладного состояния, команды, UI logic, Power Manager |
-| HC_Telemetry | 0 | 10 | 4096 | ADC, DS18B20, калибровка, фильтрация, общий snapshot |
-| HC_Input | 0 | 8 | 3072 | EC11, VC-02, Buzzer, преобразование событий в команды |
-| HC_Monitor | 0 | 1 | 4096 | Сбор, публикация системной статистики, опциональный UART-отчёт |
-| HC_Render | 1 | 10 | 6144 | Animation Engine, GRB framebuffer, SPI encoding, SPI2 DMA |
-| **Total** | | | **24576** | 24 KiB без TCB и ресурсов SDK |
-
-CPU 160 MHz; tick 100 Hz; SMP; Wi-Fi SDK на Core 0; SPI2 ISR на Core 1. Системные задачи SDK не входят в шесть прикладных задач. Приоритеты и стеки конфигурируемы; значения начальные, проверяются под нагрузкой. Не повышать CPU до 240 MHz без обоснования. Не использовать приоритет источника команды вместо приоритета задачи.
-
-Начальный service interval Input и Telemetry — 10 ms; фактические интервалы датчиков сохраняются. Control обслуживается по событиям и срокам переходов. Render использует высокоточный таймер и уведомления, целевой динамический режим до 30 FPS; статические эффекты обновляются по изменению. Все задачи блокируются при отсутствии работы, а не заняты непрерывным polling. Monitor период 5000 ms.
+Актуальный контракт: [01 — Main Controller](ru/01_Main_Controller.md), [Task Map](registers/Task_Map.csv), [03 — LED System & Data Transport](ru/03_LED_System_and_Data_Transport.md). Значения приоритетов/стеков начальные; не повышать CPU до 240 MHz без обоснования. Не использовать приоритет источника команды вместо приоритета задачи.
 
 ## 4. M01.B — Ownership & Communication (APPROVED)
 
 ### 4.1 Единственные владельцы
 
-- Control: состояние лампы, режим UI, выбранный эффект, пользовательская яркость и параметры, Gate, /OE, разрешение TX.
-- Safety: защитное состояние, причины и фиксация аварий.
-- Telemetry: измерения, статусы и время отдельных измерений.
-- Render: внутреннее состояние эффектов, framebuffer, DMA buffers/transaction descriptors, LED transport statistics.
-- Input: физические события EC11/VC-02, Buzzer.
-- Monitor: System Snapshot и публикация системной статистики; агрегирует данные владельцев.
+См. главы [01](ru/01_Main_Controller.md), [02](ru/02_Power_Supply_and_Management.md), [03](ru/03_LED_System_and_Data_Transport.md) и Task Map. Control владеет режимом UI, выбором эффекта, пользовательской яркостью и параметрами; контракты локального ввода и прикладного управления сохраняются до профильных глав.
 
 ### 4.2 Команды и обмен
 
@@ -94,65 +77,15 @@ Emergency channel не зависит от заполнения FIFO: защёл
 
 ### 5.1 Аппаратные ресурсы
 
-| Периферия | GPIO | Владелец |
-|---|---|---|
-| SPI0/1 | SDK flash pins | ESP-IDF |
-| SPI2 MOSI | 19 | Render |
-| SPI3 | — | Резерв |
-| RMT | — | Исключён из V1.5 |
-| MOSFET IRLB3036PBF, Gate | 18 | Control |
-| SN74HCT125 /OE (active low) | 26 | Control |
-| ADC1 CH7, Hall Current Monitor | 35 | Telemetry |
-| DS18B20, OneWire через UART2 | 23 | Telemetry |
-| EC11 A/B | 33/32 | Input |
-| EC11 SW | 25 | Input |
-| VC-02 UART1 RX | 16 | Input |
-| Buzzer LEDC | 21 | Input |
-| UART0 | существующий | SDK / logging |
-| Wi-Fi / ESP-NOW | internal | SDK Core 0 + прикладной интерфейс |
-| GPIO13 | — | Резерв |
-
-3.3 V ESP32, 5 V HCT level shifter, 12 V WS2815. Не менять существующую распиновку, электрическую схему и калибровку при программной миграции. Неиспользуемые периферийные блоки не инициализировать. Драйверы инициализировать один раз при загрузке; ACTIVE/STANDBY не требуют повторного создания.
+См. [01 — Main Controller](ru/01_Main_Controller.md) и [Resource Map](registers/Resource_Map.csv). Сохранять калибровку при миграции.
 
 ### 5.2 SPI DMA transport
 
-| Параметр | Начальное значение |
-|---|---|
-| Host | SPI2_HOST |
-| MOSI / MISO / SCLK / CS | 19 / -1 / -1 / -1 |
-| Mode / order | 0 / MSB first |
-| Clock | 3.2 MHz (PROVISIONAL) |
-| Symbols | 0 → 1000, 1 → 1100 (PROVISIONAL) |
-| DMA channel | SPI_DMA_CH_AUTO |
-| DMA buffer count | 2 default, 1 supported via configuration |
-| Driver transaction queue depth | 1 |
-| In-flight SPI transactions | ≤1 |
-| ISR | Core 1 |
-| Framebuffer | 888 × 3 = 2664 B, GRB |
-| Encoded pixel data | 10656 B |
-| Reset | 320 us / 128 zero bytes (PROVISIONAL) |
-| Total per DMA buffer / max transfer | 10784 B |
-| Two DMA buffers | 21568 B |
-| Nominal TX time | 26.96 ms |
-| Nominal TX ceiling | 37.09 FPS |
-| Target dynamic update | up to 30 FPS |
-| Encoding LUT | 256 × 4 B = 1024 B |
-
-Nominal T0H/T0L = 312.5/937.5 ns; T1H/T1L = 625/625 ns. Verify actual WS2815 revision datasheet, achievable clock, bit timing, reset duration, idle level, frame integrity and GPIO matrix behavior before approving profile. No claims of tested SPI timing yet. Buffer sizes derive from protocol configuration. Use internal DMA-capable aligned storage; verify ESP-IDF API and driver behavior in actual v5.5.1 source. Render prepares/encodes next frame while current DMA transfer runs; does not automatically queue a second pending transfer. Buffer states FREE → ENCODING → READY → TX ACTIVE → FREE; TX result must be collected before reuse. Prepared stale frames may be discarded. Transfer error/timeout does not authorize premature freeing DMA memory. Failure to allocate requested buffer count blocks LED start; no silent fallback to one buffer.
-
-Frame scheduling uses high-resolution deadlines (approximately 33333 us with fractional compensation), no 10 ms tick rounding for target cadence. Benchmark encoding, scheduling jitter, missed deadlines and safe abort handling. 30 FPS for all effects is a target, not a verified guarantee.
+См. [03 — LED System & Data Transport](ru/03_LED_System_and_Data_Transport.md). Эта глава заменяет первоначальный provisional профиль, но не означает квалификацию waveform или реализацию драйвера.
 
 ### 5.3 Power Manager
 
-| State | GPIO18 Gate command | GPIO26 /OE command | TX |
-|---|---|---|---|
-| BOOT / STANDBY | LOW | HIGH | prohibited |
-| STARTING | HIGH | HIGH → LOW | permitted after sequencing |
-| ACTIVE | HIGH | LOW | permitted |
-| STOPPING | HIGH → LOW | LOW → HIGH | only authorized final frames |
-| EMERGENCY | LOW after protective sequence | HIGH | no new transfers |
-
-Preserve provisional V1.0 delays: Gate settle 100 ms; /OE enable to DATA 1 ms; /OE disable to Gate off 10 ms. Existing visual startup/shutdown transitions must be preserved during migration. Emergency does not wait for rendering, SPI completion or diagnostic output. /OE HIGH requests high impedance, not guaranteed DATA=0 or galvanic isolation. Verify reset and emergency behavior electrically with load safely isolated. Known back-powering through current topology remains unresolved. No full-load qualification until mitigation or independent adequate protection.
+См. [02 — Power Supply & Power Management](ru/02_Power_Supply_and_Management.md).
 
 ### 5.4 Telemetry and local input
 
@@ -187,34 +120,11 @@ Stack diagnostics: warning at remaining ≤25%, critical at ≤512 B; most sever
 
 ### 6.2 Full 4 MiB Flash
 
-Physical 4 MiB confirmed by boot log; existing 2 MiB image header limit is removed in V1.5. Keep DIO at 40 MHz, no OTA/filesystem. Custom partition table (APPROVED):
-
-```csv
-# Name,   Type, SubType, Offset,   Size
-nvs,      data, nvs,     0x9000,   0x6000
-phy_init, data, phy,     0xF000,   0x1000
-factory,  app,  factory, 0x10000,  0x3B0000
-coredump, data, coredump,0x3C0000, 0x40000
-```
-
-Boot/reserved 32 KiB + partition table sector 4 KiB + NVS 24 KiB + PHY 4 KiB + factory app 3776 KiB + core dump 256 KiB = 4096 KiB. No unassigned region outside configured flash. App and NVS start addresses preserved; partition table offset 0x8000. Backup existing flash before first V1.5 flash; changing partition table does not inherently erase previous contents. Validate generated partition table and binary bounds using standard ESP-IDF build. Do not perform flash erase without separate approval. No periodic telemetry persistence to flash.
+См. [01 — Main Controller](ru/01_Main_Controller.md) и [partitions.csv](../partitions.csv). Физические 4 MiB подтверждены boot log; прежний 2 MiB image header limit снимается. Backup Flash перед первым Flash V1.5; изменение partition table само по себе не стирает прежнее содержимое.
 
 ### 6.3 System Monitor
 
-Monitor remains running and publishes System Snapshot when periodic UART logging is disabled. Collect at 5000 ms in ACTIVE and STANDBY. Independent config switches (names proposed, to align with actual code):
-
-```c
-#define HC_SYS_MONITOR_ENABLED          1
-#define HC_SYS_MONITOR_LOG_ENABLED      0
-#define HC_SYS_MONITOR_PERIOD_MS        5000U
-#define HC_SYS_MONITOR_TASK_DETAILS     0
-#define HC_SYS_MONITOR_PROFILING        0
-#define HC_SYS_MONITOR_INIT_MEMORY      1
-```
-
-Use log=1 for development, log=0 in operational configuration. No periodic report formatting when log disabled. Boot report, safety, warnings and genuine errors remain independent of periodic log. Monitor may be compiled out only as a distinct explicit diagnostic configuration.
-
-Collect CPU per core, free/minimum internal heap, DMA heap, largest block, per-task stack low-water remaining, queue occupancy/high-water/rejections, render/encode/TX timing, FPS, dropped frames, TX errors, sensor states/age, safety state, network stats when available, monitor duration/lost reports, emergency latency. Make runtime sampling distinct from text output and expensive optional profiling. Future remote system display consumes same snapshot. No regular allocation or unbounded diagnostic history.
+См. [01 — Main Controller](ru/01_Main_Controller.md), [03 — LED System & Data Transport](ru/03_LED_System_and_Data_Transport.md) и [system_monitor_config.h](../main/config/system_monitor_config.h). Development LOG_ENABLED=1, operational=0; TASK_DETAILS и PROFILING отдельно, INIT_MEMORY=1. Monitor duration/lost reports, emergency latency и сетевые показатели по мере интеграции; подтверждения реализации в [PROJECT_STATUS](PROJECT_STATUS.md).
 
 ## 7. M01.E — Initialization & Error Handling (APPROVED)
 
@@ -228,18 +138,7 @@ All POWER ON requests use same readiness checks: mandatory tasks, SPI/DMA, Safet
 
 ### 7.2 Safety
 
-Existing protective logic retained; numerical values below transcribed from project design discussions, verify against exact V1.0 source before implementation:
-
-| Parameter | Current | Temperature |
-|---|---:|---:|
-| Warning | 13 A | 60 °C |
-| Critical | 15 A | 70 °C |
-| Recovery | 12 A | 50 °C |
-| Confirmation window | 5000 ms | 5000 ms |
-| Max gap between confirming samples | 2000 ms | 3000 ms |
-| Stale threshold | 7000 ms | 10000 ms |
-
-Preserve actual filter, sample windows, recovery/latching, status classifications and audible behavior. Manual recovery after overcurrent/overheat, no automatic restart. Remote diagnostic categories: OVERCURRENT (red), OVERHEAT (red), SENSOR FAILURE (yellow), POWER MONITOR WARNING (yellow). Distinguish measured values from sensor errors. Do not qualify 13–15 A protection based on existing low-current calibration only; empirical calibration ~0.038–4.758 A. Verify reset/recovery/latch semantics including MCU reset explicitly. Avoid adding arbitrary new trip thresholds.
+Пороги и энергосистема: [02 — Power Supply & Power Management](ru/02_Power_Supply_and_Management.md). Сохраняются фактические filter/sample windows, recovery/latching, status classifications и audible behavior. Remote diagnostic categories: OVERCURRENT (red), OVERHEAT (red), SENSOR FAILURE (yellow), POWER MONITOR WARNING (yellow). Проверить reset/recovery/latch semantics включая MCU reset; не добавлять произвольные пороги.
 
 ### 7.3 Errors and watchdogs
 
@@ -247,11 +146,11 @@ Information, warning, subsystem failure, critical/fatal. High CPU, low stack res
 
 ### 7.4 Core Dump and boot report
 
-ELF core dump to SPI flash in 256 KiB partition, panic diagnosis and attempted dump followed by restart. Check/report saved dump at boot; no automatic deletion on normal startup. Retain matching ELF, BIN, MAP, sdkconfig, partitions, Git commit for qualified builds. `idf.py coredump-info` and `idf.py coredump-debug` planned analysis tools; verify exact SDK integration. Core dump capacity and behavior tested, not assumed; some faults/power losses prevent writing or may overwrite prior dump. Boot report once regardless of periodic logging, covering firmware/build, chip/CPU/SDK, flash, reset reason, component statuses, readiness, previous dump and STANDBY transition.
+См. [01 — Main Controller](ru/01_Main_Controller.md). Плановые средства анализа `idf.py coredump-info` и `idf.py coredump-debug` проверить в SDK; некоторые отказы препятствуют записи dump или перезаписывают прежний.
 
 ### 7.5 Electrical safety boundary
 
-Firmware cannot guarantee safe GPIO levels throughout ROM boot, reset, brownout or panic. Check actual Gate and /OE waveforms; known low-side switching backfeed and floating lamp ground remain unresolved. No powered full-load tests until electrical mitigation or independent protection. Software changes alone do not certify system safety. Qualification of hardware and software are separate.
+См. главы [01](ru/01_Main_Controller.md) и [02](ru/02_Power_Supply_and_Management.md), MCU-O01/02. Условия не отменяются при переносе документации.
 
 ## 8. Implementation roadmap and verification
 
@@ -259,7 +158,7 @@ Firmware cannot guarantee safe GPIO levels throughout ROM boot, reset, brownout 
 |---|---|---|
 | M00 | Baseline & Resource Audit | CLOSED for design |
 | M01.A–E | Architecture | APPROVED at design level |
-| M02 | Separate clean foundation, 4 MiB flash, task infrastructure, monitor | NEXT — scope to agree |
+| M02 | Separate clean foundation, 4 MiB flash, task infrastructure, monitor | See PROJECT_STATUS |
 | M03 | SPI DMA transport, timing and buffer qualification | Pending |
 | M04 | Telemetry and concurrency, early Wi-Fi load measurement | Pending |
 | M05 | State, Safety & Power | Pending |
@@ -285,8 +184,8 @@ Exact task stubs/readiness, file tree, source reuse and test boundaries to agree
 | ID | Open issue | Planned closure |
 |---|---|---|
 | O01 | Exact original source/config, effect registry, safety and calibration behavior | M02 inventory and respective migrations |
-| O02 | Actual WS2815 revision and acceptable SPI symbols/clock/reset/idle waveform | M03 datasheet and oscilloscope |
-| O03 | DMA driver timeout/ownership and race-free shutdown / quiescence | M03/M05 |
+| O02 | Owner-confirmed WS2815B-V1; SPI profiles/reset/idle qualification (MCU-O07) | M03 datasheet and oscilloscope |
+| O03 | DMA driver timeout/ownership and race-free shutdown / quiescence (LED-O03; PWR-O03) | M03/M05 |
 | O04 | Actual Wi-Fi resource cost, RF scheduling and ADC coexistence | M04/M08 |
 | O05 | Task stacks, scheduling, encoder latency, watchdog timeouts and safety latency | M02–M09 measured |
 | O06 | Ack semantics when intermediate render states coalesce | M05/M07/M08 |
@@ -299,4 +198,4 @@ Exact task stubs/readiness, file tree, source reuse and test boundaries to agree
 
 ## 10. Decision boundary
 
-Architecture M01 approved; M02 is next, but implementation is not authorized by this document. Design choices do not certify timing, available memory, electrical safety, or final functional correctness. Reconcile all provisional values against source, vendor documentation and measurements. No feature or hardware changes outside approved scope.
+Architecture M01 approved; see PROJECT_STATUS for implementation. Further implementation is paused until architecture chapters and cross-audit are complete; this document does not authorize implementation. Design choices do not certify timing, available memory, electrical safety, or final functional correctness. Reconcile all provisional values against source, vendor documentation and measurements. No feature or hardware changes outside approved scope.

@@ -6,6 +6,7 @@ English · [Русский](../ru/README.md) · [Project](../../README.md)
 
 - [01 — Main Controller](01_Main_Controller.md)
 - [02 — Power Supply & Power Management](02_Power_Supply_and_Management.md)
+- [03 — LED System & Data Transport](03_LED_System_and_Data_Transport.md)
 
 ## Shared resources
 

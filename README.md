@@ -12,7 +12,7 @@ Design decisions: [M00/M01 architecture](docs/HoneyComb_V1.5_Architecture_M00_M0
 
 [English chapters](docs/en/README.md) · [Русские главы](docs/ru/README.md) · [Shared registers](docs/registers/) · [Graphics](docs/assets/) · [References](docs/references/) · [Hardware design files](docs/hardware/)
 
-The architecture review is in progress; further implementation is paused until all chapters and the cross-document audit are complete. Existing M00/M01 and PROJECT_STATUS documents are retained until their replacements have been checked for completeness. M02.D: source implementation present and host mock checks PASS; operator ESP-IDF Build and hardware qualification are not confirmed.
+The architecture review is in progress; further implementation is paused until all chapters and the cross-document audit are complete. Approved chapters supersede duplicate M00/M01 requirements; remaining requirements, baseline and implementation evidence are retained until the full audit. M02.D: source implementation present and host mock checks PASS; operator ESP-IDF Build and hardware qualification are not confirmed.
 
 ## Directories
 
