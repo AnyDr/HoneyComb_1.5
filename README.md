@@ -1,50 +1,58 @@
 # HoneyComb V1.5
 
-Независимый ESP-IDF-проект лампы HoneyComb. Текущий этап — M02.D: task/IPC foundation и System Monitor. Функциональные подсистемы лампы ещё не реализованы.
+English | [Русский](README.ru.md)
 
-Платформа: ESP32-D0WD-V3 rev. 3.1, 888 WS2815; C, ESP-IDF **5.5.1**, Windows / VS Code с ESP-IDF extension. CPU 160 MHz, штатное двухъядерное ESP-IDF SMP, tick 100 Hz, Flash 4 MiB DIO 40 MHz, PSRAM выключена, UART0/Monitor 115200 baud. Внутреннее имя — `honeycomb_lamp_v15`, версия — `1.5.0`.
+Independent ESP-IDF project for the HoneyComb lamp. The current implementation milestone is M02.D: task/IPC foundation and System Monitor. The functional lamp subsystems have not yet been implemented.
 
-Источник проектных решений: [архитектура M00/M01](docs/HoneyComb_V1.5_Architecture_M00_M01.md). [Статус и открытые вопросы](docs/PROJECT_STATUS.md). M00 закрыт для проектирования, M01 утверждён на уровне дизайна; реализация и квалификация отдельных подсистем выполняются по этапам. V1.0 не переносится и не изменяется.
+Platform: ESP32-D0WD-V3 rev. 3.1, 888 WS2815 LEDs; C, ESP-IDF **5.5.1**, Windows / VS Code with the ESP-IDF extension. CPU 160 MHz, standard dual-core ESP-IDF SMP, tick 100 Hz, 4 MiB Flash in DIO mode at 40 MHz, PSRAM disabled, UART0/Monitor 115200 baud. Internal project name: `honeycomb_lamp_v15`; version: `1.5.0`.
 
-## Каталоги
+Design decisions: [M00/M01 architecture](docs/HoneyComb_V1.5_Architecture_M00_M01.md). [Project status and open issues](docs/PROJECT_STATUS.md). M00 is closed for design; M01 is approved at design level. Individual subsystems are implemented and qualified in stages. V1.0 is not migrated wholesale or modified.
 
-| Путь | Ответственность |
+## Architecture documentation
+
+[English chapters](docs/en/README.md) · [Русские главы](docs/ru/README.md) · [Shared registers](docs/registers/) · [Graphics](docs/assets/) · [References](docs/references/) · [Hardware design files](docs/hardware/)
+
+The architecture review is in progress; further implementation is paused until all chapters and the cross-document audit are complete. Existing M00/M01 and PROJECT_STATUS documents are retained until their replacements have been checked for completeness. M02.D: source implementation present and host mock checks PASS; operator ESP-IDF Build and hardware qualification are not confirmed.
+
+## Directories
+
+| Path | Responsibility |
 |---|---|
-| `main/config` | Централизованная compile-time конфигурация |
-| `main/core` | Задачи, контракты состояния, очереди, snapshots, синхронизация |
-| `main/control` | Команды, состояние приложения, UI, Power Manager |
-| `main/safety` | Защитные решения, аварийное состояние и emergency handling |
-| `main/telemetry` | Измерения тока/температуры и их состояние |
-| `main/render` | Оркестрация рендера и framebuffer |
-| `main/animations` | Эффекты и их реестр |
-| `main/transport` | SPI DMA LED transport и кодирование протокола |
-| `main/input` | Локальные события и генерация команд |
-| `main/hw` | Физические драйверы и операции платы |
-| `main/communication` | ESP-NOW и прикладной протокол |
-| `main/diagnostics` | System Monitor и диагностика |
-| `verification` | Будущие host tests и ресурсы проверки |
-| `docs` | Утверждённая архитектура и статус проекта |
+| `main/config` | Centralized compile-time configuration |
+| `main/core` | Tasks, state contracts, queues, snapshots, synchronization |
+| `main/control` | Commands, application state, UI, Power Manager |
+| `main/safety` | Protective decisions, emergency state and emergency handling |
+| `main/telemetry` | Current/temperature measurements and their status |
+| `main/render` | Render orchestration and framebuffer |
+| `main/animations` | Effects and their registry |
+| `main/transport` | SPI DMA LED transport and protocol encoding |
+| `main/input` | Local events and command generation |
+| `main/hw` | Physical drivers and board operations |
+| `main/communication` | ESP-NOW and application protocol |
+| `main/diagnostics` | System Monitor and diagnostics |
+| `verification` | Future host tests and verification resources |
+| `docs` | Approved architecture and project status |
 
-Первоначально используется один компонент `main`. Конфигурационные заголовки включены в `main.c`, поэтому их compile-time проверки участвуют в будущей сборке. Зависимость `esp_driver_spi` предоставляет SDK-константы конфигурации и не означает инициализацию SPI.
+Initially, a single `main` component is used. Configuration headers are included in `main.c`, so their compile-time checks participate in subsequent builds. The `esp_driver_spi` dependency provides SDK configuration constants; it does not imply SPI initialization.
 
-## Границы и безопасность
+## Boundaries and safety
 
-`app_main()` предзагружает Gate=LOW и /OE=HIGH, независимо настраивает соответствующие выходы и повторяет обе неактивные команды. Все результаты проверяются; при ошибке нет сообщения об успешной инициализации соответствующего GPIO или безопасном электрическом состоянии. Это команды ПО, а не измерение уровней. LED activation запрещена во всех ветвях; GPIO19 не инициализируется как LED transport. После успешной GPIO/общей инициализации приложение запускает M02.D task foundation и возвращается из `app_main()`.
+`app_main()` preloads Gate=LOW and /OE=HIGH, configures the corresponding outputs independently and repeats both inactive commands. All return values are checked; a failure does not produce a claim of successful initialization of the affected GPIO or of a safe electrical state. These are software commands, not measured levels. LED activation is prohibited in every branch; GPIO19 is not initialized as LED transport. After successful GPIO/general initialization, the application starts the M02.D task foundation and returns from `app_main()`.
 
-Control, Safety, Telemetry, Render/SPI DMA, Input и ESP-NOW не реализованы. System Monitor собирает и публикует фактическую системную статистику. Инфраструктурные очереди и snapshots существуют; DMA-буферов, драйверов датчиков, генерации сигнала, включения ленты или SYSTEM_READY нет. Startup и IPC contracts описаны в PROJECT_STATUS.md. Watchdog/Kconfig baseline не квалифицирует будущие задачи и их таймауты. Тайминги SPI/WS2815 — **PROVISIONAL**, электрически не проверены; размеры буферов расчётные, память не выделяется. Monitor logging=1 задан для development; operational-конфигурация использует logging=0, сохраняя сбор и публикацию диагностики. Параметры находятся в `main/config/system_monitor_config.h`. При MONITOR_ENABLED=0 сбор отключён. Первый CPU sample N/A; методика и ограничения описаны в PROJECT_STATUS.md.
+Control, Safety, Telemetry, Render/SPI DMA, Input and ESP-NOW are not implemented. System Monitor is implemented to collect and publish actual system statistics. Infrastructure queues and snapshots exist; DMA buffers, sensor drivers, signal generation, LED activation and SYSTEM_READY do not. Startup and IPC contracts are described in PROJECT_STATUS.md. The watchdog/Kconfig baseline does not qualify future tasks or their timeouts. SPI/WS2815 timing is **PROVISIONAL** and has not been electrically verified; buffer sizes are calculated and memory is not allocated. Monitor logging=1 is the development setting; the operational configuration uses logging=0 while retaining collection and publication of diagnostics. Settings are in `main/config/system_monitor_config.h`. MONITOR_ENABLED=0 disables collection. The first CPU sample is N/A; methodology and limitations are documented in PROJECT_STATUS.md.
 
-ПО не гарантирует состояния Gate, /OE или DATA во время reset, ROM, bootloader, brownout и panic. Известная обратная подпитка остаётся открытым аппаратным вопросом. Аппаратные испытания требуют отдельного согласования и условий из архитектуры.
+Software cannot guarantee Gate, /OE or DATA states during reset, ROM, bootloader, brownout or panic. Known backfeeding remains an open hardware issue. Hardware tests require separate approval and compliance with the architectural prerequisites.
 
-## Стандартная сборка
+## Standard build
 
-1. Открыть существующую папку `HoneyComb_v1.5` в VS Code. Агент папку не переименовывает; абсолютные пути в исходниках не используются.
-2. В ESP-IDF extension выбрать уже установленный SDK **5.5.1** и его инструменты. Цель проекта — `esp32`, указанная в `sdkconfig.defaults`.
-3. После установки ZIP-патча выполнить **ESP-IDF: Full Clean Project**, затем стандартную команду **ESP-IDF: Build your project**. SDK создаёт `sdkconfig`, каталог `build` и таблицу разделов. Специальные скрипты не нужны.
-4. Проверить эффективный `sdkconfig`: 160 MHz, два ядра штатного IDF kernel, 100 Hz, Flash 4 MiB/DIO/40 MHz, PSRAM off, UART0/Monitor 115200, watchdogs, stack canary, runtime stats/trace с U64 и ESP_TIMER, ELF Core Dump to Flash и panic print/reboot. Для baud и зависимых параметров используются штатные производные значения SDK.
-5. Проверить сгенерированную таблицу разделов и границы бинарников; записать результат в `docs/PROJECT_STATUS.md`. Успешная сборка сама по себе не подтверждает электрическую безопасность или квалификацию всей архитектуры.
+1. Open the existing `HoneyComb_v1.5` folder in VS Code. Agents must not rename it; absolute paths are not used in source files.
+2. Select the installed SDK **5.5.1** and its tools in the ESP-IDF extension. The project target is `esp32`, specified in `sdkconfig.defaults`.
+3. After applying a ZIP patch, run **ESP-IDF: Full Clean Project**, followed by the standard **ESP-IDF: Build your project** command. The SDK generates `sdkconfig`, the `build` directory and the partition table. No special scripts are required.
+4. Check the effective `sdkconfig`: 160 MHz, two cores using the standard IDF kernel, 100 Hz, Flash 4 MiB/DIO/40 MHz, PSRAM off, UART0/Monitor 115200, watchdogs, stack canary, runtime stats/trace with U64 and ESP_TIMER, ELF Core Dump to Flash and panic print/reboot. Baud and dependent settings use standard SDK-derived values.
+5. Check the generated partition table and binary bounds; record results in `docs/PROJECT_STATUS.md`. A successful build alone does not demonstrate electrical safety or qualification of the entire architecture.
 
-Flash / Erase сейчас не разрешены. При отдельно согласованном аппаратном этапе использовать стандартные действия ESP-IDF extension Flash / Monitor, предварительно выполнив backup и требования изоляции выходов из архитектуры. Номер COM-порта в проект не записывать.
+Flash / Erase are not currently authorized. For a separately approved hardware stage, use the standard ESP-IDF extension Flash / Monitor actions after satisfying backup and output-isolation prerequisites from the architecture. Do not record the COM port in the project.
 
-## Конфигурация и артефакты
+## Configuration and artifacts
 
-`sdkconfig.defaults` хранится в Git как воспроизводимый baseline; корневые сгенерированные `sdkconfig` и `sdkconfig.old` игнорируются. Для каждой квалифицированной сборки отдельно сохранить её эффективный `sdkconfig`, defaults, partition CSV/сгенерированную таблицу, matching ELF/BIN/MAP, версию SDK, исходники и Git commit, если он имеется. Такие согласованные наборы можно хранить под `verification/qualified/`; правила игнорирования корневых артефактов на них не распространяются. Сейчас набор квалификации не создаётся и коммит отсутствует.
+`sdkconfig.defaults` is tracked in Git as a reproducible baseline; generated root-level `sdkconfig` and `sdkconfig.old` are ignored. For each qualified build, separately retain its effective `sdkconfig`, defaults, partition CSV/generated table, matching ELF/BIN/MAP, SDK version, source files and Git commit if available. Such approved sets may be stored under `verification/qualified/`; root artifact ignore rules do not apply to them. No qualified artifact set has been created yet.
