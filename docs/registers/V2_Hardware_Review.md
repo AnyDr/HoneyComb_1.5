@@ -8,12 +8,12 @@ Created during the V1.5 architecture review on 2026-12-11. Single shared English
 | Voice input | Existing VC-02 | Remove VC-02; evaluate integrated wake-word detection and offline command recognition (WakeNet + MultiNet or an equivalent solution). Select MCU, microphone/audio interface and memory budget against actual recognition performance and resource requirements. | OPEN |
 | LED data interface | Existing level shifter and DATA path | Design power-off isolation to prevent back-powering through all LED signal paths, including any backup data connection. Verify power sequencing, leakage, off-state voltages and signal integrity. | OPEN |
 | LED power switching | Existing low-side MOSFET topology | Move LED power disconnection to the high side of the LED supply, retain a defined common signal ground; evaluate switch/driver ratings, inrush, losses, thermal limits, protection, reset and fault behavior. | OPEN |
-| MOSFET temperature | Existing DS18B20 sensing arrangement | Develop a more compact temperature sensing solution with reproducible thermal coupling to the MOSFET, adequate accuracy/response time, electrical isolation where necessary and fault detection. | OPEN |
+| MOSFET temperature | Existing DS18B20 sensing arrangement | Develop a more compact temperature sensing solution with reproducible thermal coupling to the MOSFET, adequate accuracy/response time, electrical isolation where necessary and fault detection; evaluate means of detecting degraded thermal coupling. | OPEN |
 | MCU temperature | Classic ESP32; temperature acquisition not qualified | Require MCU die-temperature monitoring with official SDK sensor support when selecting the next MCU; keep die and MOSFET temperature as distinct diagnostic channels. Qualify accuracy and thresholds separately. | OPEN |
 | DC/DC readiness | NanoBuck EN/PG unused | Evaluate Power Good on both rails; verify logic and response to rail faults. | OPEN |
 | Voltage monitoring | 12 V nominal setpoint; actual rails not measured by firmware | Evaluate actual supply/rail voltage measurement. | OPEN |
 | Hardware current protection | Supervisory software; independent conductor protection not confirmed | Design independently rated fast protection; select against conductors and fault current. | OPEN |
-| Current sensor interface | Existing 3.3 V HW-525 and ADC calibration | Improve accuracy and independent sensor-fault detection; verify range and return topology. | OPEN |
+| Current sensor interface | Existing 3.3 V HW-525 and ADC calibration | Improve accuracy and independent sensor-fault detection; verify range and return topology; detect loss of module power, open signal and plausible stuck outputs where practicable. Consider sensitivity suited to actual operating range. | OPEN |
 | Power distribution | Existing strip injection and connections | Evaluate more reliable serviceable power connections. | OPEN |
 
 ## Safety boundary

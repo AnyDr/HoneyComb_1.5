@@ -89,7 +89,7 @@ Emergency channel не зависит от заполнения FIFO: защёл
 
 ### 5.4 Telemetry and local input
 
-- ADC1 CH7 oneshot, existing calibration and filtering. Preserve existing sampling state machine (including intervals between samples). DS18B20 via UART2, nonblocking conversion. Both available in ACTIVE and STANDBY. Normal measurement interval 5000 ms, accelerated 1000 ms, subject to exact V1.0 source verification. One common Telemetry Snapshot, timestamps per measurement and validity/age. Do not confuse service interval with measurement interval.
+Telemetry: см. [04 — Telemetry & Sensors](ru/04_Telemetry_and_Sensors.md).
 - EC11: existing debounce, detent and long-press logic (1500 ms observed in V1.0); Normal STANDBY ignores rotation and short clicks, long press wakes. Debug permits UI testing in STANDBY without implicit power enable or bypass of Safety; headless rendering may be separately enabled without DATA output. Default Normal.
 - VC-02 UART1 RX GPIO16, 115200 8N1, TX unused. Retain agreed command dictionary, recognition vs controller acknowledgement distinction.
 - Passive buzzer, existing LEDC config and sound patterns. Nonblocking sound playback; no direct state writes by Input. Verify exact LEDC timer/channel against source.
@@ -132,13 +132,13 @@ Stack diagnostics: warning at remaining ≤25%, critical at ≤512 B; most sever
 
 BOOT_SAFE → SYSTEM_INIT → RESOURCE_INIT → PERIPHERAL_INIT → SELF_CHECK → SYSTEM_READY → STANDBY. Drive safe commanded output states at earliest application opportunity, prohibit LED TX, capture reset cause, inspect flash/core dump, initialize shared infrastructure and tasks, owner tasks initialize their own peripherals, check readiness and sensor data. Concrete ordering/barriers must prevent any task using an uninitialized resource. System stays STANDBY after power restoration or reset, no automatic LED enable/test flash.
 
-Required: Control, Safety, Telemetry, Render, SPI/DMA, enabled protective sensors per applicable safety rules. Auxiliary: EC11, VC-02, Buzzer, ESP-NOW; diagnostic: Monitor, Core Dump. Optional component failure can degrade functionality without blocking safe remaining operation. Required failures prohibit LED enable. If no usable control path, remain off. Distinguish DISABLED, NOT_INITIALIZED, INITIALIZING, READY, DEGRADED, FAILED, TIMEOUT. Store reason code, first/last occurrence and count; no unbounded history. No infinite retries.
+Required functional subsystems: Control, Safety, Telemetry, Render, SPI/DMA. Sensor channels normally enabled; individual/both sensor faults are degraded protection, not an independent ordinary start blocker or trip without retained emergency, per chapter 04. Auxiliary: EC11, VC-02, Buzzer, ESP-NOW; diagnostic: Monitor, Core Dump. Optional component failure can degrade functionality without blocking safe remaining operation. Required failures prohibit LED enable. If no usable control path, remain off. Distinguish DISABLED, NOT_INITIALIZED, INITIALIZING, READY, DEGRADED, FAILED, TIMEOUT. Store reason code, first/last occurrence and count; no unbounded history. No infinite retries.
 
-All POWER ON requests use same readiness checks: mandatory tasks, SPI/DMA, Safety authorization, previous DMA quiescent, no active trip. Exact denial reason logged and communicated to command source. Preserve existing sensor fault/startup policy; require valid current and temperature for supervised normal powered tests. If the existing implementation differs from intended production policy, reconcile explicitly before changing semantics. Diagnostic configuration must not bypass protection or power a real load unsafely.
+All POWER ON requests use same readiness checks: mandatory tasks, SPI/DMA, Safety authorization, previous DMA quiescent, no active trip. Exact denial reason logged and communicated to command source. See chapter 04 for the owner-approved sensor fault/startup and retained-emergency recovery policy; require valid current and temperature for supervised normal powered qualification tests. Diagnostic configuration must not bypass protection or power a real load unsafely.
 
 ### 7.2 Safety
 
-Пороги и энергосистема: [02 — Power Supply & Power Management](ru/02_Power_Supply_and_Management.md). Сохраняются фактические filter/sample windows, recovery/latching, status classifications и audible behavior. Remote diagnostic categories: OVERCURRENT (red), OVERHEAT (red), SENSOR FAILURE (yellow), POWER MONITOR WARNING (yellow). Проверить reset/recovery/latch semantics включая MCU reset; не добавлять произвольные пороги.
+Пороги и энергосистема: [02 — Power Supply & Power Management](ru/02_Power_Supply_and_Management.md). Сохраняются фактические filter/sample windows, recovery/latching, status classifications и audible behavior. Remote diagnostic categories and sensor health policy: [04](ru/04_Telemetry_and_Sensors.md). Проверить reset/recovery/latch semantics включая MCU reset; не добавлять произвольные пороги.
 
 ### 7.3 Errors and watchdogs
 
@@ -193,7 +193,7 @@ Exact task stubs/readiness, file tree, source reuse and test boundaries to agree
 | O08 | Original R06 monitor ON/OFF and remaining effects qualification | M02/M06/M09 |
 | O09 | Electrical backfeed, reset output levels, actual current range qualification | Hardware R&D / safe supervised qualification |
 | O10 | Cause of ~43.8 ms Power service and former RMT flicker | Investigation as needed; compare M03/M04 |
-| O11 | Runtime sensor loss and safety latch behavior across reset, no silent behavioral change | M05/M09 |
+| O11 | Sensor loss policy in TEL-O04; safety latch behavior across reset remains open | M05/M09 |
 | O12 | ESP-NOW channel, power save, security, pairing and protocol | M08 |
 
 ## 10. Decision boundary

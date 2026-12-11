@@ -7,6 +7,7 @@
 - [01 — Main Controller](01_Main_Controller.md)
 - [02 — Power Supply & Power Management](02_Power_Supply_and_Management.md)
 - [03 — LED System & Data Transport](03_LED_System_and_Data_Transport.md)
+- [04 — Telemetry & Sensors](04_Telemetry_and_Sensors.md)
 
 ## Общие ресурсы
 

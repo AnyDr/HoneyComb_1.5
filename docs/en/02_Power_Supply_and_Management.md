@@ -103,34 +103,15 @@ Independent PSU and conductor protection (fuses), local DC/DC protection and HC_
 | Max confirming sample gap | 2000 ms | 3000 ms |
 | Health overdue | 7000 ms | 10000 ms |
 
-Confirmation uses distinct valid measurements, not a timer alone. A recovery threshold does not start the lamp. Current protection is mandatory. HW-525 calibration: offset 1675784 µV, sensitivity +11705 µV/A; empirical range 0.038–4.758 A, with 13–15 A thresholds outside it. Positive extrapolated values retain their quality flag and are eligible for protection; a single analog reading cannot establish sensor power/presence. Qualify the protection range before relying on these thresholds. 156/180 W at 12 V are calculated warning/trip levels, not permissible wiring power.
+Confirmation uses distinct valid measurements, not a timer alone. A recovery threshold does not start the lamp. Both channels are mandatory to implement and normally enabled. Sensor loss means YELLOW and unavailable corresponding protection, not an independent trip; the functioning channel continues. After a retained emergency both channels must qualify manual recovery. Calibration, extrapolation and quality rules are in [04 — Telemetry & Sensors](04_Telemetry_and_Sensors.md). The 13–15 A protection range requires independent reference qualification. 156/180 W at 12 V are calculated warning/trip levels, not permissible wiring power.
 
 Safety is never disabled under load. Driver and pull-downs do not establish safe levels during reset, brownout or partial power. Known backfeed remains a constraint: MCU-O01/MCU-O02 apply; full-load tests are prohibited until mitigation or adequate independent protection is verified. Fault tests use isolated LED power/DATA; current qualification uses an independently limited safe load.
 
 ## 6. Diagnostics and energy accounting
 
-Telemetry owns measurements and Energy Meter; Control supplies power state, Safety supplies protection status, and Monitor and ESP-NOW read coherent snapshots. Measurement, integration and publication are independent of UART logging and connectivity. No periodic Flash persistence.
+Control publishes power state, transition phase, commanded Gate /OE / TX Permission, errors, start blockers and transition durations. Safety publishes protection status and emergency cause. Telemetry measures total current/temperature and owns DC/AC power estimates, PSU loss and Energy Meter; the detailed contract, calibration, attribution and coverage are in [04 — Telemetry & Sensors](04_Telemetry_and_Sensors.md). No periodic Flash persistence; long-term statistics belong to the external ESP-NOW collector.
 
-| Data | Units / meaning |
-| --- | --- |
-| Supply Voltage | 12 V setpoint |
-| Supply Current | mA, signed |
-| Estimated DC Power | mW; nominal 12 V × current |
-| MOSFET Temperature | °C; DS18B20 |
-| Session / Active / Standby Energy | mWh |
-| Average Power / Peak Current | mW / mA |
-| Energy Data Coverage | % |
-| Measurement Age / Uptime | ms |
-| Data Quality / Sensor Status | Validity, calibration, stale |
-| Power State / Transition Phase | Control Snapshot |
-| Gate / OE / TX Permission | Commanded |
-| Last Error / Start Blockers / Transition Duration | Control Snapshot |
-| Safety Status / Emergency Cause | Safety Snapshot |
-| 3.3 V / 5 V actual voltage; PSU temp / fan RPM; AC power | N/A |
-
-Energy is estimated by integrating P × Δt over valid measurement timestamps (Wh = W·s / 3600). Use 64-bit accumulators with fractional carry; omit missing and invalid intervals, do not mask signed measurements, and settle negative-power treatment and permitted interval bounds in Telemetry. Active Energy includes ON/OFF; Standby Energy covers STANDBY. Their sum equals Session Energy when all accounted intervals are classified; other intervals are not presented as classified. Average Power refers to accounted time, Peak Current to recorded measurements, and coverage to the fraction of time validly accounted for. No extra task or unbounded history is needed.
-
-ESP-NOW carries cumulative counters, instantaneous values, device ID and unique boot-session ID, sequence, uptime, age and quality. The external collector accounts for deltas within a session, excludes double counting on duplicate/reordered messages and distinguishes reboot. A lost packet is compensated by a subsequent successfully received cumulative counter from the same session. RAM is lost at reset/power loss; the untransmitted energy tail may be lost. Long-term storage belongs to the collector. Format, reporting interval and telemetry request are agreed in Communication; DC estimates are not AC energy measurements.
+Actual 3.3/5/12 V rails, PSU temperature, fan RPM and measured AC power are unavailable. Estimated AC power and PSU loss are available only after PSU Model qualification; these are not mains measurements. Energy corrections never feed Safety.
 
 ## 7. Registers and sources
 
