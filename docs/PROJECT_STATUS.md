@@ -1,15 +1,16 @@
 # HoneyComb V1.5 — Project Status
 
-Дата: 2026-12-07. Подготовлен корректирующий патч M02.C.1 после аудита исходников M02.C.
+Дата: 2026-12-07. M02.C/C.1 приняты на уровне исходников, host mock и чистой сборки. Подготовлен M02.D — System Monitor; аппаратная квалификация впереди.
 
 | Этап | Статус |
 |---|---|
 | M00 | CLOSED for design; baseline не является полной квалификацией |
 | M01.A–M01.E | APPROVED at design level |
 | M02.A/B | ACCEPTED at source review and operator build level; hardware NOT RUN |
-| M02.C — FreeRTOS Foundation | Operator Build PASS; audit found startup/IPC defects; acceptance pending M02.C.1 |
-| M02.C.1 — Foundation Correctness | PATCH PREPARED; host mock checks PASS; ESP-IDF Build and runtime NOT RUN |
-| M02.D — System Monitor | PENDING |
+| M02.C — FreeRTOS Foundation | ACCEPTED with M02.C.1 at source/host/build level; hardware NOT RUN |
+| M02.C.1 — Foundation Correctness | ACCEPTED; host mock 12/12 PASS; operator Full Clean Build PASS; hardware NOT RUN |
+| M02.D — System Monitor | PATCH PREPARED; host mock checks PASS; operator ESP-IDF Build and hardware NOT RUN |
+| M02.E — Foundation Qualification | PENDING |
 | M03–M09 | PENDING |
 
 Реализованы независимая структура ESP-IDF, конфигурационные заголовки, defaults, утверждённая таблица разделов и foundation entry point. Сохранены только неактивные команды Gate LOW / /OE HIGH с независимой обработкой ошибок и повторным удержанием обеих команд. При ошибках электрическое состояние объявляется неизвестным. LED activation запрещена; обязательные функциональные подсистемы не реализованы.
@@ -19,14 +20,14 @@ M02.C добавляет bounded task registry, startup ACK/release barrier, 16-
 ## Проверки текущего этапа
 
 - Аудит M02.C выявил восемь несоответствий согласованному контракту. M02.C.1 исправляет startup barrier, registry, FIFO, emergency, snapshots, Render revision и статусы.
-- SDK: определения и зависимости использованных Kconfig-символов, GPIO API и SPI-констант проверены по установленному ESP-IDF 5.5.1. Эффективный sdkconfig из архива M02.A/B проверен; M02.C.1 не изменяет конфигурацию.
+- SDK: определения и зависимости использованных Kconfig-символов, GPIO API и SPI-констант проверены по установленному ESP-IDF 5.5.1. Эффективный sdkconfig из архива M02.A/B проверен; M02.C.1 не изменяет конфигурацию. M02.D меняет только выбор runtime counter U32 → U64 в defaults и effective sdkconfig по отдельному согласованию.
 - Разделы CSV: нет пересечений, data alignment 4 KiB, app alignment 64 KiB; factory 3776 KiB, coredump 256 KiB; конец `0x400000`, ровно 4 MiB.
 - Задачи: конфигурация 6 задач и суммарный stack budget 24576 B сохраняются; runtime-создание выполняется M02.C через штатный pinned-task API.
 - LED: расчётные размеры 2664 / 10656 / 128 / 10784 B; default double DMA 21568 B, single DMA 10784 B. Буферы не выделены.
 - Архитектурный документ сохранён без изменений. V1.0 не читался и не изменялся. Коммитов и аппаратных операций нет.
 - M02.A/B: операторская сборка PASS, image size 205497 B; Flash Code 91726 B, Flash Data 47544 B, IRAM 55499 B, static DRAM 13768 B, RTC SLOW 56 B.
 - M02.C: операторская сборка PASS, image size 214265 B; Flash Code 94922 B, Flash Data 49688 B, IRAM 58911 B, static DRAM 14576 B, RTC SLOW 56 B. Binary 0x34570; factory 0x3B0000; bootloader 0x6680, свободно 0x980 B. В представленном логе ошибок/предупреждений не обнаружено.
-- M02.C.1: host GCC C11 с mock API FreeRTOS/POSIX threads; это проверка логики, а не ESP-IDF Build. Проверены FIFO saturation/order/counters, normal startup, mandatory create/ACK/PREPARE failures, optional Monitor create/ACK/PREPARE failures, queue/GPIO failure, early emergency и Monitor disabled. Стандартную VS Code Build M02.C.1 выполняет оператор.
+- M02.C.1: host GCC C11 с mock API FreeRTOS/POSIX threads; это проверка логики, а не ESP-IDF Build. Проверены FIFO saturation/order/counters, normal startup, mandatory create/ACK/PREPARE failures, optional Monitor create/ACK/PREPARE failures, queue/GPIO failure, early emergency и Monitor disabled. Оператор выполнил Full Clean + VS Code Build: PASS. Первоначальный incremental link failure исчез без изменения исходников. Image 214889 B, Flash Code 95294 B, Flash Data 49672 B, IRAM 59147 B, static DRAM 14752 B, RTC SLOW 56 B. Binary 0x347e0; factory 0x3B0000, free 0x37B820; generated partition table подтверждает NVS 24 KiB, PHY 4 KiB, factory 3776 KiB, coredump 256 KiB. Bootloader 0x6680/free 0x980.
 - Hardware tests / Flash / Erase: **NOT RUN**.
 
 ## Уточнения и открытые вопросы
@@ -36,7 +37,7 @@ M02.C добавляет bounded task registry, startup ACK/release barrier, 16-
 - UART0 по умолчанию использует 115200 baud; скрытый monitor baud наследует console baud и не настраивается независимо.
 - O01: точный исходный V1.0 и его поведение не инвентаризировались; миграция вне A/B.
 - O02/O05: SPI timing, waveform, task stacks, scheduling и watchdog/progress timing не квалифицированы. Расчётные бюджеты не являются замерами.
-- O07: операторская сборка, эффективный sdkconfig, generated partitions, binary bounds, backup Flash, 4 MiB boot и Core Dump capacity/decode ещё требуют проверки по согласованному этапу.
+- O07: M02.C.1 clean build и generated partitions подтверждены. Для M02.D необходима новая чистая сборка и проверка U64. Backup Flash, 4 MiB boot и Core Dump capacity/decode ещё требуют проверки.
 - O09: reset-state, backfeed и электрическая безопасность остаются OPEN; программные команды не закрывают аппаратные вопросы.
 
 ## Контракт M02.C.1
@@ -46,4 +47,15 @@ M02.C добавляет bounded task registry, startup ACK/release barrier, 16-
 - Emergency: первая причина сохраняется, повторная публикация пробуждает Control при наличии handle, initial check перед первым ожиданием. Safety владеет диагностическим snapshot; Control только читает и фиксирует результат команд. Render читает latest mailbox через peek, registry хранит последнюю увиденную revision; это не подтверждение вывода кадра. Foundation принудительно запрещает TX и LED activation. Notification index 0, биты 0/1 для Control и бит 2 для Render, очистка наблюдённых битов на выходе из wait.
 - PREPARE timeout относится к bootstrap, а не к самостоятельному timeout ожидания RELEASE в задаче. Это сознательный выбор для исключения гонки локального таймаута с окончательным решением bootstrap. Runtime deadlines/watchdog и реальное SMP-поведение ещё требуют квалификации.
 
-Следующий этап: **M02.D — System Monitor, pending M02.C.1 operator build/review and explicit approval.** Flash/Erase не разрешены.
+## Контракт M02.D — System Monitor
+
+- Единственная задача HC_Monitor (Core 0, priority 1, stack 4096 B) после существующего RELEASE становится владельцем System Snapshot. Начальный snapshot содержит состояние bootstrap и опциональный init memory baseline. READY только после первой успешной публикации; выключенный, не созданный или исключённый Monitor не имитирует измерения.
+- Первый sample сразу после RELEASE, затем абсолютные monotonic deadlines с периодом 5000 ms, ожидание через vTaskDelay с проверкой срока. Просроченные интервалы пропускаются, без catch-up bursts. Sample counter считает попытки сбора после получения startup snapshot; publication errors и missed slots учитываются до следующей успешной публикации. Collection duration — elapsed wall time сбора до публикации, включая возможное вытеснение, не WCET. Опциональный previous report duration относится к предыдущему периодическому UART report, не включает boot/warnings.
+- CPU0/1: delta Idle Task runtime / фактический интервал для каждого ядра; vTaskGetInfo под штатной синхронизацией SDK, источник ESP_TIMER (microseconds), U64. Первый замер N/A; при регрессии counters/invalid interval N/A. При idle delta чуть больше окна допускается clamp до 0% (до двух tick endpoint skew); более крупное расхождение N/A. Это scheduler-accounted estimate; незавершённый task slice может запаздывать, IRQ не учитываются отдельно. Проверить на реальном ESP32 под idle/load, включая длительную работу >72 min.
+- Heap: MALLOC_CAP_INTERNAL|MALLOC_CAP_8BIT и дополнительно MALLOC_CAP_DMA для DMA-подмножества. Пулы пересекаются; не суммировать. Minimum free — исторический минимум по семантике SDK (сумма региональных minima, не обязательный одновременный глобальный минимум). Init before/after — снимки до shared resource initialization и после PREPARE, до RELEASE, не точная атрибуция allocator overhead. После возврата app_main возможны изменения heap.
+- Task registry + runtime metadata: actual affinity, current priority, instantaneous state, stack HWM bytes. Только валидные handles; foundation сохраняет TCB даже для parked tasks. HWM исторический минимум свободного стека, не текущая глубина. Warning <=25%, critical <=512 B с приоритетом critical; сообщения при изменении категории, независимо от periodic log. Диагностические пороги не инициируют shutdown.
+- Копии command counters, occupancy/approximate peak, subsystem snapshots, sensor validity/age, emergency latch. Не реализованные FPS/transport statistics/ESP-NOW остаются N/A. Нет фиктивных измерений или READY для функциональных подсистем. Снимки разных владельцев не являются атомарным общесистемным моментом.
+- HC_SYS_MONITOR_ENABLED=0 исключает задачу и сбор. LOG_ENABLED=0 отключает periodic formatting/UART, но не collection, publication, boot и реальные warnings/errors. TASK_DETAILS расширяет только periodic output. PROFILING добавляет измерение времени периодического отчёта, только если он включён. INIT_MEMORY независимо управляет boot baseline при включённом Monitor. Структуры fixed-size, без регулярного application malloc/free. Никаких новых GPIO, датчиков, SPI/DMA, Wi-Fi или дополнительных задач.
+- Host tests: детерминированные mock SDK с проверкой форматов и виртуальным временем, плюс предыдущие POSIX regression scenarios для foundation. Не ESP-IDF/Xtensa build и не квалификация реального SMP. См. отдельный test archive. Размер snapshot в host ABI 656 B; фактический размер и затраты RAM/stack измерить после сборки и запуска.
+
+Следующий этап: **M02.E — Foundation Qualification, после operator Full Clean Build M02.D и отдельного разрешения на backup/flash с физической изоляцией LED power/DATA.** Пока Flash/Erase не разрешены.

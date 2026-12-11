@@ -40,6 +40,8 @@ bool hc_tasks_mark_prepared(hc_task_id_t id);
 bool hc_tasks_mark_operational(hc_task_id_t id);
 bool hc_tasks_mark_aborted(hc_task_id_t id);
 bool hc_tasks_mark_optional_failed(hc_task_id_t id);
+/* Monitor only, after the first successful diagnostic publication. */
+bool hc_tasks_mark_monitor_ready(void);
 bool hc_tasks_mark_optional_status(hc_task_id_t id, hc_subsystem_status_t status);
 /* Task-context only. A notification target may exist before RELEASE. */
 TaskHandle_t hc_tasks_get_notification_handle(hc_task_id_t id);

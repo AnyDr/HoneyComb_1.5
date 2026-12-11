@@ -11,6 +11,7 @@
 #include "hc_snapshots.h"
 #include "hc_task_entries.h"
 #include "hc_tasks.h"
+#include "hc_system_monitor.h"
 #include "resource_config.h"
 #include "system_monitor_config.h"
 #include "task_config.h"
@@ -134,7 +135,7 @@ static bool create_task(hc_task_id_t id)
 static bool publish_startup_status(hc_subsystem_status_t foundation,
                                    hc_subsystem_status_t monitor)
 {
-    const hc_system_snapshot_t system = {
+    hc_system_snapshot_t system = {
         .timestamp_us = esp_timer_get_time(),
         .foundation_revision = 1,
         .led_activation_allowed = false,
@@ -142,6 +143,9 @@ static bool publish_startup_status(hc_subsystem_status_t foundation,
         .monitor_status = monitor,
         .foundation_status = foundation,
     };
+    if (foundation == HC_SUBSYSTEM_READY) {
+        hc_system_monitor_init_memory_after(&system);
+    }
     return hc_snapshots_publish_system(&system);
 }
 
@@ -155,7 +159,7 @@ static bool abort_created_tasks(const char *reason, hc_subsystem_status_t monito
             hc_tasks_mark_aborted(id);
         }
     }
-    if (monitor == HC_SUBSYSTEM_UNIMPLEMENTED) {
+    if (monitor == HC_SUBSYSTEM_INITIALIZING || monitor == HC_SUBSYSTEM_UNIMPLEMENTED) {
         monitor = HC_SUBSYSTEM_NOT_INITIALIZED;
     }
     (void)publish_startup_status(HC_SUBSYSTEM_FAILED, monitor);
@@ -167,11 +171,12 @@ static bool abort_created_tasks(const char *reason, hc_subsystem_status_t monito
 
 bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
 {
-    ESP_LOGI(TAG, "M02.C.1 FOUNDATION");
+    ESP_LOGI(TAG, "M02.D FOUNDATION");
     if (!gpio_inactive_commands_ok) {
         ESP_LOGE(TAG, "FOUNDATION startup aborted: inactive GPIO initialization failed");
         return false;
     }
+    hc_system_monitor_init_memory_before();
     if (!hc_tasks_init()) {
         ESP_LOGE(TAG, "FOUNDATION startup aborted: Task Registry resource FAILED");
         return false;
@@ -224,7 +229,7 @@ bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
             monitor_status = HC_SUBSYSTEM_FAILED;
             ESP_LOGW(TAG, "HC_TASK: HC_Monitor optional creation FAILED");
         } else {
-            monitor_status = HC_SUBSYSTEM_UNIMPLEMENTED;
+            monitor_status = HC_SUBSYSTEM_INITIALIZING;
         }
     } else {
         ESP_LOGI(TAG, "HC_TASK: HC_Monitor omitted by configuration");
@@ -270,7 +275,7 @@ bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
     xEventGroupSetBits(s_startup_events, HC_STARTUP_RELEASE_BIT |
         (monitor_allowed ? HC_MONITOR_RELEASE_BIT : 0U));
     ESP_LOGI(TAG, "Foundation startup barrier passed; RELEASE granted");
-    ESP_LOGW(TAG, "Functional subsystems not implemented");
+    ESP_LOGW(TAG, "Lamp functional subsystems not implemented");
     ESP_LOGW(TAG, "LED activation prohibited");
     ESP_LOGI(TAG, "STANDBY / FOUNDATION_ONLY");
     return true;

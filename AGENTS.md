@@ -13,9 +13,11 @@
 - Never build without the current milestone's authorization. Never flash or erase hardware without explicit operator authorization; observe architecture backup/isolation prerequisites.
 - Do not commit, tag, add remotes or push without authorization. Preserve effective build metadata for qualified builds.
 - Report all modified files and verification results. Distinguish facts from assumptions; never claim an unperformed build, test or electrical check passed.
-- Stop at the approved milestone boundary. M02.D requires separate operator approval after M02.C.1 review/build.
+- Stop at the approved milestone boundary. M02.D is approved; M02.E requires separate operator approval after M02.D build/review.
 
-M02.C / M02.C.1 implementation boundary:
-- Six application task entry points exist only as foundation placeholders.
+M02.D implementation boundary:
+- Six application tasks by default. Only HC_Monitor performs functional diagnostics; the other five are foundation placeholders.
 - Command FIFO, Render mailbox, snapshots and emergency latch are infrastructure only.
-- No functional driver, safety algorithm, LED activation or System Monitor collection belongs in M02.C or M02.C.1.
+- No functional lamp driver, safety algorithm, LED activation or network implementation belongs in M02.D.
+- Monitor owns System Snapshot after bootstrap RELEASE. Logging must not control collection/publication. Preserve U64 ESP_TIMER runtime statistics and distinguish N/A from zero.
+- After applying a ZIP replacement, operator uses standard VS Code Full Clean Project then Build.

@@ -120,6 +120,83 @@ typedef struct {
     hc_subsystem_status_t safety_status;
 } hc_safety_snapshot_t;
 
+/* Diagnostics are copy-based values, not handles or mutable pointers. */
+typedef struct {
+    uint32_t total_bytes;
+    uint32_t free_bytes;
+    uint32_t minimum_free_bytes;
+    uint32_t largest_free_block;
+    uint32_t allocated_blocks;
+    uint32_t free_blocks;
+} hc_monitor_heap_t;
+
+typedef struct {
+    bool valid;
+    hc_monitor_heap_t internal_before, internal_after;
+    hc_monitor_heap_t dma_before, dma_after;
+} hc_monitor_init_memory_t;
+
+typedef enum {
+    HC_STACK_UNKNOWN = 0,
+    HC_STACK_NORMAL,
+    HC_STACK_WARNING,
+    HC_STACK_CRITICAL
+} hc_stack_status_t;
+
+typedef struct {
+    bool registry_valid;
+    bool runtime_valid;
+    bool operational;
+    uint8_t configured_core;
+    uint8_t configured_priority;
+    int32_t affinity;
+    uint32_t priority;
+    uint32_t stack_bytes;
+    uint32_t stack_hwm_bytes;
+    eTaskState task_state;
+    hc_startup_status_t startup_status;
+    hc_subsystem_status_t subsystem_status;
+    hc_stack_status_t stack_status;
+} hc_monitor_task_t;
+
+typedef struct {
+    bool valid;
+    uint16_t load_permille; /* 0..1000 = 0.0..100.0 percent */
+    uint64_t interval_us;
+} hc_monitor_cpu_t;
+
+typedef struct {
+    bool valid;
+    uint64_t sample_count;
+    uint64_t missed_samples;
+    uint64_t publication_errors;
+    uint64_t sample_interval_us;
+    uint64_t collection_us;
+    uint64_t max_collection_us;
+    bool previous_report_valid;
+    uint64_t previous_report_us;
+    uint64_t max_report_us;
+    uint64_t uptime_us;
+    int32_t reset_reason;
+    hc_monitor_cpu_t cpu[2];
+    hc_monitor_heap_t internal_heap, dma_heap;
+    hc_monitor_task_t tasks[HC_TASK_COUNT];
+    bool commands_valid;
+    uint32_t queue_occupancy, queue_high_water;
+    uint32_t commands_accepted, commands_busy, commands_rejected;
+    uint32_t completed_unsupported, completed_safety_blocked;
+    bool control_valid, render_valid, telemetry_valid, safety_valid, emergency_valid;
+    bool standby, render_tx_permission, emergency_latched;
+    bool current_valid, temperature_valid;
+    uint64_t current_age_us, temperature_age_us;
+    float current_a, temperature_c;
+    hc_emergency_reason_t emergency_reason;
+    hc_subsystem_status_t control_status, power_status, renderer_status, transport_status;
+    hc_subsystem_status_t telemetry_status, safety_status, communication_status;
+    /* Render performance and network statistics are unavailable in M02.D. */
+    bool render_metrics_valid, communication_metrics_valid;
+} hc_monitor_metrics_t;
+
 typedef struct {
     int64_t timestamp_us;
     uint32_t foundation_revision;
@@ -127,6 +204,8 @@ typedef struct {
     bool gpio_inactive_commands_confirmed;
     hc_subsystem_status_t monitor_status;
     hc_subsystem_status_t foundation_status;
+    hc_monitor_init_memory_t init_memory;
+    hc_monitor_metrics_t monitor;
 } hc_system_snapshot_t;
 
 #endif

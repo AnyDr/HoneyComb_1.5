@@ -1,6 +1,6 @@
 # HoneyComb V1.5
 
-Независимый ESP-IDF-проект лампы HoneyComb. Текущий этап — M02.C.1: изоляция проекта, конфигурация, неактивные GPIO-команды и foundation-infrastructure для задач и межзадачной связи. Функциональные подсистемы ещё не реализованы.
+Независимый ESP-IDF-проект лампы HoneyComb. Текущий этап — M02.D: task/IPC foundation и System Monitor. Функциональные подсистемы лампы ещё не реализованы.
 
 Платформа: ESP32-D0WD-V3 rev. 3.1, 888 WS2815; C, ESP-IDF **5.5.1**, Windows / VS Code с ESP-IDF extension. CPU 160 MHz, штатное двухъядерное ESP-IDF SMP, tick 100 Hz, Flash 4 MiB DIO 40 MHz, PSRAM выключена, UART0/Monitor 115200 baud. Внутреннее имя — `honeycomb_lamp_v15`, версия — `1.5.0`.
 
@@ -29,9 +29,9 @@
 
 ## Границы и безопасность
 
-`app_main()` предзагружает Gate=LOW и /OE=HIGH, независимо настраивает соответствующие выходы и повторяет обе неактивные команды. Все результаты проверяются; при ошибке нет сообщения об успешной инициализации соответствующего GPIO или безопасном электрическом состоянии. Это команды ПО, а не измерение уровней. LED activation запрещена во всех ветвях; GPIO19 не инициализируется как LED transport. После успешной GPIO/общей инициализации приложение запускает M02.C.1 task foundation и возвращается из `app_main()`.
+`app_main()` предзагружает Gate=LOW и /OE=HIGH, независимо настраивает соответствующие выходы и повторяет обе неактивные команды. Все результаты проверяются; при ошибке нет сообщения об успешной инициализации соответствующего GPIO или безопасном электрическом состоянии. Это команды ПО, а не измерение уровней. LED activation запрещена во всех ветвях; GPIO19 не инициализируется как LED transport. После успешной GPIO/общей инициализации приложение запускает M02.D task foundation и возвращается из `app_main()`.
 
-Control, Safety, Telemetry, Render/SPI DMA, Input, System Monitor и ESP-NOW не реализованы. Инфраструктурные очереди и snapshots существуют; DMA-буферов, драйверов датчиков, генерации сигнала, включения ленты или SYSTEM_READY нет. Startup и IPC contracts описаны в PROJECT_STATUS.md. Watchdog/Kconfig baseline не квалифицирует будущие задачи и их таймауты. Тайминги SPI/WS2815 — **PROVISIONAL**, электрически не проверены; размеры буферов расчётные, память не выделяется. Monitor logging=1 задан для development; будущая operational-конфигурация использует logging=0, сохраняя сбор и публикацию диагностики.
+Control, Safety, Telemetry, Render/SPI DMA, Input и ESP-NOW не реализованы. System Monitor собирает и публикует фактическую системную статистику. Инфраструктурные очереди и snapshots существуют; DMA-буферов, драйверов датчиков, генерации сигнала, включения ленты или SYSTEM_READY нет. Startup и IPC contracts описаны в PROJECT_STATUS.md. Watchdog/Kconfig baseline не квалифицирует будущие задачи и их таймауты. Тайминги SPI/WS2815 — **PROVISIONAL**, электрически не проверены; размеры буферов расчётные, память не выделяется. Monitor logging=1 задан для development; operational-конфигурация использует logging=0, сохраняя сбор и публикацию диагностики. Параметры находятся в `main/config/system_monitor_config.h`. При MONITOR_ENABLED=0 сбор отключён. Первый CPU sample N/A; методика и ограничения описаны в PROJECT_STATUS.md.
 
 ПО не гарантирует состояния Gate, /OE или DATA во время reset, ROM, bootloader, brownout и panic. Известная обратная подпитка остаётся открытым аппаратным вопросом. Аппаратные испытания требуют отдельного согласования и условий из архитектуры.
 
@@ -39,8 +39,8 @@ Control, Safety, Telemetry, Render/SPI DMA, Input, System Monitor и ESP-NOW н�
 
 1. Открыть существующую папку `HoneyComb_v1.5` в VS Code. Агент папку не переименовывает; абсолютные пути в исходниках не используются.
 2. В ESP-IDF extension выбрать уже установленный SDK **5.5.1** и его инструменты. Цель проекта — `esp32`, указанная в `sdkconfig.defaults`.
-3. Выполнить стандартную команду **ESP-IDF: Build your project**. SDK создаёт `sdkconfig`, каталог `build` и таблицу разделов. Специальные скрипты не нужны.
-4. Проверить эффективный `sdkconfig`: 160 MHz, два ядра штатного IDF kernel, 100 Hz, Flash 4 MiB/DIO/40 MHz, PSRAM off, UART0/Monitor 115200, watchdogs, stack canary, runtime stats/trace, ELF Core Dump to Flash и panic print/reboot. Для baud и зависимых параметров используются штатные производные значения SDK.
+3. После установки ZIP-патча выполнить **ESP-IDF: Full Clean Project**, затем стандартную команду **ESP-IDF: Build your project**. SDK создаёт `sdkconfig`, каталог `build` и таблицу разделов. Специальные скрипты не нужны.
+4. Проверить эффективный `sdkconfig`: 160 MHz, два ядра штатного IDF kernel, 100 Hz, Flash 4 MiB/DIO/40 MHz, PSRAM off, UART0/Monitor 115200, watchdogs, stack canary, runtime stats/trace с U64 и ESP_TIMER, ELF Core Dump to Flash и panic print/reboot. Для baud и зависимых параметров используются штатные производные значения SDK.
 5. Проверить сгенерированную таблицу разделов и границы бинарников; записать результат в `docs/PROJECT_STATUS.md`. Успешная сборка сама по себе не подтверждает электрическую безопасность или квалификацию всей архитектуры.
 
 Flash / Erase сейчас не разрешены. При отдельно согласованном аппаратном этапе использовать стандартные действия ESP-IDF extension Flash / Monitor, предварительно выполнив backup и требования изоляции выходов из архитектуры. Номер COM-порта в проект не записывать.

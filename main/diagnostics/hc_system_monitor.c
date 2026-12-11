@@ -1,0 +1,416 @@
+#include "hc_system_monitor.h"
+#include "system_monitor_config.h"
+
+#if HC_SYS_MONITOR_ENABLED
+#include <inttypes.h>
+#include <stdio.h>
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/idf_additions.h"
+#include "hc_commands.h"
+#include "hc_emergency.h"
+#include "hc_snapshots.h"
+#include "hc_tasks.h"
+#include "resource_config.h"
+
+_Static_assert(sizeof(configRUN_TIME_COUNTER_TYPE) == 8U, "Monitor needs 64-bit runtime counters");
+_Static_assert(sizeof(StackType_t) == 1U, "Stack HWM units must be bytes on ESP32");
+_Static_assert(configNUMBER_OF_CORES == 2, "Monitor expects two cores");
+#if !CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER || !configGENERATE_RUN_TIME_STATS || !configUSE_TRACE_FACILITY
+#error "Monitor needs ESP_TIMER runtime statistics and trace facility"
+#endif
+
+static const char *const TAG = "HC_MON";
+#define HC_INTERNAL_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
+#define HC_DMA_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA | MALLOC_CAP_8BIT)
+#define HC_PERIOD_US ((uint64_t)HC_SYS_MONITOR_PERIOD_MS * 1000U)
+#define HC_TICK_US (1000000U / configTICK_RATE_HZ)
+
+/* Bounded storage; not placed on the Monitor stack. Only HC_Monitor accesses
+ * the working copy after RELEASE. The synchronized System Snapshot is public. */
+static hc_system_snapshot_t s_work; /* init_memory used by bootstrap before RELEASE */
+static struct {
+    bool valid;
+    uint64_t time_us;
+    uint64_t idle_us;
+} s_cpu_previous[2];
+static hc_stack_status_t s_stack_previous[HC_TASK_COUNT];
+
+static void collect_heap(hc_monitor_heap_t *out, uint32_t caps)
+{
+    multi_heap_info_t info;
+    heap_caps_get_info(&info, caps);
+    *out = (hc_monitor_heap_t){
+        .total_bytes = (uint32_t)heap_caps_get_total_size(caps),
+        .free_bytes = (uint32_t)info.total_free_bytes,
+        .minimum_free_bytes = (uint32_t)info.minimum_free_bytes,
+        .largest_free_block = (uint32_t)info.largest_free_block,
+        .allocated_blocks = (uint32_t)info.allocated_blocks,
+        .free_blocks = (uint32_t)info.free_blocks,
+    };
+}
+
+void hc_system_monitor_init_memory_before(void)
+{
+#if HC_SYS_MONITOR_INIT_MEMORY
+    collect_heap(&s_work.init_memory.internal_before, HC_INTERNAL_CAPS);
+    collect_heap(&s_work.init_memory.dma_before, HC_DMA_CAPS);
+#endif
+}
+
+void hc_system_monitor_init_memory_after(hc_system_snapshot_t *system)
+{
+#if HC_SYS_MONITOR_INIT_MEMORY
+    if (system == NULL) return;
+    collect_heap(&s_work.init_memory.internal_after, HC_INTERNAL_CAPS);
+    collect_heap(&s_work.init_memory.dma_after, HC_DMA_CAPS);
+    s_work.init_memory.valid = true;
+    system->init_memory = s_work.init_memory;
+    ESP_LOGI(TAG, "INIT internal free before=%" PRIu32 " after=%" PRIu32 " B; DMA before=%" PRIu32 " after=%" PRIu32 " B",
+             s_work.init_memory.internal_before.free_bytes, s_work.init_memory.internal_after.free_bytes,
+             s_work.init_memory.dma_before.free_bytes, s_work.init_memory.dma_after.free_bytes);
+    /* Before/after measures the whole init interval, not exact allocator cost. */
+#else
+    (void)system;
+#endif
+}
+
+static void collect_cpu(unsigned core, hc_monitor_cpu_t *out)
+{
+    *out = (hc_monitor_cpu_t){0};
+    TaskHandle_t idle = xTaskGetIdleTaskHandleForCore((BaseType_t)core);
+    if (idle == NULL) {
+        s_cpu_previous[core].valid = false;
+        return;
+    }
+    TaskStatus_t status;
+    const uint64_t before = (uint64_t)esp_timer_get_time();
+    vTaskGetInfo(idle, &status, pdFALSE, eInvalid);
+    const uint64_t after = (uint64_t)esp_timer_get_time();
+    const uint64_t now = before + (after - before) / 2U;
+    const uint64_t runtime = status.ulRunTimeCounter;
+    if (s_cpu_previous[core].valid && now > s_cpu_previous[core].time_us &&
+        runtime >= s_cpu_previous[core].idle_us) {
+        const uint64_t elapsed = now - s_cpu_previous[core].time_us;
+        const uint64_t idle_delta = runtime - s_cpu_previous[core].idle_us;
+        out->interval_us = elapsed;
+        /* Runtime is credited on context switch, not continuously. Allow
+         * small endpoint skew; larger inconsistencies are explicitly N/A. */
+        if (idle_delta <= elapsed || idle_delta - elapsed <= 2U * HC_TICK_US) {
+            const uint64_t busy = idle_delta >= elapsed ? 0U : elapsed - idle_delta;
+            /* Integer arithmetic, rounded to 0.1%; reject an implausibly long
+             * interval before multiplication could overflow (~584 years). */
+            if (elapsed <= UINT64_MAX / 1001U) {
+                out->load_permille = (uint16_t)((busy * 1000U + elapsed / 2U) / elapsed);
+                out->valid = true;
+            }
+        }
+    }
+    s_cpu_previous[core].valid = true;
+    s_cpu_previous[core].time_us = now;
+    s_cpu_previous[core].idle_us = runtime;
+}
+
+static hc_stack_status_t classify_stack(uint32_t hwm, uint32_t size)
+{
+    if (hwm > size || size == 0U) return HC_STACK_UNKNOWN;
+    if (hwm <= HC_SYS_MONITOR_STACK_CRITICAL_BYTES) return HC_STACK_CRITICAL;
+    if ((uint64_t)hwm * 100U <= (uint64_t)size * HC_SYS_MONITOR_STACK_WARN_PERCENT)
+        return HC_STACK_WARNING;
+    return HC_STACK_NORMAL;
+}
+
+static void collect_task(hc_task_id_t id, hc_monitor_task_t *out)
+{
+    *out = (hc_monitor_task_t){0};
+    hc_task_registry_entry_t entry;
+    if (!hc_tasks_get_entry(id, &entry)) return;
+    out->registry_valid = true;
+    out->operational = entry.operational;
+    out->configured_core = (uint8_t)entry.config.core;
+    out->configured_priority = (uint8_t)entry.config.priority;
+    out->stack_bytes = entry.config.stack_bytes;
+    out->startup_status = entry.startup_status;
+    out->subsystem_status = entry.subsystem_status;
+    if (!entry.creation_succeeded || entry.handle == NULL) return;
+    /* Foundation retains TCBs even for parked tasks; no task deletion. */
+    TaskStatus_t status;
+    vTaskGetInfo(entry.handle, &status, pdFALSE, eInvalid);
+    out->priority = (uint32_t)status.uxCurrentPriority;
+    out->affinity = (int32_t)xTaskGetCoreID(entry.handle);
+    out->task_state = status.eCurrentState;
+    out->stack_hwm_bytes = (uint32_t)uxTaskGetStackHighWaterMark(entry.handle);
+    out->stack_status = classify_stack(out->stack_hwm_bytes, out->stack_bytes);
+    out->runtime_valid = true;
+}
+
+static void collect_subsystems(hc_monitor_metrics_t *m)
+{
+    hc_command_stats_t cmd;
+    m->commands_valid = hc_commands_get_stats(&cmd);
+    if (m->commands_valid) {
+        m->queue_occupancy = cmd.occupancy;
+        m->queue_high_water = cmd.approximate_high_water;
+        m->commands_accepted = cmd.accepted;
+        m->commands_busy = cmd.rejection_busy;
+        m->commands_rejected = cmd.rejected_infrastructure;
+        m->completed_unsupported = cmd.completed_unsupported;
+        m->completed_safety_blocked = cmd.completed_safety_blocked;
+    }
+    hc_control_state_t control;
+    m->control_valid = hc_snapshots_get_control(&control) && control.valid;
+    if (m->control_valid) {
+        m->standby = control.standby;
+        m->control_status = control.control_status;
+        m->power_status = control.power_status;
+    }
+    hc_render_state_t render;
+    m->render_valid = hc_snapshots_get_render(&render) && render.valid;
+    if (m->render_valid) {
+        m->renderer_status = render.renderer_status;
+        m->transport_status = render.transport_status;
+        m->render_tx_permission = render.tx_permission;
+    }
+    hc_telemetry_snapshot_t telemetry;
+    m->telemetry_valid = hc_snapshots_get_telemetry(&telemetry);
+    m->current_valid = false;
+    m->temperature_valid = false;
+    if (m->telemetry_valid) {
+        const int64_t now = esp_timer_get_time();
+        m->telemetry_status = telemetry.telemetry_status;
+        m->current_valid = telemetry.current_valid && telemetry.current_timestamp_us >= 0 &&
+                           now >= telemetry.current_timestamp_us;
+        m->temperature_valid = telemetry.temperature_valid && telemetry.temperature_timestamp_us >= 0 &&
+                               now >= telemetry.temperature_timestamp_us;
+        if (m->current_valid) {
+            m->current_a = telemetry.current_a;
+            m->current_age_us = (uint64_t)(now - telemetry.current_timestamp_us);
+        }
+        if (m->temperature_valid) {
+            m->temperature_c = telemetry.temperature_c;
+            m->temperature_age_us = (uint64_t)(now - telemetry.temperature_timestamp_us);
+        }
+    }
+    hc_safety_snapshot_t safety;
+    m->safety_valid = hc_snapshots_get_safety(&safety);
+    if (m->safety_valid) m->safety_status = safety.safety_status;
+    hc_emergency_state_t emergency;
+    m->emergency_valid = hc_emergency_get(&emergency);
+    if (m->emergency_valid) {
+        m->emergency_latched = emergency.latched;
+        m->emergency_reason = emergency.reason;
+    }
+    m->communication_status = HC_SUBSYSTEM_UNIMPLEMENTED;
+    m->render_metrics_valid = false;
+    m->communication_metrics_valid = false;
+}
+
+static void report_stack_transitions(const hc_monitor_metrics_t *m)
+{
+    for (hc_task_id_t id = HC_TASK_SAFETY; id < HC_TASK_COUNT; ++id) {
+        const hc_monitor_task_t *task = &m->tasks[id];
+        const hc_stack_status_t status = task->stack_status;
+        if (status != s_stack_previous[id]) {
+            if (status == HC_STACK_CRITICAL || status == HC_STACK_WARNING) {
+                const hc_task_config_t *config = hc_tasks_get_config(id);
+                ESP_LOGW(TAG, "STACK %s %s HWM=%" PRIu32 "/%" PRIu32 " B",
+                         config != NULL ? config->name : "unknown",
+                         status == HC_STACK_CRITICAL ? "CRITICAL" : "WARNING",
+                         task->stack_hwm_bytes, task->stack_bytes);
+            }
+            s_stack_previous[id] = status;
+        }
+    }
+}
+
+#if HC_SYS_MONITOR_LOG_ENABLED
+static const char *status_name(hc_subsystem_status_t status)
+{
+    switch (status) {
+    case HC_SUBSYSTEM_UNIMPLEMENTED: return "UNIMPLEMENTED";
+    case HC_SUBSYSTEM_NOT_INITIALIZED: return "NOT_INITIALIZED";
+    case HC_SUBSYSTEM_INITIALIZING: return "INITIALIZING";
+    case HC_SUBSYSTEM_READY: return "READY";
+    case HC_SUBSYSTEM_DEGRADED: return "DEGRADED";
+    case HC_SUBSYSTEM_FAILED: return "FAILED";
+    case HC_SUBSYSTEM_TIMEOUT: return "TIMEOUT";
+    case HC_SUBSYSTEM_DISABLED: return "DISABLED";
+    default: return "UNKNOWN";
+    }
+}
+
+static void format_cpu(char text[12], const hc_monitor_cpu_t *cpu)
+{
+    if (cpu->valid) (void)snprintf(text, 12, "%u.%u%%",
+        (unsigned)(cpu->load_permille / 10U), (unsigned)(cpu->load_permille % 10U));
+    else (void)snprintf(text, 12, "N/A");
+}
+
+static void report(const hc_system_snapshot_t *system)
+{
+    const hc_monitor_metrics_t *m = &system->monitor;
+    char cpu0[12], cpu1[12], stack[HC_TASK_COUNT][12];
+    format_cpu(cpu0, &m->cpu[0]);
+    format_cpu(cpu1, &m->cpu[1]);
+    for (unsigned i = 0; i < HC_TASK_COUNT; ++i) {
+        if (m->tasks[i].runtime_valid)
+            (void)snprintf(stack[i], sizeof stack[i], "%" PRIu32, m->tasks[i].stack_hwm_bytes);
+        else (void)snprintf(stack[i], sizeof stack[i], "N/A");
+    }
+    ESP_LOGI(TAG, "Uptime=%" PRIu64 "s CPU0=%s CPU1=%s Sample=%" PRIu64 " Interval=%" PRIu64 "ms",
+             m->uptime_us / 1000000U, cpu0, cpu1, m->sample_count, m->sample_interval_us / 1000U);
+    ESP_LOGI(TAG, "HEAP internal Free=%" PRIu32 " Min=%" PRIu32 " Largest=%" PRIu32 " | DMA Free=%" PRIu32 " Min=%" PRIu32 " Largest=%" PRIu32 " B",
+             m->internal_heap.free_bytes, m->internal_heap.minimum_free_bytes, m->internal_heap.largest_free_block,
+             m->dma_heap.free_bytes, m->dma_heap.minimum_free_bytes, m->dma_heap.largest_free_block);
+    ESP_LOGI(TAG, "STACK HWM B: Safety=%s Control=%s Telemetry=%s Input=%s Monitor=%s Render=%s",
+             stack[HC_TASK_SAFETY], stack[HC_TASK_CONTROL], stack[HC_TASK_TELEMETRY],
+             stack[HC_TASK_INPUT], stack[HC_TASK_MONITOR], stack[HC_TASK_RENDER]);
+    if (m->commands_valid) {
+        ESP_LOGI(TAG, "CMD Queue=%" PRIu32 "/%u Peak~=%" PRIu32 " Accepted=%" PRIu32 " Busy=%" PRIu32 " Rejected=%" PRIu32 " Unsupported=%" PRIu32 " SafetyBlocked=%" PRIu32,
+                 m->queue_occupancy, (unsigned)HC_COMMAND_FIFO_LENGTH, m->queue_high_water,
+                 m->commands_accepted, m->commands_busy, m->commands_rejected,
+                 m->completed_unsupported, m->completed_safety_blocked);
+    } else ESP_LOGI(TAG, "CMD N/A");
+    ESP_LOGI(TAG, "Render=%s FPS=N/A | Safety=%s Latch=%s | Current=%s Temp=%s | ESP-NOW=%s | FOUNDATION_ONLY",
+             m->render_valid ? status_name(m->renderer_status) : "N/A",
+             m->safety_valid ? status_name(m->safety_status) : "N/A",
+             m->emergency_valid ? (m->emergency_latched ? "SET" : "CLEAR") : "N/A",
+             m->current_valid ? "VALID" : "N/A", m->temperature_valid ? "VALID" : "N/A",
+             status_name(m->communication_status));
+    ESP_LOGI(TAG, "MON Collect=%" PRIu64 "us Max=%" PRIu64 "us Missed=%" PRIu64 " PublishErrors=%" PRIu64,
+             m->collection_us, m->max_collection_us, m->missed_samples, m->publication_errors);
+#if HC_SYS_MONITOR_TASK_DETAILS
+    for (hc_task_id_t id = HC_TASK_SAFETY; id < HC_TASK_COUNT; ++id) {
+        const hc_monitor_task_t *t = &m->tasks[id];
+        const hc_task_config_t *cfg = hc_tasks_get_config(id);
+        const char *name = cfg != NULL ? cfg->name : "unknown";
+        if (t->runtime_valid) {
+            ESP_LOGI(TAG, "TASK %s affinity=%" PRId32 " priority=%" PRIu32 " state=%d HWM=%" PRIu32 "/%" PRIu32 " B lifecycle=%d subsystem=%s",
+                     name, t->affinity, t->priority, (int)t->task_state,
+                     t->stack_hwm_bytes, t->stack_bytes, (int)t->startup_status, status_name(t->subsystem_status));
+        } else ESP_LOGI(TAG, "TASK %s runtime=N/A lifecycle=%d subsystem=%s", name,
+                        (int)t->startup_status, status_name(t->subsystem_status));
+    }
+    ESP_LOGI(TAG, "HEAP internal total=%" PRIu32 " allocated/free blocks=%" PRIu32 "/%" PRIu32 " DMA total=%" PRIu32 " allocated/free blocks=%" PRIu32 "/%" PRIu32,
+             m->internal_heap.total_bytes, m->internal_heap.allocated_blocks, m->internal_heap.free_blocks,
+             m->dma_heap.total_bytes, m->dma_heap.allocated_blocks, m->dma_heap.free_blocks);
+#endif
+#if HC_SYS_MONITOR_PROFILING
+    if (m->previous_report_valid) {
+        ESP_LOGI(TAG, "PROFILE previous report=%" PRIu64 "us max=%" PRIu64 "us", m->previous_report_us, m->max_report_us);
+    }
+#endif
+}
+#endif
+
+/* Absolute monotonic deadlines; do not generate catch-up bursts after a
+ * delayed sample or slow UART. At least one tick of sleep, then recheck. */
+static void wait_until(uint64_t deadline)
+{
+    for (;;) {
+        const uint64_t now = (uint64_t)esp_timer_get_time();
+        if (now >= deadline) return;
+        const uint64_t remaining = deadline - now;
+        uint64_t ticks = remaining / HC_TICK_US + (remaining % HC_TICK_US != 0U);
+        if (ticks >= portMAX_DELAY) ticks = portMAX_DELAY - 1U;
+        vTaskDelay((TickType_t)ticks);
+    }
+}
+
+void hc_system_monitor_run(void)
+{
+    /* Bootstrap published the terminal decision before releasing this task.
+     * Never fabricate boot fields if the first synchronized copy fails. */
+    bool loaded = false, announced = false, error_logged = false;
+    uint64_t sample_count = 0, missed = 0, errors = 0, previous_start = 0, max_collect = 0;
+    uint64_t next_due = (uint64_t)esp_timer_get_time();
+#if HC_SYS_MONITOR_LOG_ENABLED && HC_SYS_MONITOR_PROFILING
+    uint64_t previous_report = 0, max_report = 0;
+    bool previous_report_valid = false;
+#endif
+    for (;;) {
+        wait_until(next_due);
+        const uint64_t start = (uint64_t)esp_timer_get_time();
+        const uint64_t late_slots = (start - next_due) / HC_PERIOD_US;
+        missed += late_slots;
+        next_due += (late_slots + 1U) * HC_PERIOD_US;
+        if (!loaded) loaded = hc_snapshots_get_system(&s_work);
+        if (loaded) {
+            hc_monitor_metrics_t *m = &s_work.monitor;
+            *m = (hc_monitor_metrics_t){0};
+            m->valid = true;
+            m->sample_count = ++sample_count;
+            m->missed_samples = missed;
+            m->publication_errors = errors;
+            m->sample_interval_us = previous_start == 0U ? 0U : start - previous_start;
+            previous_start = start;
+            m->uptime_us = start;
+            m->reset_reason = (int32_t)esp_reset_reason();
+            collect_cpu(0, &m->cpu[0]);
+            collect_cpu(1, &m->cpu[1]);
+            collect_heap(&m->internal_heap, HC_INTERNAL_CAPS);
+            collect_heap(&m->dma_heap, HC_DMA_CAPS);
+            for (hc_task_id_t id = HC_TASK_SAFETY; id < HC_TASK_COUNT; ++id)
+                collect_task(id, &m->tasks[id]);
+            collect_subsystems(m);
+            /* This sample is visible only after successful publication. */
+            if (m->tasks[HC_TASK_MONITOR].operational) {
+                m->tasks[HC_TASK_MONITOR].subsystem_status = HC_SUBSYSTEM_READY;
+            }
+#if HC_SYS_MONITOR_LOG_ENABLED && HC_SYS_MONITOR_PROFILING
+            m->previous_report_valid = previous_report_valid;
+            m->previous_report_us = previous_report;
+            m->max_report_us = max_report;
+#endif
+            const uint64_t end = (uint64_t)esp_timer_get_time();
+            m->collection_us = end - start;
+            if (m->collection_us > max_collect) max_collect = m->collection_us;
+            m->max_collection_us = max_collect;
+            s_work.timestamp_us = (int64_t)end;
+            s_work.monitor_status = HC_SUBSYSTEM_READY;
+            /* No changes to the bootstrap foundation/GPIO/LED decisions. */
+            if (hc_snapshots_publish_system(&s_work)) {
+                error_logged = false;
+                if (!announced) {
+                    announced = hc_tasks_mark_monitor_ready();
+                    if (announced) ESP_LOGI(TAG, "System Monitor READY (first sample published)");
+                    else ESP_LOGE(TAG, "System Monitor registry READY update FAILED");
+                }
+                report_stack_transitions(m);
+#if HC_SYS_MONITOR_LOG_ENABLED
+#if HC_SYS_MONITOR_PROFILING
+                const uint64_t report_start = (uint64_t)esp_timer_get_time();
+#endif
+                report(&s_work);
+#if HC_SYS_MONITOR_PROFILING
+                previous_report = (uint64_t)esp_timer_get_time() - report_start;
+                previous_report_valid = true;
+                if (previous_report > max_report) max_report = previous_report;
+#endif
+#endif
+            } else {
+                ++errors;
+                if (!error_logged) ESP_LOGE(TAG, "System Snapshot publication FAILED");
+                error_logged = true;
+            }
+        } else {
+            ++errors;
+            if (!error_logged) ESP_LOGE(TAG, "Initial System Snapshot unavailable");
+            error_logged = true;
+        }
+        const uint64_t now = (uint64_t)esp_timer_get_time();
+        if (now >= next_due) {
+            const uint64_t skipped = (now - next_due) / HC_PERIOD_US + 1U;
+            missed += skipped;
+            next_due += skipped * HC_PERIOD_US;
+        }
+    }
+}
+
+#else
+void hc_system_monitor_init_memory_before(void) {}
+void hc_system_monitor_init_memory_after(hc_system_snapshot_t *system) { (void)system; }
+void hc_system_monitor_run(void) {} /* Not called when Monitor is disabled. */
+#endif

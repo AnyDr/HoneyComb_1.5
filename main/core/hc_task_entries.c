@@ -9,6 +9,8 @@
 #include "hc_emergency.h"
 #include "hc_snapshots.h"
 #include "hc_tasks.h"
+#include "hc_system_monitor.h"
+#include "system_monitor_config.h"
 
 static const char *const TAG = "HC_FOUNDATION";
 
@@ -111,7 +113,17 @@ void hc_task_input_entry(void *parameters)
 void hc_task_monitor_entry(void *parameters)
 {
     (void)parameters;
-    idle_foundation(HC_TASK_MONITOR);
+#if HC_SYS_MONITOR_ENABLED
+    if (!acknowledge_release(HC_TASK_MONITOR)) {
+        park_aborted(HC_TASK_MONITOR);
+    }
+    hc_system_monitor_run();
+    /* Defensive: the collector is intended never to return. */
+    hc_tasks_mark_optional_failed(HC_TASK_MONITOR);
+    park_aborted(HC_TASK_MONITOR);
+#else
+    park_aborted(HC_TASK_MONITOR);
+#endif
 }
 
 void hc_task_render_entry(void *parameters)

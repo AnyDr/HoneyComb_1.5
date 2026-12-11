@@ -138,7 +138,9 @@ bool hc_tasks_mark_operational(hc_task_id_t id)
         entry->operational = true;
         entry->operation_timestamp_us = now;
         entry->startup_status = HC_STARTUP_OPERATIONAL;
-        /* The task runs; the functional subsystem is still unimplemented. */
+        /* Monitor is implemented, but not READY until a sample is published.
+         * All lamp-functional subsystems remain unimplemented. */
+        if (id == HC_TASK_MONITOR) entry->subsystem_status = HC_SUBSYSTEM_INITIALIZING;
     }
     portEXIT_CRITICAL(&s_registry_lock);
     return ok;
@@ -173,6 +175,19 @@ bool hc_tasks_mark_optional_status(hc_task_id_t id, hc_subsystem_status_t status
             HC_STARTUP_DISABLED : (status == HC_SUBSYSTEM_TIMEOUT ?
             HC_STARTUP_TIMEOUT : HC_STARTUP_OPTIONAL_FAILED);
         s_registry[id].subsystem_status = status;
+    }
+    portEXIT_CRITICAL(&s_registry_lock);
+    return ok;
+}
+
+bool hc_tasks_mark_monitor_ready(void)
+{
+    portENTER_CRITICAL(&s_registry_lock);
+    hc_task_registry_entry_t *entry = &s_registry[HC_TASK_MONITOR];
+    const bool ok = s_initialized && entry->operational &&
+                    entry->startup_status == HC_STARTUP_OPERATIONAL;
+    if (ok) {
+        entry->subsystem_status = HC_SUBSYSTEM_READY;
     }
     portEXIT_CRITICAL(&s_registry_lock);
     return ok;
