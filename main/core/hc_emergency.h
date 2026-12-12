@@ -29,6 +29,12 @@ bool hc_emergency_get(hc_emergency_state_t *copy);
  * Returns the absolute monotonic expiry; cannot regrant after revoke. */
 bool hc_tx_admission_grant_black_test(int64_t *deadline_us);
 #endif
+#if HC_DIAG_TEST_STATIC_DIRTY
+bool hc_tx_admission_grant_static_test(int64_t *deadline_us);
+/* Read-only grant epoch and Render-owned terminal success, under admission lock. */
+bool hc_tx_admission_static_status(int64_t *deadline_us, bool *done);
+bool hc_tx_admission_static_done(void); /* Render only */
+#endif
 bool hc_tx_admission_revoke(void);
 bool hc_tx_admission_allowed(void);
 bool hc_tx_admission_reserve(void);

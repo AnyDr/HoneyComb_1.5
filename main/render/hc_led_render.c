@@ -162,6 +162,20 @@ static void cancel_job(hc_frame_result_t result)
     s_schedule.active = false;
 }
 
+#if HC_DIAG_TEST_STATIC_DIRTY
+static esp_err_t static_test_source(hc_led_frame_t *frame, uint64_t elapsed,
+                                    const hc_frame_metadata_t *metadata)
+{
+    (void)elapsed;
+    if (metadata->request_revision != 2U) return ESP_ERR_INVALID_ARG;
+    for (size_t i = 0; i < HC_LED_PIXEL_COUNT; ++i) {
+        const esp_err_t err = hc_led_frame_set_pixel(frame, i, 0x55U, 0xAAU, 0x0FU);
+        if (err != ESP_OK) return err;
+    }
+    return ESP_OK;
+}
+#endif
+
 esp_err_t hc_led_render_request(const hc_render_job_t *job)
 {
     if (!job || job->metadata.kind > HC_FRAME_BLACK ||
@@ -177,6 +191,13 @@ esp_err_t hc_led_render_request(const hc_render_job_t *job)
         job->metadata.request_revision != 1U || job->metadata.settings_revision != 0U ||
         job->metadata.power_revision != 0U || job->period_us != 0U || job->source ||
         job->brightness != 255U || !job->restart_effect) return ESP_ERR_INVALID_ARG;
+#elif HC_DIAG_TEST_STATIC_DIRTY
+    const uint64_t rev = job->metadata.request_revision;
+    if (rev < 1U || rev > HC_DIAG_STATIC_FRAMES || job->metadata.mandatory ||
+        job->metadata.settings_revision != rev || job->metadata.power_revision != 0U ||
+        job->period_us || job->brightness != 255U || !job->restart_effect ||
+        job->metadata.kind != (rev == 2U ? HC_FRAME_SYSTEM : HC_FRAME_BLACK) ||
+        job->source != (rev == 2U ? static_test_source : NULL)) return ESP_ERR_INVALID_ARG;
 #endif
     hc_emergency_state_t emergency;
     if (!hc_emergency_get(&emergency) || emergency.latched ||
@@ -470,6 +491,65 @@ static void black_test_start(void)
 }
 #endif
 
+#if HC_DIAG_TEST_STATIC_DIRTY
+static unsigned s_static_step;
+
+/* Check the preceding revision actually completed, with no periodic or extra
+ * generation. No held mandatory record can mask the duplicate-revision check. */
+static bool static_test_idle(unsigned expected)
+{
+    hc_led_transport_info_t info;
+    return hc_led_transport_get_info(&info) && info.ready && !info.faulted &&
+        info.free_count == HC_LED_DMA_BUFFER_COUNT && !info.ready_count &&
+        !info.outstanding_count && !info.quarantine_count && !info.encode_errors &&
+        !info.tx_errors && !info.timeouts && !s_ready_frame.valid && !s_inflight_frame.valid &&
+        !s_schedule.active && !s_mandatory_pending && !s_metrics.mandatory_completion.valid &&
+        s_metrics.prepared == expected && s_metrics.submitted == expected &&
+        s_metrics.completed == expected && s_metrics.returned == expected &&
+        !s_metrics.missed && !s_metrics.dropped && (!expected ||
+        (s_metrics.latest_completion.valid && s_metrics.latest_completion.result == HC_FRAME_COMPLETED &&
+         s_metrics.latest_completion.metadata.request_revision == expected));
+}
+
+static void static_test_service(void)
+{
+    int64_t deadline;
+    bool done;
+    if (s_static_step > 6U || !hc_tx_admission_allowed() ||
+        !hc_tx_admission_static_status(&deadline, &done) || done) return;
+    const uint64_t epoch = (uint64_t)(deadline - HC_DIAG_STATIC_WINDOW_US);
+    const uint64_t now = now_us();
+    const uint64_t due = epoch + s_static_step * HC_DIAG_STATIC_STEP_US;
+    if (now < due) return;
+    /* Do not compress missed diagnostic phases into a burst. */
+    if (now >= due + HC_DIAG_STATIC_STEP_US || !static_test_idle((s_static_step + 1U) / 2U))
+        goto failed;
+    if (s_static_step == 6U) {
+        if (!hc_tx_admission_static_done()) goto failed;
+        ++s_static_step;
+        return;
+    }
+    hc_emergency_state_t emergency;
+    if (!hc_emergency_get(&emergency) || emergency.latched) goto failed;
+    const uint64_t rev = s_static_step / 2U + 1U;
+    const hc_render_job_t job = {.metadata = {.request_revision = rev, .settings_revision = rev,
+        .emergency_generation = emergency.generation, .kind = rev == 2U ? HC_FRAME_SYSTEM : HC_FRAME_BLACK},
+        .brightness = 255U, .restart_effect = true, .source = rev == 2U ? static_test_source : NULL};
+    const esp_err_t result = hc_led_render_request(&job);
+    if (s_static_step % 2U) {
+        if (result != ESP_ERR_INVALID_STATE || !hc_tx_admission_allowed() || s_timer_failed ||
+            !s_metrics.requested_valid || s_metrics.requested_revision != rev || !static_test_idle((unsigned)rev))
+            goto failed;
+        ESP_LOGI(TAG, "STATIC DIRTY duplicate revision %u rejected; no TX", (unsigned)rev);
+    } else if (result != ESP_OK) goto failed;
+    ++s_static_step;
+    return;
+failed:
+    if (hc_tx_admission_allowed()) (void)hc_render_fault_publish(HC_RENDER_FAULT_SOURCE, ESP_ERR_INVALID_STATE);
+    s_static_step = 7U;
+}
+#endif
+
 bool hc_led_render_service(void)
 {
     if (!is_owner() || !s_timer) return false;
@@ -477,6 +557,8 @@ bool hc_led_render_service(void)
     collect_result();
 #if HC_DIAG_TEST_BLACK_FRAME_TX
     black_test_start();
+#elif HC_DIAG_TEST_STATIC_DIRTY
+    static_test_service();
 #endif
     if (HC_DIAG_TEST_HEADLESS_RENDER || !hc_tx_admission_allowed()) {
         hc_render_fault_t fault;
@@ -514,6 +596,16 @@ bool hc_led_render_arm_wake(void)
 #if HC_DIAG_TEST_HEADLESS_RENDER
     const uint64_t test_due = hc_render_schedule_next(&s_headless_schedule);
     if (test_due < deadline) deadline = test_due;
+#endif
+#if HC_DIAG_TEST_STATIC_DIRTY
+    int64_t test_deadline;
+    bool test_done;
+    if (s_static_step <= 6U && hc_tx_admission_allowed() &&
+        hc_tx_admission_static_status(&test_deadline, &test_done) && !test_done) {
+        const uint64_t test_due = (uint64_t)(test_deadline - HC_DIAG_STATIC_WINDOW_US) +
+            s_static_step * HC_DIAG_STATIC_STEP_US;
+        if (test_due < deadline) deadline = test_due;
+    }
 #endif
     esp_err_t err = esp_timer_stop(s_timer);
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) { timer_fault(err); return false; }

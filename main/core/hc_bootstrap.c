@@ -290,6 +290,8 @@ bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
     ESP_LOGI(TAG, "Foundation startup barrier passed; RELEASE granted");
 #if HC_DIAG_TEST_BLACK_FRAME_TX
     ESP_LOGW(TAG, "Functional lamp operation not implemented; isolated one-shot TX diagnostic selected");
+#elif HC_DIAG_TEST_STATIC_DIRTY
+    ESP_LOGW(TAG, "Functional lamp operation not implemented; isolated static TX diagnostic selected");
 #else
     ESP_LOGW(TAG, "Functional lamp operation not implemented; SPI/DMA initialized without TX");
 #endif

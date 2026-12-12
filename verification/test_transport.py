@@ -200,6 +200,16 @@ def main():
             for scenario in range(62, 79):
                 subprocess.run([str(binary), str(scenario)], check=True)
         print("PASS: 34 Black Frame cases through actual Control entry, admission, Render and transport")
+        for count in (1, 2):
+            binary = fixture / f"static_{count}.exe"
+            subprocess.run(command + [f"-DHC_LED_DMA_BUFFER_COUNT={count}",
+                                      "-DHC_DIAG_TEST_STATIC_DIRTY=1", "-ffunction-sections", "-fdata-sections",
+                                      "-I", str(main_dir / "diagnostics"), "-Wl,--gc-sections"] +
+                           [str(p) for p in sources + [main_dir / "core/hc_task_entries.c"]] +
+                           ["-o", str(binary)], check=True)
+            for scenario in range(79, 96):
+                subprocess.run([str(binary), str(scenario)], check=True)
+        print("PASS: 34 Static Dirty-only cases through actual Control entry, admission, Render and transport")
         binary = fixture / "schedule.exe"
         subprocess.run(command + [str(main_dir / "render/hc_render_schedule.c"),
                                   str(root / "verification/schedule_test.c"), "-o", str(binary)], check=True)

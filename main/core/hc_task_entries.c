@@ -13,7 +13,7 @@
 #include "hc_led_render.h"
 #include "hc_render_schedule.h"
 #include "system_monitor_config.h"
-#if HC_DIAG_TEST_BLACK_FRAME_TX
+#if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY
 #include "esp_timer.h"
 #endif
 
@@ -148,6 +148,47 @@ static bool black_test_poll(int64_t deadline)
 }
 #endif
 
+#if HC_DIAG_TEST_STATIC_DIRTY
+static bool static_test_poll(int64_t deadline)
+{
+    const int64_t now = esp_timer_get_time();
+    int64_t grant_deadline;
+    bool done;
+    if (now < 0 || now >= deadline ||
+        !hc_tx_admission_static_status(&grant_deadline, &done) || grant_deadline != deadline)
+        goto failed;
+    if (!done) {
+        if (!hc_tx_admission_allowed()) goto failed;
+        return true;
+    }
+    /* Only the Control owner revokes. A busy diagnostic snapshot cannot keep
+     * the grant open; retry the read only within the original deadline. */
+    if (!hc_tx_admission_revoke()) goto failed;
+    hc_render_snapshot_t s;
+    if (!hc_snapshots_get_render_metrics(&s) || !s.valid) return true;
+    hc_emergency_state_t emergency;
+    hc_render_fault_t fault;
+    if (s.prepared != HC_DIAG_STATIC_FRAMES || s.submitted != HC_DIAG_STATIC_FRAMES ||
+        s.completed != HC_DIAG_STATIC_FRAMES || s.returned != HC_DIAG_STATIC_FRAMES ||
+        s.missed || s.dropped || s.fault_count || s.encode_errors || s.tx_errors || s.timeouts ||
+        !s.buffer_count || s.free_count != s.buffer_count || s.ready_count || s.outstanding_count ||
+        s.quarantine_count || s.mandatory_completion.valid || s.scheduling_active ||
+        !s.latest_completion.valid || s.latest_completion.result != HC_FRAME_COMPLETED ||
+        s.latest_completion.metadata.request_revision != HC_DIAG_STATIC_FRAMES ||
+        s.latest_completion.metadata.kind != HC_FRAME_BLACK ||
+        !hc_emergency_get(&emergency) || emergency.latched ||
+        emergency.generation != s.latest_completion.metadata.emergency_generation ||
+        !hc_render_fault_get(&fault) || fault.count || hc_tx_admission_allowed() || esp_timer_get_time() >= deadline)
+        goto failed;
+    ESP_LOGI(TAG, "STATIC DIRTY COMPLETE: 3 frames, 3 duplicate revisions rejected; TX locked");
+    return false;
+failed:
+    (void)hc_tx_admission_revoke();
+    ESP_LOGE(TAG, "STATIC DIRTY ABORT: test not qualified; TX locked");
+    return false;
+}
+#endif
+
 void hc_task_control_entry(void *parameters)
 {
     (void)parameters;
@@ -162,12 +203,19 @@ void hc_task_control_entry(void *parameters)
     bool black_pending = hc_tx_admission_grant_black_test(&black_deadline);
     if (black_pending) ESP_LOGI(TAG, "BLACK TX START: isolated diagnostic, one reservation, 250 ms window");
     else ESP_LOGE(TAG, "BLACK TX ABORT: grant denied; TX locked");
+#elif HC_DIAG_TEST_STATIC_DIRTY
+    int64_t static_deadline = 0;
+    bool static_pending = hc_tx_admission_grant_static_test(&static_deadline);
+    if (static_pending) ESP_LOGI(TAG, "STATIC DIRTY START: isolated 3 s test, 3 reservations, 4 s window");
+    else ESP_LOGE(TAG, "STATIC DIRTY ABORT: grant denied; TX locked");
 #endif
     for (;;) {
         /* Initial check also handles an emergency published before startup. */
         (void)observe_emergency(&handled_emergency_generation);
 #if HC_DIAG_TEST_BLACK_FRAME_TX
         if (black_pending) black_pending = black_test_poll(black_deadline);
+#elif HC_DIAG_TEST_STATIC_DIRTY
+        if (static_pending) static_pending = static_test_poll(static_deadline);
 #endif
         hc_command_t command;
         while (hc_commands_receive(&command)) {
@@ -181,6 +229,9 @@ void hc_task_control_entry(void *parameters)
 #if HC_DIAG_TEST_BLACK_FRAME_TX
         /* Retry transient snapshot contention only during the finite test. */
         if (black_pending) wait_notification_for(1U);
+        else
+#elif HC_DIAG_TEST_STATIC_DIRTY
+        if (static_pending) wait_notification_for(pdMS_TO_TICKS(50U));
         else
 #endif
         wait_notification();

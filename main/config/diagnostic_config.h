@@ -70,7 +70,16 @@
 /* Total software admission/completion window, distinct from DMA timeout. */
 #define HC_DIAG_BLACK_FRAME_WINDOW_US INT64_C(250000)
 #endif
-_Static_assert(!(HC_DIAG_TEST_HEADLESS_RENDER && HC_DIAG_TEST_BLACK_FRAME_TX),
+/* Finite static-revision test, isolated LED power/DATA only. */
+#ifndef HC_DIAG_TEST_STATIC_DIRTY
+#define HC_DIAG_TEST_STATIC_DIRTY 0
+#endif
+#if HC_DIAG_TEST_STATIC_DIRTY
+#define HC_DIAG_STATIC_WINDOW_US INT64_C(4000000)
+#define HC_DIAG_STATIC_STEP_US INT64_C(500000)
+#define HC_DIAG_STATIC_FRAMES 3U
+#endif
+_Static_assert(HC_DIAG_TEST_HEADLESS_RENDER + HC_DIAG_TEST_BLACK_FRAME_TX + HC_DIAG_TEST_STATIC_DIRTY <= 1,
                "Select only one active Render diagnostic test");
 
 #define HC_CHECK_DIAG_BOOL(value) \
@@ -93,6 +102,7 @@ HC_CHECK_DIAG_BOOL(HC_DIAG_COMMUNICATION_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_IPC_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_TEST_HEADLESS_RENDER);
 HC_CHECK_DIAG_BOOL(HC_DIAG_TEST_BLACK_FRAME_TX);
+HC_CHECK_DIAG_BOOL(HC_DIAG_TEST_STATIC_DIRTY);
 #undef HC_CHECK_DIAG_BOOL
 
 /* Derived condition, not an operator setting. No empty periodic report. */

@@ -84,10 +84,10 @@ void app_main(void)
                             gate_preload, gate_config, gate_retain);
     report_inactive_command("/OE", HC_GPIO_LEVEL_SHIFTER_OE, "HIGH",
                             oe_preload, oe_config, oe_retain);
-    ESP_LOGI(TAG, "DIAG Monitor=%d PeriodicLog=%d InitMemory=%d TaskDetails=%d ReportProfiling=%d; HeadlessRender=%d BlackFrameTX=%d",
+    ESP_LOGI(TAG, "DIAG Monitor=%d PeriodicLog=%d InitMemory=%d TaskDetails=%d ReportProfiling=%d; HeadlessRender=%d BlackFrameTX=%d StaticDirty=%d",
              HC_SYS_MONITOR_ENABLED, HC_SYS_MONITOR_LOG_ENABLED, HC_SYS_MONITOR_INIT_MEMORY,
              HC_SYS_MONITOR_TASK_DETAILS, HC_SYS_MONITOR_PROFILING, HC_DIAG_TEST_HEADLESS_RENDER,
-             HC_DIAG_TEST_BLACK_FRAME_TX);
+             HC_DIAG_TEST_BLACK_FRAME_TX, HC_DIAG_TEST_STATIC_DIRTY);
     ESP_LOGI(TAG, "DIAG views System=%d Control=%d Commands=%d Power=%d Presentation=%d Render=%d Telemetry=%d Safety=%d Input=%d Communication=%d IPC=%d",
              HC_DIAG_SYSTEM_ENABLED, HC_DIAG_CONTROL_ENABLED, HC_DIAG_COMMANDS_ENABLED,
              HC_DIAG_POWER_ENABLED, HC_DIAG_PRESENTATION_ENABLED, HC_DIAG_RENDER_TRANSPORT_ENABLED,
@@ -98,6 +98,8 @@ void app_main(void)
     ESP_LOGW(TAG, "LED activation prohibited; SPI/DMA initialized; TX admission locked");
 #if HC_DIAG_TEST_BLACK_FRAME_TX
     ESP_LOGW(TAG, "BlackFrameTX=1: isolated one-shot diagnostic after RELEASE; LED power/DATA must be disconnected");
+#elif HC_DIAG_TEST_STATIC_DIRTY
+    ESP_LOGW(TAG, "StaticDirty=1: isolated finite TX diagnostic after RELEASE; LED power/DATA must be disconnected");
 #endif
     if (gpio_commands_ok) {
         ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting M03.D.3 diagnostic foundation");

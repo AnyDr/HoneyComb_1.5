@@ -16,6 +16,11 @@ static bool s_tx_permission, s_tx_reserved;
 static bool s_black_granted, s_black_reserved_once;
 static int64_t s_black_deadline_us;
 #endif
+#if HC_DIAG_TEST_STATIC_DIRTY
+static bool s_static_granted, s_static_done;
+static unsigned s_static_reservations;
+static int64_t s_static_deadline_us;
+#endif
 static hc_render_fault_t s_render_fault;
 
 static bool owned_by(hc_task_id_t id)
@@ -143,15 +148,67 @@ bool hc_tx_admission_grant_black_test(int64_t *deadline_us)
 }
 #endif
 
+#if HC_DIAG_TEST_STATIC_DIRTY
+static bool static_window_open_locked(int64_t now)
+{
+    return s_static_granted && now >= 0 && now < s_static_deadline_us;
+}
+
+bool hc_tx_admission_grant_static_test(int64_t *deadline_us)
+{
+    if (!deadline_us || !owned_by(HC_TASK_CONTROL)) return false;
+    const int64_t now = esp_timer_get_time();
+    if (now < 0 || now > INT64_MAX - HC_DIAG_STATIC_WINDOW_US) return false;
+    portENTER_CRITICAL(&s_emergency_lock);
+    const bool ok = s_initialized && !s_static_granted && !s_tx_permission &&
+        !s_tx_reserved && !s_emergency.latched && !s_render_fault.count;
+    if (ok) {
+        s_static_granted = true;
+        s_static_deadline_us = now + HC_DIAG_STATIC_WINDOW_US;
+        s_tx_permission = true;
+        *deadline_us = s_static_deadline_us;
+    }
+    portEXIT_CRITICAL(&s_emergency_lock);
+    if (ok) notify_task(HC_TASK_RENDER, HC_NOTIFY_RENDER_STATE);
+    return ok;
+}
+
+bool hc_tx_admission_static_status(int64_t *deadline_us, bool *done)
+{
+    if (!deadline_us || !done) return false;
+    portENTER_CRITICAL(&s_emergency_lock);
+    const bool ok = s_initialized && s_static_granted;
+    if (ok) { *deadline_us = s_static_deadline_us; *done = s_static_done; }
+    portEXIT_CRITICAL(&s_emergency_lock);
+    return ok;
+}
+
+bool hc_tx_admission_static_done(void)
+{
+    if (!owned_by(HC_TASK_RENDER)) return false;
+    const int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_emergency_lock);
+    const bool ok = allowed_locked() && static_window_open_locked(now) &&
+        now >= s_static_deadline_us - HC_DIAG_STATIC_WINDOW_US + 6 * HC_DIAG_STATIC_STEP_US &&
+        !s_static_done && !s_tx_reserved && s_static_reservations == HC_DIAG_STATIC_FRAMES;
+    if (ok) s_static_done = true;
+    portEXIT_CRITICAL(&s_emergency_lock);
+    if (ok) notify_task(HC_TASK_CONTROL, HC_NOTIFY_CONTROL_RENDER_COMPLETION);
+    return ok;
+}
+#endif
+
 bool hc_tx_admission_allowed(void)
 {
-#if HC_DIAG_TEST_BLACK_FRAME_TX
+#if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY
     const int64_t now = esp_timer_get_time();
 #endif
     portENTER_CRITICAL(&s_emergency_lock);
     const bool ok = allowed_locked()
 #if HC_DIAG_TEST_BLACK_FRAME_TX
         && black_window_open_locked(now)
+#elif HC_DIAG_TEST_STATIC_DIRTY
+        && static_window_open_locked(now)
 #endif
         ;
     portEXIT_CRITICAL(&s_emergency_lock);
@@ -172,13 +229,15 @@ bool hc_tx_admission_revoke(void)
 bool hc_tx_admission_reserve(void)
 {
     if (!owned_by(HC_TASK_RENDER)) return false;
-#if HC_DIAG_TEST_BLACK_FRAME_TX
+#if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY
     const int64_t now = esp_timer_get_time();
 #endif
     portENTER_CRITICAL(&s_emergency_lock);
     const bool ok = allowed_locked() && !s_tx_reserved
 #if HC_DIAG_TEST_BLACK_FRAME_TX
         && black_window_open_locked(now) && !s_black_reserved_once
+#elif HC_DIAG_TEST_STATIC_DIRTY
+        && static_window_open_locked(now) && !s_static_done && s_static_reservations < HC_DIAG_STATIC_FRAMES
 #endif
         ;
     if (ok) {
@@ -186,6 +245,8 @@ bool hc_tx_admission_reserve(void)
 #if HC_DIAG_TEST_BLACK_FRAME_TX
         /* Consume the only attempt at reservation, even if SDK rejects it. */
         s_black_reserved_once = true;
+#elif HC_DIAG_TEST_STATIC_DIRTY
+        ++s_static_reservations; /* attempt consumed even on SDK rejection */
 #endif
     }
     portEXIT_CRITICAL(&s_emergency_lock);
