@@ -10,7 +10,7 @@ LED System drives 888 addressable WS2815B-V1 pixels, retaining the physical stri
 
 ## 2. Geometry
 
-Xnbada, WS2815B-V1 (revision owner-confirmed), 12 V, SMD5050, IP30, 96 LED/m; 74 segments × 12 LEDs, 9.25 m, envelope about 1767 × 884 mm. DATA chain: addresses 0–887, 15 jumpers. X right, Y up, origin bottom left. Firmware coordinates are two uint16_t values in 0.1 mm units, Decimal ROUND_HALF_UP on generation; 888 × 4 = 3552 B immutable Flash data. Preserve existing table without recalculation or rotation. Lookup validates address and pointer, leaves output unchanged on error and exposes no mutable pointer. Workbook is generator input; CSV is V1.0 table reference. Generator and module code migrate during implementation.
+Xnbada, WS2815B-V1 (revision owner-confirmed), 12 V, SMD5050, IP30, 96 LED/m; 74 segments × 12 LEDs, 9.25 m, envelope about 1767 × 884 mm. DATA chain: addresses 0–887; 15 jumpers in the original V1.0 map. X right, Y up, origin bottom left. Firmware coordinates are two uint16_t values in 0.1 mm units, Decimal ROUND_HALF_UP on generation; 888 × 4 = 3552 B immutable Flash data. The table is not recalculated or rotated; the owner-confirmed reversal of segment 68 (addresses 804–815) is applied to coordinates during generation. The remaining 876 pairs and DATA chain order are unchanged. The historical V1.0 map is retained; its segment 68 direction does not represent the actual assembly. Lookup validates address and pointer, leaves output unchanged on error and exposes no mutable pointer. Workbook is generator input; CSV is V1.0 table reference. Generator and module code migrate during implementation.
 
 ![DATA wiring](../assets/Honeycomb_Wiring_Patch_5.2.png)
 
@@ -170,7 +170,7 @@ Render Mailbox and Render Snapshot are separate: Control does not overwrite Rend
 
 Accept unchanged hardware against V1.0. Verify changed transport/software, not general strip/buffer requalification. A/B: SPI frequency with identical 128 B, double/single at same profile, Monitor logging ON/OFF; one factor per experiment. Safety and Current Monitoring remain active under powered load. Satisfy MCU-O01/02 and chapter 02 before full-load testing; fault injection with physically isolated LED power/DATA. Evidence in Verification Matrix (LED-01–LED-07); related MCU-O01/02/03/07 and PWR-O01/02/03 not duplicated. Agree closure before removal from both chapters and Open Issues.
 
-- [ ] **LED-O01 — Geometry Migration.** All 888 address/coordinate pairs equal the pinned V1.0 table; invalid lookup leaves output unchanged.
+- [ ] **LED-O01 — Geometry Migration.** 876 address/coordinate pairs equal the pinned V1.0 table; 12 pairs of segment 68 match the reversed reference order; the generator reproduces the V1.5 table; invalid lookup leaves output unchanged. Verify spatial direction during an authorized LED test.
 - [ ] **LED-O02 — Frame Encoding.** Exhaustive 256 LUT and 65536 brightness combinations, R/G swap, byte order, address bounds, reset padding, V1.0 physical-byte equivalence and color regression.
 - [ ] **LED-O03 — DMA Management.** Verify internal DMA alignment, no recurring frame allocations/bounce copies, one outstanding descriptor, correct return/quarantine, no new admission after revoke, no reuse until matching result; explicit single/double mode.
 - [ ] **LED-O04 — Frame Scheduling.** Verify absolute deadlines and fractional cadence, dirty-only static frames, descriptor intervals, latest revision, missed-slot skipping, mandatory final transition frames; no busy-spin or false completion.

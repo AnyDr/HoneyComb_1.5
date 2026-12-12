@@ -412,6 +412,13 @@ def render_c(data: GeometryData) -> str:
     if any(point.address != address or not 0 <= point.x10 <= 65535 or not 0 <= point.y10 <= 65535
            for address, point in enumerate(data.points)):
         raise ValidationError("Generated point order or integer range is invalid")
+    # Keep the canonical V1.0 workbook immutable. Apply the owner-confirmed
+    # physical reversal only after its complete structural validation.
+    first, last = 804, 815
+    if [p.address for p in data.points if p.segment == 68] != list(range(first, last + 1)):
+        raise ValidationError("Segment 68 does not match the approved address interval")
+    coordinates = [(point.x10, point.y10) for point in data.points]
+    coordinates[first:last + 1] = reversed(coordinates[first:last + 1])
     max_x = max(point.x10 for point in data.points)
     max_y = max(point.y10 for point in data.points)
     lines = [
@@ -419,13 +426,15 @@ def render_c(data: GeometryData) -> str:
         f" * Source: {SOURCE_RELATIVE_PATH}",
         f" * SHA-256: {data.source_sha256}",
         " * Decimal ROUND_HALF_UP to 0.1 mm; electrical address order unchanged.",
+        " * V1.5 correction: segment 68 (804..815) physical coordinates reversed.",
         " */",
         '#include "led_geometry.h"',
         '#include "board_config.h"',
         "",
         "static const hc_led_geometry_point_t s_positions[] = {",
     ]
-    lines.extend(f"    {{{point.x10}U, {point.y10}U}}, /* {point.address} */" for point in data.points)
+    lines.extend(f"    {{{x}U, {y}U}}, /* {address} */"
+                 for address, (x, y) in enumerate(coordinates))
     lines.extend([
         "};", "",
         '_Static_assert(HC_LED_GEOMETRY_UNITS_PER_MM == 10U, "Geometry coordinate scale changed");',
@@ -444,7 +453,7 @@ def render_c(data: GeometryData) -> str:
         "    return ESP_OK;",
         "}",
     ])
-    return "\r\n".join(lines) + "\r\n"
+    return "\n".join(lines) + "\n"
 
 
 def write_output(output: Path, content: bytes) -> None:
@@ -476,7 +485,7 @@ def main(argv=None) -> int:
         geometry = load_geometry(args.source)
         content = render_c(geometry).encode("utf-8")
         if args.check:
-            if not args.output.is_file() or args.output.read_bytes() != content:
+            if not args.output.is_file() or args.output.read_text(encoding="utf-8") != content.decode("utf-8"):
                 raise ValidationError("Generated output is missing, modified or stale")
             print(f"Geometry verified: {len(geometry.points)} points; source SHA-256 {geometry.source_sha256}")
         else:

@@ -9,7 +9,8 @@
 | M02.D | Accepted at source/host/build level; operator clean build PASS |
 | M02.E | Initial boot/RELEASE/Monitor PASS in supplied 20 s log; longer qualification deferred by owner |
 | M03.A | Accepted at source/host/build level; generator reproducibility deferred (LED-O01) |
-| M03.B | Framebuffer and encoder implemented; exhaustive native C host checks PASS; target Build pending |
+| M03.B | Framebuffer and encoder accepted; operator reports successful target Build (full size report not supplied) |
+| M03.A correction | Segment 68 reversal owner-confirmed; static comparison PASS, host/generator/build and physical check pending |
 | M03.C–E / M04–M09 | Pending |
 
 Current firmware remains six-task foundation (24576 B stacks), not the seven-task target (28672 B). Only Monitor is functional. Input remains mandatory in this historical foundation; command completion is last-record only, snapshot mutex uses portMAX_DELAY, Render mailbox is not a Render Snapshot. Gate LOW and /OE HIGH are commanded independently; LED activation prohibited, no SPI TX, sensor drivers, functional safety or network. Foundation READY is barrier completion only, not SYSTEM_READY. Target contracts supersede these limitations at the corresponding milestones.
@@ -18,7 +19,7 @@ Latest accepted clean build M03.A (same sizes as M02.D): image 233845 B, binary 
 
 ## Next action
 
-Operator: preserve M02.D artifacts and accumulated Monitor log before any later flash. M02.E extended stability/U64 (>72 min), logging independence, watchdog/Core Dump and electrical qualification remain open; the owner permits M03 development without waiting for the extended run. M03.A generator `--check` remains deferred by owner; native C lookup and target Build passed. M03.B: ESP-IDF 5.5.1 VS Code Full Clean Project → Build. Native test repeat command: `python -B verification/test_encoder.py --cc gcc` (SDK header mocks). Neither Geometry nor framebuffer/encoder has a runtime consumer yet; no live framebuffer or DMA allocation, no TX. Linker garbage collection may omit their code/tables from the final image. Review before M03.C. No Flash/Erase required for M03.B; separate authorization and physical isolation remain mandatory for hardware tests.
+Operator: preserve M02.D artifacts and accumulated Monitor log before any later flash. M02.E extended stability/U64 (>72 min), logging independence, watchdog/Core Dump and electrical qualification remain open; the owner permits M03 development without waiting for the extended run. M03.A original native C lookup and target Build passed. Segment 68 coordinate reversal is applied at generation; the corrected generator/lookup checks and subsequent target Build remain pending (LED-O01). M03.B operator confirms successful Build; full resource report not supplied. M03.C development is authorized. Native test repeat command: `python -B verification/test_encoder.py --cc gcc` (SDK header mocks). Neither Geometry nor framebuffer/encoder has a runtime consumer yet; no live framebuffer or DMA allocation, no TX. Linker garbage collection may omit their code/tables from the final image. Review before M03.C. No Flash/Erase required for M03.B; separate authorization and physical isolation remain mandatory for hardware tests.
 
 ## Remaining implementation sequence
 
