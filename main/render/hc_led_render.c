@@ -176,6 +176,32 @@ static esp_err_t static_test_source(hc_led_frame_t *frame, uint64_t elapsed,
 }
 #endif
 
+#if HC_DIAG_TEST_HEADLESS_RENDER || HC_DIAG_TEST_DYNAMIC_30FPS
+/* Same deterministic normalized GRB pattern in both synthetic benchmarks. */
+static void fill_synthetic(hc_led_frame_t *frame, uint8_t phase)
+{
+    for (size_t i = 0; i < HC_LED_PIXEL_COUNT; ++i) {
+        const uint8_t value = (uint8_t)(i + phase);
+        const size_t offset = i * HC_LED_COLOR_BYTES_PER_PIXEL;
+        frame->grb[offset] = value;
+        frame->grb[offset + 1U] = (uint8_t)(value ^ 0x55U);
+        frame->grb[offset + 2U] = (uint8_t)~value;
+    }
+}
+#endif
+
+#if HC_DIAG_TEST_DYNAMIC_30FPS
+static esp_err_t dynamic_test_source(hc_led_frame_t *frame, uint64_t elapsed,
+                                     const hc_frame_metadata_t *metadata)
+{
+    (void)elapsed;
+    (void)metadata;
+    /* Scheduler has taken the slot, including any skipped periods. */
+    fill_synthetic(frame, (uint8_t)(s_schedule.next_slot - 1U));
+    return ESP_OK;
+}
+#endif
+
 esp_err_t hc_led_render_request(const hc_render_job_t *job)
 {
     if (!job || job->metadata.kind > HC_FRAME_BLACK ||
@@ -198,6 +224,12 @@ esp_err_t hc_led_render_request(const hc_render_job_t *job)
         job->period_us || job->brightness != 255U || !job->restart_effect ||
         job->metadata.kind != (rev == 2U ? HC_FRAME_SYSTEM : HC_FRAME_BLACK) ||
         job->source != (rev == 2U ? static_test_source : NULL)) return ESP_ERR_INVALID_ARG;
+#elif HC_DIAG_TEST_DYNAMIC_30FPS
+    if (job->metadata.kind != HC_FRAME_SYSTEM || job->metadata.mandatory ||
+        job->metadata.request_revision != 1U || job->metadata.settings_revision != 0U ||
+        job->metadata.power_revision != 0U || job->period_us != HC_RENDER_30FPS_PERIOD_US ||
+        job->brightness != 128U || !job->restart_effect || job->source != dynamic_test_source)
+        return ESP_ERR_INVALID_ARG;
 #endif
     hc_emergency_state_t emergency;
     if (!hc_emergency_get(&emergency) || emergency.latched ||
@@ -448,13 +480,7 @@ static void headless_service(void)
      * Synthetic work, not an actual animation or measured optical output. */
     const uint64_t start = now_us();
     const uint8_t phase = (uint8_t)(s_headless_schedule.next_slot - 1U);
-    for (size_t i = 0; i < HC_LED_PIXEL_COUNT; ++i) {
-        const uint8_t value = (uint8_t)(i + phase);
-        const size_t offset = i * HC_LED_COLOR_BYTES_PER_PIXEL;
-        s_frame.grb[offset] = value;
-        s_frame.grb[offset + 1U] = (uint8_t)(value ^ 0x55U);
-        s_frame.grb[offset + 2U] = (uint8_t)~value;
-    }
+    fill_synthetic(&s_frame, phase);
     const uint64_t encoded_start = now_us();
     timing(&s_metrics.render_time, encoded_start - start);
     size_t slot;
@@ -550,6 +576,25 @@ failed:
 }
 #endif
 
+#if HC_DIAG_TEST_DYNAMIC_30FPS
+static bool s_dynamic_started;
+
+static void dynamic_test_start(void)
+{
+    if (s_dynamic_started || !hc_tx_admission_allowed()) return;
+    s_dynamic_started = true;
+    hc_emergency_state_t emergency;
+    if (!hc_emergency_get(&emergency) || emergency.latched) return;
+    const hc_render_job_t job = {.metadata = {.request_revision = 1U,
+        .emergency_generation = emergency.generation, .kind = HC_FRAME_SYSTEM},
+        .period_us = HC_RENDER_30FPS_PERIOD_US, .brightness = 128U,
+        .restart_effect = true, .source = dynamic_test_source};
+    const esp_err_t err = hc_led_render_request(&job);
+    if (err != ESP_OK && hc_tx_admission_allowed())
+        (void)hc_render_fault_publish(HC_RENDER_FAULT_SOURCE, err);
+}
+#endif
+
 bool hc_led_render_service(void)
 {
     if (!is_owner() || !s_timer) return false;
@@ -559,6 +604,8 @@ bool hc_led_render_service(void)
     black_test_start();
 #elif HC_DIAG_TEST_STATIC_DIRTY
     static_test_service();
+#elif HC_DIAG_TEST_DYNAMIC_30FPS
+    dynamic_test_start();
 #endif
     if (HC_DIAG_TEST_HEADLESS_RENDER || !hc_tx_admission_allowed()) {
         hc_render_fault_t fault;

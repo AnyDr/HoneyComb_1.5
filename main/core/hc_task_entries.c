@@ -13,7 +13,7 @@
 #include "hc_led_render.h"
 #include "hc_render_schedule.h"
 #include "system_monitor_config.h"
-#if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY
+#if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY || HC_DIAG_TEST_DYNAMIC_30FPS
 #include "esp_timer.h"
 #endif
 
@@ -189,6 +189,22 @@ failed:
 }
 #endif
 
+#if HC_DIAG_TEST_DYNAMIC_30FPS
+static bool dynamic_test_poll(int64_t deadline)
+{
+    const int64_t now = esp_timer_get_time();
+    if (now >= 0 && now < deadline && hc_tx_admission_allowed()) return true;
+    const bool revoked = hc_tx_admission_revoke();
+    /* This is an admission stop, not a PASS or physical TX completion.
+     * Render retains any outstanding descriptor and continues diagnostics. */
+    if (revoked && now >= deadline)
+        ESP_LOGI(TAG, "DYNAMIC 30FPS STOP: TX admission locked; Render services any outstanding DMA");
+    else
+        ESP_LOGE(TAG, "DYNAMIC 30FPS ABORT: grant inhibited or revoke failed");
+    return false;
+}
+#endif
+
 void hc_task_control_entry(void *parameters)
 {
     (void)parameters;
@@ -208,6 +224,11 @@ void hc_task_control_entry(void *parameters)
     bool static_pending = hc_tx_admission_grant_static_test(&static_deadline);
     if (static_pending) ESP_LOGI(TAG, "STATIC DIRTY START: isolated 3 s test, 3 reservations, 4 s window");
     else ESP_LOGE(TAG, "STATIC DIRTY ABORT: grant denied; TX locked");
+#elif HC_DIAG_TEST_DYNAMIC_30FPS
+    int64_t dynamic_deadline = 0;
+    bool dynamic_pending = hc_tx_admission_grant_dynamic_test(&dynamic_deadline);
+    if (dynamic_pending) ESP_LOGI(TAG, "DYNAMIC 30FPS START: isolated 60 s diagnostic; LED activation prohibited");
+    else ESP_LOGE(TAG, "DYNAMIC 30FPS ABORT: grant denied; TX locked");
 #endif
     for (;;) {
         /* Initial check also handles an emergency published before startup. */
@@ -216,6 +237,8 @@ void hc_task_control_entry(void *parameters)
         if (black_pending) black_pending = black_test_poll(black_deadline);
 #elif HC_DIAG_TEST_STATIC_DIRTY
         if (static_pending) static_pending = static_test_poll(static_deadline);
+#elif HC_DIAG_TEST_DYNAMIC_30FPS
+        if (dynamic_pending) dynamic_pending = dynamic_test_poll(dynamic_deadline);
 #endif
         hc_command_t command;
         while (hc_commands_receive(&command)) {
@@ -232,6 +255,9 @@ void hc_task_control_entry(void *parameters)
         else
 #elif HC_DIAG_TEST_STATIC_DIRTY
         if (static_pending) wait_notification_for(pdMS_TO_TICKS(50U));
+        else
+#elif HC_DIAG_TEST_DYNAMIC_30FPS
+        if (dynamic_pending) wait_notification_for(pdMS_TO_TICKS(50U));
         else
 #endif
         wait_notification();

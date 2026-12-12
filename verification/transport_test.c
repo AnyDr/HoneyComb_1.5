@@ -26,6 +26,10 @@ static bool bus, device;
 static int control_token, safety_token, lock_depth;
 static int64_t now_us = 1000;
 static unsigned queue_calls, result_calls;
+#if HC_DIAG_TEST_DYNAMIC_30FPS
+static int64_t dynamic_queued_us;
+static uint8_t dynamic_first_pixel[12];
+#endif
 static uint32_t render_notifications, control_notifications, safety_notifications;
 static void (*post_cb)(spi_transaction_t *);
 static spi_transaction_t *pending, wrong_descriptor;
@@ -290,6 +294,10 @@ esp_err_t spi_device_queue_trans(spi_device_handle_t handle, spi_transaction_t *
     if (scenario == 85 && queue_calls == 2U) return ESP_ERR_INVALID_ARG;
     if (scenario == 86 && queue_calls == 2U) { pending = trans; return ESP_FAIL; }
     if (scenario == 89 && queue_calls == 2U) emergency_fixture();
+#elif HC_DIAG_TEST_DYNAMIC_30FPS
+    dynamic_queued_us = now_us;
+    if (queue_calls == 1U) memcpy(dynamic_first_pixel, trans->tx_buffer, sizeof dynamic_first_pixel);
+    if (queue_calls == 2U) assert(memcmp(dynamic_first_pixel, trans->tx_buffer, sizeof dynamic_first_pixel) != 0);
 #endif
     if (scenario == 19) return ESP_ERR_TIMEOUT;
     if (scenario == 20) return ESP_ERR_INVALID_ARG;
@@ -974,6 +982,74 @@ static void static_scenario(void)
 #endif
 #endif
 
+#if HC_DIAG_TEST_DYNAMIC_30FPS
+/* Virtual-time test of the actual grant, Render scheduler and SPI/DMA path.
+ * Control start/stop calls are exercised directly; no new fixture service. */
+static void dynamic_scenario(void)
+{
+    assert(hc_led_render_prepare() == ESP_OK);
+    service();
+    int64_t deadline = -1;
+    assert(!queue_calls && !hc_tx_admission_allowed());
+    assert(!hc_tx_admission_grant_dynamic_test(&deadline) && deadline == -1);
+    owner = &control_token;
+    assert(hc_tx_admission_grant_dynamic_test(&deadline));
+    assert(deadline == now_us + HC_DIAG_DYNAMIC_WINDOW_US);
+    int64_t duplicate = -1;
+    assert(!hc_tx_admission_grant_dynamic_test(&duplicate) && duplicate == -1);
+    owner = &owner_token;
+    service();
+    assert(queue_calls == 1U && pending && hc_led_render_arm_wake());
+    if (scenario == 96) {
+        while (now_us < deadline) {
+            uint64_t next = timer_due < (uint64_t)deadline ? timer_due : (uint64_t)deadline;
+            const uint64_t dma_due = (uint64_t)(dynamic_queued_us + 27000);
+            if (pending && dma_due < next) next = dma_due;
+            assert(next > (uint64_t)now_us);
+            if (pending && next >= dma_due) finish_dma();
+            wake_at(next);
+            assert(hc_led_render_arm_wake());
+        }
+        assert(!hc_tx_admission_allowed() && !hc_tx_admission_reserve());
+        assert(queue_calls >= 1790U && queue_calls <= 1801U);
+        revoke_fixture();
+    } else if (scenario == 97) {
+        /* Revoke while an outstanding descriptor is still owned by SPI. */
+        wake_at((uint64_t)now_us + 25000U);
+        revoke_fixture();
+        service();
+        assert(pending && render_snapshot.outstanding_count == 1U && queue_calls == 1U);
+    } else {
+        /* A timeout must not free a descriptor still owned by the driver. */
+        wake_at((uint64_t)now_us + HC_LED_TX_TIMEOUT_US);
+        assert(pending && render_snapshot.timeouts == 1U && render_snapshot.quarantine_count == 1U);
+        assert(!hc_tx_admission_allowed() && !hc_tx_admission_reserve());
+        revoke_fixture();
+    }
+    if (pending) {
+        const uint64_t returned_at = (uint64_t)(dynamic_queued_us + 27000);
+        if ((uint64_t)now_us < returned_at) now_us = (int64_t)returned_at;
+        finish_dma();
+    }
+    service();
+    assert(render_snapshot.submitted == queue_calls && render_snapshot.returned == queue_calls);
+    assert(render_snapshot.completed == (scenario == 98 ? 0U : queue_calls));
+    assert(!render_snapshot.scheduling_active && !render_snapshot.tx_permission);
+    assert(render_snapshot.free_count == HC_LED_DMA_BUFFER_COUNT && !render_snapshot.ready_count &&
+           !render_snapshot.outstanding_count && !render_snapshot.quarantine_count);
+    assert(render_snapshot.max_outstanding == 1U);
+    if (scenario != 98) assert(!render_snapshot.fault_count && !render_snapshot.tx_errors && !render_snapshot.timeouts);
+    const unsigned before = queue_calls;
+    wake_at((uint64_t)deadline + 1000000U);
+    assert(queue_calls == before && !hc_tx_admission_allowed());
+    owner = &control_token;
+    assert(!hc_tx_admission_grant_dynamic_test(&duplicate));
+    owner = &owner_token;
+    hc_led_render_abort();
+    assert(!timer_created && !bus && allocated == freed);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -998,6 +1074,13 @@ int main(int argc, char **argv)
     if (scenario >= 79 && scenario <= 95) {
         static_scenario();
         printf("PASS count=%u static scenario=%d\n", (unsigned)HC_LED_DMA_BUFFER_COUNT, scenario);
+        return 0;
+    }
+#endif
+#if HC_DIAG_TEST_DYNAMIC_30FPS
+    if (scenario >= 96 && scenario <= 98) {
+        dynamic_scenario();
+        printf("PASS count=%u dynamic scenario=%d\n", (unsigned)HC_LED_DMA_BUFFER_COUNT, scenario);
         return 0;
     }
 #endif

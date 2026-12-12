@@ -210,6 +210,14 @@ def main():
             for scenario in range(79, 96):
                 subprocess.run([str(binary), str(scenario)], check=True)
         print("PASS: 34 Static Dirty-only cases through actual Control entry, admission, Render and transport")
+        for count in (1, 2):
+            binary = fixture / f"dynamic_{count}.exe"
+            subprocess.run(command + [f"-DHC_LED_DMA_BUFFER_COUNT={count}",
+                                      "-DHC_DIAG_TEST_DYNAMIC_30FPS=1"] +
+                           [str(p) for p in sources] + ["-o", str(binary)], check=True)
+            for scenario in range(96, 99):
+                subprocess.run([str(binary), str(scenario)], check=True)
+        print("PASS: 6 dynamic grant/Render scenarios (nominal, revoke, timeout)")
         binary = fixture / "schedule.exe"
         subprocess.run(command + [str(main_dir / "render/hc_render_schedule.c"),
                                   str(root / "verification/schedule_test.c"), "-o", str(binary)], check=True)

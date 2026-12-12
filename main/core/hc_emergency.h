@@ -35,6 +35,10 @@ bool hc_tx_admission_grant_static_test(int64_t *deadline_us);
 bool hc_tx_admission_static_status(int64_t *deadline_us, bool *done);
 bool hc_tx_admission_static_done(void); /* Render only */
 #endif
+#if HC_DIAG_TEST_DYNAMIC_30FPS
+/* Control only, once after RELEASE; fixed 60 s admission window. */
+bool hc_tx_admission_grant_dynamic_test(int64_t *deadline_us);
+#endif
 bool hc_tx_admission_revoke(void);
 bool hc_tx_admission_allowed(void);
 bool hc_tx_admission_reserve(void);

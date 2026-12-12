@@ -81,7 +81,7 @@ int main(void)
 '''
 
 GROUP_FLAGS = ['HC_DIAG_SYSTEM_ENABLED', 'HC_DIAG_CONTROL_ENABLED', 'HC_DIAG_COMMANDS_ENABLED', 'HC_DIAG_POWER_ENABLED', 'HC_DIAG_PRESENTATION_ENABLED', 'HC_DIAG_RENDER_TRANSPORT_ENABLED', 'HC_DIAG_TELEMETRY_ENABLED', 'HC_DIAG_SAFETY_ENABLED', 'HC_DIAG_INPUT_AUDIO_ENABLED', 'HC_DIAG_COMMUNICATION_ENABLED', 'HC_DIAG_IPC_ENABLED']
-MASTER_FLAGS = ['HC_SYS_MONITOR_ENABLED', 'HC_SYS_MONITOR_LOG_ENABLED', 'HC_SYS_MONITOR_INIT_MEMORY', 'HC_SYS_MONITOR_TASK_DETAILS', 'HC_SYS_MONITOR_PROFILING', 'HC_DIAG_TEST_HEADLESS_RENDER', 'HC_DIAG_TEST_BLACK_FRAME_TX', 'HC_DIAG_TEST_STATIC_DIRTY']
+MASTER_FLAGS = ['HC_SYS_MONITOR_ENABLED', 'HC_SYS_MONITOR_LOG_ENABLED', 'HC_SYS_MONITOR_INIT_MEMORY', 'HC_SYS_MONITOR_TASK_DETAILS', 'HC_SYS_MONITOR_PROFILING', 'HC_DIAG_TEST_HEADLESS_RENDER', 'HC_DIAG_TEST_BLACK_FRAME_TX', 'HC_DIAG_TEST_STATIC_DIRTY', 'HC_DIAG_TEST_DYNAMIC_30FPS']
 
 PREFIXES = (
     ("Uptime=", "HEAP ", "STACK ", "MON ", "TASK ", "PROFILE "),
@@ -164,12 +164,14 @@ def main():
         for invalid in [name + "=2" for name in GROUP_FLAGS + MASTER_FLAGS]:
             result = subprocess.run(command + ["-D" + invalid], capture_output=True, text=True)
             assert result.returncode != 0 and "static assertion failed" in result.stderr, invalid
-        active = MASTER_FLAGS[-3:]
-        for mask in (3, 5, 6, 7):
+        active = MASTER_FLAGS[-4:]
+        for mask in range(1 << len(active)):
+            if bin(mask).count("1") < 2:
+                continue
             result = subprocess.run(command + [f"-D{name}={(mask >> i) & 1}" for i, name in enumerate(active)],
                                     capture_output=True, text=True)
             assert result.returncode != 0 and "Select only one active Render diagnostic test" in result.stderr
-        print("PASS: 17 UART configurations, 34 valid/unavailable reports, 23 invalid configurations rejected")
+        print("PASS: 17 UART configurations, 34 valid/unavailable reports, 31 invalid configurations rejected")
 
 
 if __name__ == "__main__":

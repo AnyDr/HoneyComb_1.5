@@ -21,6 +21,10 @@ static bool s_static_granted, s_static_done;
 static unsigned s_static_reservations;
 static int64_t s_static_deadline_us;
 #endif
+#if HC_DIAG_TEST_DYNAMIC_30FPS
+static bool s_dynamic_granted;
+static int64_t s_dynamic_deadline_us;
+#endif
 static hc_render_fault_t s_render_fault;
 
 static bool owned_by(hc_task_id_t id)
@@ -198,9 +202,35 @@ bool hc_tx_admission_static_done(void)
 }
 #endif
 
+#if HC_DIAG_TEST_DYNAMIC_30FPS
+static bool dynamic_window_open_locked(int64_t now)
+{
+    return s_dynamic_granted && now >= 0 && now < s_dynamic_deadline_us;
+}
+
+bool hc_tx_admission_grant_dynamic_test(int64_t *deadline_us)
+{
+    if (!deadline_us || !owned_by(HC_TASK_CONTROL)) return false;
+    const int64_t now = esp_timer_get_time();
+    if (now < 0 || now > INT64_MAX - HC_DIAG_DYNAMIC_WINDOW_US) return false;
+    portENTER_CRITICAL(&s_emergency_lock);
+    const bool ok = s_initialized && !s_dynamic_granted && !s_tx_permission &&
+        !s_tx_reserved && !s_emergency.latched && !s_render_fault.count;
+    if (ok) {
+        s_dynamic_granted = true;
+        s_dynamic_deadline_us = now + HC_DIAG_DYNAMIC_WINDOW_US;
+        s_tx_permission = true;
+        *deadline_us = s_dynamic_deadline_us;
+    }
+    portEXIT_CRITICAL(&s_emergency_lock);
+    if (ok) notify_task(HC_TASK_RENDER, HC_NOTIFY_RENDER_STATE);
+    return ok;
+}
+#endif
+
 bool hc_tx_admission_allowed(void)
 {
-#if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY
+#if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY || HC_DIAG_TEST_DYNAMIC_30FPS
     const int64_t now = esp_timer_get_time();
 #endif
     portENTER_CRITICAL(&s_emergency_lock);
@@ -209,6 +239,8 @@ bool hc_tx_admission_allowed(void)
         && black_window_open_locked(now)
 #elif HC_DIAG_TEST_STATIC_DIRTY
         && static_window_open_locked(now)
+#elif HC_DIAG_TEST_DYNAMIC_30FPS
+        && dynamic_window_open_locked(now)
 #endif
         ;
     portEXIT_CRITICAL(&s_emergency_lock);
@@ -229,7 +261,7 @@ bool hc_tx_admission_revoke(void)
 bool hc_tx_admission_reserve(void)
 {
     if (!owned_by(HC_TASK_RENDER)) return false;
-#if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY
+#if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY || HC_DIAG_TEST_DYNAMIC_30FPS
     const int64_t now = esp_timer_get_time();
 #endif
     portENTER_CRITICAL(&s_emergency_lock);
@@ -238,6 +270,8 @@ bool hc_tx_admission_reserve(void)
         && black_window_open_locked(now) && !s_black_reserved_once
 #elif HC_DIAG_TEST_STATIC_DIRTY
         && static_window_open_locked(now) && !s_static_done && s_static_reservations < HC_DIAG_STATIC_FRAMES
+#elif HC_DIAG_TEST_DYNAMIC_30FPS
+        && dynamic_window_open_locked(now)
 #endif
         ;
     if (ok) {
