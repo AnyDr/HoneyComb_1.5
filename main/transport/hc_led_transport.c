@@ -36,6 +36,13 @@ static size_t s_outstanding = HC_LED_DMA_BUFFER_COUNT;
 static int64_t s_submitted_us;
 static hc_render_fault_reason_t s_last_fault;
 static esp_err_t s_last_error;
+static uint32_t s_driver_khz, s_max_transfer;
+static uint64_t s_encode_errors, s_tx_errors, s_timeouts;
+
+static void increment(uint64_t *counter)
+{
+    if (*counter != UINT64_MAX) ++*counter;
+}
 
 /* Same-core ISR, wake hint only. The driver enqueues its result after this
  * callback; the returned descriptor, not this notification, releases DMA. */
@@ -150,6 +157,8 @@ esp_err_t hc_led_transport_init(void)
         };
         slot->state = HC_DMA_FREE;
     }
+    s_driver_khz = (uint32_t)actual_khz;
+    s_max_transfer = (uint32_t)max_bytes;
     s_ready = true;
     ESP_LOGI(TAG, "SPI2 MOSI=%d mode=%u requested=%lu Hz driver=%d kHz max=%zu B; DMA=%u x %zu B, alignment >=4 B; TX prohibited",
              HC_LED_SPI_MOSI_GPIO, (unsigned)HC_LED_SPI_MODE, (unsigned long)HC_LED_SPI_CLOCK_HZ,
@@ -174,6 +183,9 @@ static void fault(hc_render_fault_reason_t reason, esp_err_t err)
     /* Suppress repeated identical polling errors while quarantined. First
      * and last distinct faults remain available independently of logging. */
     if (reason == s_last_fault && err == s_last_error) return;
+    if (reason == HC_RENDER_FAULT_ENCODE) increment(&s_encode_errors);
+    else if (reason == HC_RENDER_FAULT_TIMEOUT) increment(&s_timeouts);
+    else increment(&s_tx_errors);
     s_last_fault = reason;
     s_last_error = err;
     (void)hc_render_fault_publish(reason, err);
@@ -300,4 +312,24 @@ esp_err_t hc_led_transport_service(hc_led_tx_result_t *result)
         return ESP_ERR_INVALID_STATE;
     }
     return service_error;
+}
+
+bool hc_led_transport_get_info(hc_led_transport_info_t *info)
+{
+    if (!is_owner() || !info) return false;
+    *info = (hc_led_transport_info_t){.ready = s_ready, .faulted = s_faulted,
+        .driver_khz = s_driver_khz, .max_transfer_bytes = s_max_transfer,
+        .encode_errors = s_encode_errors, .tx_errors = s_tx_errors, .timeouts = s_timeouts};
+    for (size_t i = 0; i < HC_LED_DMA_BUFFER_COUNT; ++i) {
+        if (s_slots[i].state == HC_DMA_FREE) ++info->free_count;
+        if (s_slots[i].state == HC_DMA_READY) ++info->ready_count;
+        if (s_slots[i].state == HC_DMA_QUARANTINED) ++info->quarantine_count;
+    }
+    if (s_outstanding != HC_LED_DMA_BUFFER_COUNT) {
+        info->outstanding_count = 1U;
+        if (s_slots[s_outstanding].state == HC_DMA_IN_FLIGHT)
+            info->deadline_us = s_submitted_us > INT64_MAX - HC_LED_TX_TIMEOUT_US ?
+                INT64_MAX : s_submitted_us + HC_LED_TX_TIMEOUT_US;
+    }
+    return true;
 }

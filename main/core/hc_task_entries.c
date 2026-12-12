@@ -11,6 +11,7 @@
 #include "hc_tasks.h"
 #include "hc_system_monitor.h"
 #include "hc_led_render.h"
+#include "hc_render_schedule.h"
 #include "system_monitor_config.h"
 
 static const char *const TAG = "HC_FOUNDATION";
@@ -99,7 +100,7 @@ void hc_task_control_entry(void *parameters)
     if (!acknowledge_release(HC_TASK_CONTROL)) {
         park_aborted(HC_TASK_CONTROL);
     }
-    /* Foundation remains fail-closed; there is no grant path in M03.D.1. */
+    /* Foundation remains fail-closed; there is no production grant path. */
     (void)hc_tx_admission_revoke();
     uint32_t handled_emergency_generation = 0;
     for (;;) {
@@ -180,10 +181,12 @@ void hc_task_render_entry(void *parameters)
             last_revision = state.revision;
             hc_tasks_record_render_revision(last_revision);
         }
-        /* Completion IRQ/revoke wake immediately. While ownership is retained,
-         * one tick is a bounded fallback even if no result arrives. The final
-         * microsecond deadline timer and frame scheduler belong to M03.D.2. */
-        const bool outstanding = hc_led_render_service();
-        wait_notification_for(outstanding ? 1U : portMAX_DELAY);
+        /* Completion, timer and revoke notifications are wake hints. The
+         * Render-owned one-shot timer selects the earliest absolute deadline.
+         * If the timer fails, admission closes and a bounded fallback services
+         * uncertain DMA and publishes diagnostics without busy-spin. */
+        (void)hc_led_render_service();
+        wait_notification_for(hc_led_render_arm_wake() ? portMAX_DELAY :
+                              pdMS_TO_TICKS(HC_RENDER_PROGRESS_CHECK_US / 1000U));
     }
 }

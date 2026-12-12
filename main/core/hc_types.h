@@ -51,6 +51,9 @@ typedef enum {
 #define HC_NOTIFY_RENDER_TX_DONE  (1U << 3)
 #define HC_NOTIFY_RENDER_REVOKE   (1U << 4)
 #define HC_NOTIFY_SAFETY_RENDER_FAULT (1U << 5)
+#define HC_NOTIFY_RENDER_TIMER    (1U << 6)
+#define HC_NOTIFY_RENDER_ACK      (1U << 7)
+#define HC_NOTIFY_CONTROL_RENDER_COMPLETION (1U << 8)
 
 typedef enum {
     HC_COMMAND_SOURCE_EC11 = 0,
@@ -123,6 +126,43 @@ typedef struct {
     hc_emergency_reason_t reason;
     hc_subsystem_status_t safety_status;
 } hc_safety_snapshot_t;
+
+typedef enum { HC_FRAME_USER = 0, HC_FRAME_SYSTEM, HC_FRAME_BLACK } hc_frame_kind_t;
+typedef enum { HC_FRAME_COMPLETED = 0, HC_FRAME_INTERRUPTED, HC_FRAME_FAILED } hc_frame_result_t;
+typedef struct {
+    uint64_t request_revision, settings_revision, power_revision;
+    uint32_t emergency_generation;
+    hc_frame_kind_t kind;
+    bool mandatory;
+} hc_frame_metadata_t;
+typedef struct {
+    bool valid;
+    uint64_t frame_id;
+    int64_t timestamp_us;
+    hc_frame_metadata_t metadata;
+    hc_frame_result_t result;
+} hc_render_completion_t;
+typedef struct {
+    uint64_t count, sum_us, min_us, max_us;
+} hc_render_timing_t;
+typedef struct {
+    bool valid, tx_permission, scheduling_active;
+    int64_t timestamp_us;
+    hc_subsystem_status_t transport_status;
+    uint32_t requested_hz, driver_khz, max_transfer_bytes, frame_bytes, reset_us;
+    uint32_t framebuffer_bytes, lut_bytes, dma_storage_bytes;
+    uint8_t buffer_count, free_count, ready_count, outstanding_count, quarantine_count, max_outstanding;
+    uint32_t period_us;
+    bool requested_valid, prepared_valid, submitted_valid, completed_valid;
+    uint64_t requested_revision, prepared_revision, submitted_revision, completed_revision;
+    uint64_t prepared, submitted, completed, returned, missed, dropped;
+    uint64_t encode_errors, tx_errors, timeouts;
+    hc_render_timing_t render_time, encode_time, tx_time, frame_interval, jitter;
+    uint32_t fault_count, first_fault, last_fault;
+    int32_t first_error, last_error;
+    int64_t first_fault_us, last_fault_us;
+    hc_render_completion_t latest_completion, mandatory_completion;
+} hc_render_snapshot_t;
 
 /* Diagnostics are copy-based values, not handles or mutable pointers. */
 typedef struct {
@@ -197,8 +237,12 @@ typedef struct {
     hc_emergency_reason_t emergency_reason;
     hc_subsystem_status_t control_status, power_status, renderer_status, transport_status;
     hc_subsystem_status_t telemetry_status, safety_status, communication_status;
-    /* Render performance and network statistics are unavailable in M02.D. */
+    /* Render diagnostics copied independently of the Control mailbox. */
     bool render_metrics_valid, communication_metrics_valid;
+    bool render_fps_valid;
+    uint32_t render_fps_milli;
+    uint64_t render_age_us;
+    hc_render_snapshot_t render_metrics;
 } hc_monitor_metrics_t;
 
 typedef struct {

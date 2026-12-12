@@ -14,6 +14,8 @@ static hc_telemetry_snapshot_t s_telemetry;
 static hc_safety_snapshot_t s_safety;
 static hc_system_snapshot_t s_system;
 static QueueHandle_t s_render_mailbox;
+static hc_render_snapshot_t s_render_metrics;
+static uint64_t s_render_ack;
 
 bool hc_snapshots_init(void)
 {
@@ -116,6 +118,72 @@ bool hc_snapshots_peek_render(hc_render_state_t *copy)
         return false;
     }
     return xQueuePeek(s_render_mailbox, copy, 0) == pdPASS;
+}
+
+static bool render_snapshot_owner(hc_task_id_t id)
+{
+    const TaskHandle_t owner = hc_tasks_get_notification_handle(id);
+    return owner != NULL && xTaskGetCurrentTaskHandle() == owner;
+}
+
+bool hc_snapshots_publish_render_metrics(const hc_render_snapshot_t *snapshot)
+{
+    if (!snapshot || !render_snapshot_owner(HC_TASK_RENDER) || !s_snapshot_mutex ||
+        xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) return false;
+    /* Retain an unacknowledged endpoint even if a newer ordinary record exists. */
+    const hc_render_completion_t held = s_render_metrics.mandatory_completion;
+    const bool retain = held.valid && s_render_ack != held.frame_id;
+    if (retain && (!snapshot->mandatory_completion.valid ||
+                   snapshot->mandatory_completion.frame_id != held.frame_id)) {
+        xSemaphoreGive(s_snapshot_mutex);
+        return false;
+    }
+    const bool notify = snapshot->latest_completion.valid &&
+        (!s_render_metrics.latest_completion.valid ||
+         snapshot->latest_completion.frame_id != s_render_metrics.latest_completion.frame_id ||
+         snapshot->latest_completion.result != s_render_metrics.latest_completion.result);
+    s_render_metrics = *snapshot;
+    if (retain) s_render_metrics.mandatory_completion = held;
+    xSemaphoreGive(s_snapshot_mutex);
+    if (notify) {
+        TaskHandle_t control = hc_tasks_get_notification_handle(HC_TASK_CONTROL);
+        if (control != NULL)
+            xTaskNotifyIndexed(control, HC_NOTIFY_INDEX, HC_NOTIFY_CONTROL_RENDER_COMPLETION, eSetBits);
+    }
+    return true;
+}
+
+bool hc_snapshots_get_render_metrics(hc_render_snapshot_t *copy)
+{
+    if (!copy || !s_snapshot_mutex || xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) return false;
+    *copy = s_render_metrics;
+    xSemaphoreGive(s_snapshot_mutex);
+    return true;
+}
+
+bool hc_snapshots_ack_render_completion(uint64_t frame_id)
+{
+    if (!frame_id || !render_snapshot_owner(HC_TASK_CONTROL) || !s_snapshot_mutex ||
+        xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) return false;
+    const bool matches = s_render_metrics.mandatory_completion.valid &&
+                         s_render_metrics.mandatory_completion.frame_id == frame_id;
+    if (matches) s_render_ack = frame_id;
+    xSemaphoreGive(s_snapshot_mutex);
+    if (matches) {
+        TaskHandle_t render = hc_tasks_get_notification_handle(HC_TASK_RENDER);
+        if (render != NULL)
+            xTaskNotifyIndexed(render, HC_NOTIFY_INDEX, HC_NOTIFY_RENDER_ACK, eSetBits);
+    }
+    return matches;
+}
+
+bool hc_snapshots_get_render_ack(uint64_t *frame_id)
+{
+    if (!frame_id || !render_snapshot_owner(HC_TASK_RENDER) || !s_snapshot_mutex ||
+        xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) return false;
+    *frame_id = s_render_ack;
+    xSemaphoreGive(s_snapshot_mutex);
+    return true;
 }
 
 bool hc_snapshots_publish_telemetry(const hc_telemetry_snapshot_t *snapshot)

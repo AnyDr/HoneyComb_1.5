@@ -14,6 +14,7 @@
 #include "hc_snapshots.h"
 #include "hc_tasks.h"
 #include "resource_config.h"
+#include "hc_render_schedule.h"
 
 _Static_assert(sizeof(configRUN_TIME_COUNTER_TYPE) == 8U, "Monitor needs 64-bit runtime counters");
 _Static_assert(sizeof(StackType_t) == 1U, "Stack HWM units must be bytes on ESP32");
@@ -37,6 +38,10 @@ static struct {
     uint64_t idle_us;
 } s_cpu_previous[2];
 static hc_stack_status_t s_stack_previous[HC_TASK_COUNT];
+static struct {
+    bool valid;
+    uint64_t completed, timestamp_us;
+} s_render_previous;
 
 static void collect_heap(hc_monitor_heap_t *out, uint32_t caps)
 {
@@ -203,7 +208,29 @@ static void collect_subsystems(hc_monitor_metrics_t *m)
         m->emergency_reason = emergency.reason;
     }
     m->communication_status = HC_SUBSYSTEM_UNIMPLEMENTED;
-    m->render_metrics_valid = false;
+    /* Independently published owner metrics, not Control's mailbox. Native
+     * snapshot time and completed count define the actual FPS interval. */
+    m->render_metrics_valid = hc_snapshots_get_render_metrics(&m->render_metrics) &&
+        m->render_metrics.valid;
+    if (m->render_metrics_valid) {
+        const int64_t now = esp_timer_get_time();
+        const hc_render_snapshot_t *r = &m->render_metrics;
+        m->render_metrics_valid = r->timestamp_us >= 0 && now >= r->timestamp_us;
+        if (m->render_metrics_valid) {
+            m->render_age_us = (uint64_t)(now - r->timestamp_us);
+            m->transport_status = r->transport_status;
+            m->render_tx_permission = r->tx_permission;
+            if (s_render_previous.valid)
+                m->render_fps_valid = hc_render_rate_milli(s_render_previous.completed,
+                    s_render_previous.timestamp_us, r->completed,
+                    (uint64_t)r->timestamp_us, &m->render_fps_milli);
+            if (!s_render_previous.valid || (uint64_t)r->timestamp_us > s_render_previous.timestamp_us) {
+                s_render_previous.valid = true;
+                s_render_previous.completed = r->completed;
+                s_render_previous.timestamp_us = (uint64_t)r->timestamp_us;
+            }
+        }
+    }
     m->communication_metrics_valid = false;
 }
 
@@ -248,6 +275,65 @@ static void format_cpu(char text[12], const hc_monitor_cpu_t *cpu)
     else (void)snprintf(text, 12, "N/A");
 }
 
+static void format_timing(char text[64], const hc_render_timing_t *timing)
+{
+    if (!timing->count) (void)snprintf(text, 64, "N/A");
+    else (void)snprintf(text, 64, "%" PRIu64 "/%" PRIu64 "/%" PRIu64,
+        timing->sum_us / timing->count, timing->min_us, timing->max_us);
+}
+
+static void format_revision(char text[24], bool valid, uint64_t revision)
+{
+    if (valid) (void)snprintf(text, 24, "%" PRIu64, revision);
+    else (void)snprintf(text, 24, "N/A");
+}
+
+static void report_render(const hc_monitor_metrics_t *m)
+{
+    if (!m->render_metrics_valid) {
+        ESP_LOGI(TAG, "RENDER transport/metrics=N/A");
+        return;
+    }
+    const hc_render_snapshot_t *r = &m->render_metrics;
+    char actual[16], target[16];
+    if (m->render_fps_valid)
+        (void)snprintf(actual, sizeof actual, "%" PRIu32 ".%03" PRIu32,
+            m->render_fps_milli / 1000U, m->render_fps_milli % 1000U);
+    else (void)snprintf(actual, sizeof actual, "N/A");
+    if (r->requested_valid) {
+        const uint32_t rate = r->period_us == HC_RENDER_30FPS_PERIOD_US ? 30000U :
+                              r->period_us ? 1000000000U / r->period_us : 0U;
+        (void)snprintf(target, sizeof target, "%" PRIu32 ".%03" PRIu32, rate / 1000U, rate % 1000U);
+    } else (void)snprintf(target, sizeof target, "N/A");
+    ESP_LOGI(TAG, "RENDER Transport=%s TX=%s Schedule=%s FPS target/actual=%s/%s Age=%" PRIu64 "us",
+        status_name(r->transport_status), r->tx_permission ? "PERMITTED" : "LOCKED",
+        r->scheduling_active ? "ACTIVE" : "IDLE", target, actual, m->render_age_us);
+    ESP_LOGI(TAG, "SPI requested=%" PRIu32 "Hz driver=%" PRIu32 "kHz frame/max=%" PRIu32 "/%" PRIu32 "B reset=%" PRIu32 "us(calc) DMA free/ready/outstanding/quarantine=%u/%u/%u/%u of %u maxOutstanding=%u",
+        r->requested_hz, r->driver_khz, r->frame_bytes, r->max_transfer_bytes, r->reset_us,
+        (unsigned)r->free_count, (unsigned)r->ready_count, (unsigned)r->outstanding_count,
+        (unsigned)r->quarantine_count, (unsigned)r->buffer_count, (unsigned)r->max_outstanding);
+    ESP_LOGI(TAG, "RENDER memory Framebuffer/LUT/DMA=%" PRIu32 "/%" PRIu32 "/%" PRIu32 "B; prepared/submitted/completed/returned=%" PRIu64 "/%" PRIu64 "/%" PRIu64 "/%" PRIu64 " missed=%" PRIu64 " dropped=%" PRIu64,
+        r->framebuffer_bytes, r->lut_bytes, r->dma_storage_bytes, r->prepared, r->submitted, r->completed, r->returned, r->missed, r->dropped);
+    char a[64], b[64];
+    format_timing(a, &r->render_time); format_timing(b, &r->encode_time);
+    ESP_LOGI(TAG, "RENDER us avg/min/max generate=%s encode=%s", a, b);
+    format_timing(a, &r->tx_time); format_timing(b, &r->frame_interval);
+    ESP_LOGI(TAG, "RENDER us avg/min/max TX=%s completionInterval=%s", a, b);
+    format_timing(a, &r->jitter);
+    ESP_LOGI(TAG, "RENDER us avg/min/max submissionLateness=%s; errors encode/TX/timeout=%" PRIu64 "/%" PRIu64 "/%" PRIu64 " faultRecords=%" PRIu32,
+        a, r->encode_errors, r->tx_errors, r->timeouts, r->fault_count);
+    char req[24], prep[24], sub[24], done[24];
+    format_revision(req, r->requested_valid, r->requested_revision);
+    format_revision(prep, r->prepared_valid, r->prepared_revision);
+    format_revision(sub, r->submitted_valid, r->submitted_revision);
+    format_revision(done, r->completed_valid, r->completed_revision);
+    ESP_LOGI(TAG, "RENDER revisions requested/prepared/submitted/completed=%s/%s/%s/%s mandatoryHeld=%u",
+        req, prep, sub, done, (unsigned)r->mandatory_completion.valid);
+    if (r->fault_count)
+        ESP_LOGI(TAG, "RENDER fault first=%" PRIu32 "/%" PRId32 "@%" PRId64 "us last=%" PRIu32 "/%" PRId32 "@%" PRId64 "us",
+            r->first_fault, r->first_error, r->first_fault_us, r->last_fault, r->last_error, r->last_fault_us);
+}
+
 static void report(const hc_system_snapshot_t *system)
 {
     const hc_monitor_metrics_t *m = &system->monitor;
@@ -273,12 +359,13 @@ static void report(const hc_system_snapshot_t *system)
                  m->commands_accepted, m->commands_busy, m->commands_rejected,
                  m->completed_unsupported, m->completed_safety_blocked);
     } else ESP_LOGI(TAG, "CMD N/A");
-    ESP_LOGI(TAG, "Render=%s FPS=N/A | Safety=%s Latch=%s | Current=%s Temp=%s | ESP-NOW=%s | FOUNDATION_ONLY",
+    ESP_LOGI(TAG, "Animation=%s | Safety=%s Latch=%s | Current=%s Temp=%s | ESP-NOW=%s | FOUNDATION_ONLY",
              m->render_valid ? status_name(m->renderer_status) : "N/A",
              m->safety_valid ? status_name(m->safety_status) : "N/A",
              m->emergency_valid ? (m->emergency_latched ? "SET" : "CLEAR") : "N/A",
              m->current_valid ? "VALID" : "N/A", m->temperature_valid ? "VALID" : "N/A",
              status_name(m->communication_status));
+    report_render(m);
     ESP_LOGI(TAG, "MON Collect=%" PRIu64 "us Max=%" PRIu64 "us Missed=%" PRIu64 " PublishErrors=%" PRIu64,
              m->collection_us, m->max_collection_us, m->missed_samples, m->publication_errors);
 #if HC_SYS_MONITOR_TASK_DETAILS

@@ -12,6 +12,7 @@ idf_component_register(
         "render/hc_led_frame.c"
         "transport/hc_led_encoder.c"
         "render/hc_led_render.c"
+        "render/hc_render_schedule.c"
         "transport/hc_led_transport.c"
     INCLUDE_DIRS "." "config" "core" "diagnostics" "geometry" "render" "transport"
     PRIV_REQUIRES esp_driver_gpio esp_driver_spi esp_app_format esp_timer log heap esp_system esp_hw_support

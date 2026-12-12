@@ -1,4 +1,4 @@
-"""M03.D.1 host tests of actual transport and admission with SDK mocks.
+"""M03.D.2 host tests of actual transport, admission and Render with SDK mocks.
 
 Run: python -B verification/test_transport.py --cc gcc
 No physical SPI/TX. Positive permission is injected only in the C fixture.
@@ -95,7 +95,18 @@ void mock_log(const char *tag, const char *fmt, ...) __attribute__((format(print
 #define ESP_LOGE(...) mock_log(__VA_ARGS__)
 #define ESP_LOGI(...) mock_log(__VA_ARGS__)
 """,
-    "esp_timer.h": "#pragma once\n#include <stdint.h>\nint64_t esp_timer_get_time(void);\n",
+    "esp_timer.h": """#pragma once
+#include <stdint.h>
+#include "esp_err.h"
+typedef void *esp_timer_handle_t;
+typedef enum { ESP_TIMER_TASK } esp_timer_dispatch_t;
+typedef struct { void (*callback)(void *); void *arg; esp_timer_dispatch_t dispatch_method; const char *name; } esp_timer_create_args_t;
+int64_t esp_timer_get_time(void);
+esp_err_t esp_timer_create(const esp_timer_create_args_t *args, esp_timer_handle_t *out);
+esp_err_t esp_timer_start_once(esp_timer_handle_t timer, uint64_t timeout_us);
+esp_err_t esp_timer_stop(esp_timer_handle_t timer);
+esp_err_t esp_timer_delete(esp_timer_handle_t timer);
+""",
     "freertos/FreeRTOS.h": """#pragma once
 #include <stdint.h>
 typedef int BaseType_t;
@@ -105,12 +116,29 @@ typedef int portMUX_TYPE;
 #define portMUX_INITIALIZER_UNLOCKED 0
 #define pdFALSE 0
 #define pdTRUE 1
+#define pdPASS 1
+#define portMAX_DELAY UINT32_MAX
 int xPortGetCoreID(void);
 void mock_enter(portMUX_TYPE *lock);
 void mock_exit(portMUX_TYPE *lock);
 #define portENTER_CRITICAL(lock) mock_enter(lock)
 #define portEXIT_CRITICAL(lock) mock_exit(lock)
 #define portYIELD_FROM_ISR() ((void)0)
+""",
+    "freertos/queue.h": """#pragma once
+#include <stddef.h>
+#include "FreeRTOS.h"
+typedef void *QueueHandle_t;
+QueueHandle_t xQueueCreate(UBaseType_t count, UBaseType_t size);
+BaseType_t xQueueOverwrite(QueueHandle_t q, const void *value);
+BaseType_t xQueuePeek(QueueHandle_t q, void *value, TickType_t wait);
+""",
+    "freertos/semphr.h": """#pragma once
+#include "FreeRTOS.h"
+typedef void *SemaphoreHandle_t;
+SemaphoreHandle_t xSemaphoreCreateMutex(void);
+BaseType_t xSemaphoreTake(SemaphoreHandle_t sem, TickType_t wait);
+BaseType_t xSemaphoreGive(SemaphoreHandle_t sem);
 """,
     "freertos/task.h": """#pragma once
 #include "FreeRTOS.h"
@@ -140,15 +168,23 @@ def main():
         for path in (fixture, main_dir / "config", main_dir / "render", main_dir / "transport", main_dir / "core"):
             command.extend(["-I", str(path)])
         sources = [main_dir / "transport/hc_led_transport.c", main_dir / "render/hc_led_render.c",
-                   main_dir / "transport/hc_led_encoder.c", main_dir / "render/hc_led_frame.c",
+                   main_dir / "transport/hc_led_encoder.c", main_dir / "render/hc_led_frame.c", main_dir / "render/hc_render_schedule.c",
                    root / "verification/transport_test.c"]
         for count in (1, 2):
             binary = fixture / f"transport_{count}.exe"
             subprocess.run(command + [f"-DHC_LED_DMA_BUFFER_COUNT={count}"] +
                            [str(p) for p in sources] + ["-o", str(binary)], check=True)
-            for scenario in range(39):
+            for scenario in range(55):
                 subprocess.run([str(binary), str(scenario)], check=True)
-        print("PASS: 78 host scenarios (30 initialization regressions + 48 admission/transaction scenarios)")
+        print("PASS: 110 host scenarios (78 regression + 32 scheduler/Render integration)")
+        binary = fixture / "schedule.exe"
+        subprocess.run(command + [str(main_dir / "render/hc_render_schedule.c"),
+                                  str(root / "verification/schedule_test.c"), "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
+        binary = fixture / "snapshot.exe"
+        subprocess.run(command + [str(main_dir / "core/hc_snapshots.c"),
+                                  str(root / "verification/render_snapshot_test.c"), "-o", str(binary)], check=True)
+        subprocess.run([str(binary)], check=True)
 
 
 if __name__ == "__main__":

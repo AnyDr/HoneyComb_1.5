@@ -1,12 +1,80 @@
 #include "hc_led_render.h"
 #include "hc_led_transport.h"
 #include "esp_log.h"
+#include "esp_timer.h"
+#include "hc_render_schedule.h"
+#include "hc_emergency.h"
+#include "hc_snapshots.h"
+#include "freertos/task.h"
 
 static const char *const TAG = "HC_RENDER";
 static hc_led_frame_t s_frame;
+static TaskHandle_t s_owner;
+static esp_timer_handle_t s_timer;
+static bool s_timer_failed, s_operational, s_job_valid, s_mandatory_pending;
+static bool s_snapshot_pending;
+static hc_render_schedule_t s_schedule;
+static hc_render_job_t s_job;
+static uint64_t s_frame_id, s_effect_epoch, s_last_completion_us;
+static bool s_last_completion_valid;
+static hc_render_snapshot_t s_metrics;
+typedef struct {
+    bool valid;
+    size_t slot;
+    uint64_t id, due_us, submitted_us;
+    hc_frame_metadata_t metadata;
+} hc_render_slot_t;
+static hc_render_slot_t s_ready_frame, s_inflight_frame;
+
+static bool is_owner(void)
+{
+    return s_owner != NULL && xTaskGetCurrentTaskHandle() == s_owner;
+}
+
+static void add(uint64_t *value, uint64_t delta)
+{
+    *value = delta > UINT64_MAX - *value ? UINT64_MAX : *value + delta;
+}
+
+static void timing(hc_render_timing_t *stat, uint64_t elapsed)
+{
+    /* Keep a coherent lifetime aggregate if either accumulator saturates. */
+    if (stat->count == UINT64_MAX || elapsed > UINT64_MAX - stat->sum_us) return;
+    if (!stat->count || elapsed < stat->min_us) stat->min_us = elapsed;
+    if (elapsed > stat->max_us) stat->max_us = elapsed;
+    ++stat->count;
+    stat->sum_us += elapsed;
+}
+
+static uint64_t now_us(void) { return (uint64_t)esp_timer_get_time(); }
+
+static void timer_wake(void *arg)
+{
+    /* ESP_TIMER_TASK context, wake hint only; no rendering or SPI here. */
+    TaskHandle_t owner = arg;
+    xTaskNotifyIndexed(owner, HC_NOTIFY_INDEX, HC_NOTIFY_RENDER_TIMER, eSetBits);
+}
+
+static void timer_fault(esp_err_t err)
+{
+    if (!s_timer_failed) {
+        s_timer_failed = true;
+        (void)hc_render_fault_publish(HC_RENDER_FAULT_TIMER, err);
+        ESP_LOGE(TAG, "Render timer failed: %s; TX inhibited", esp_err_to_name(err));
+    }
+}
+
 
 void hc_led_render_abort(void)
 {
+    if (s_timer != NULL) {
+        const esp_err_t stop = esp_timer_stop(s_timer);
+        if (stop != ESP_OK && stop != ESP_ERR_INVALID_STATE)
+            ESP_LOGE(TAG, "Timer stop failed: %s", esp_err_to_name(stop));
+        const esp_err_t deleted = esp_timer_delete(s_timer);
+        if (deleted == ESP_OK) s_timer = NULL;
+        else ESP_LOGE(TAG, "Timer delete failed: %s; reboot required", esp_err_to_name(deleted));
+    }
     const esp_err_t err = hc_led_transport_abort();
     if (err != ESP_OK) ESP_LOGE(TAG, "Abort cleanup failed: %s; reboot required", esp_err_to_name(err));
 }
@@ -29,6 +97,13 @@ esp_err_t hc_led_render_prepare(void)
         err = hc_led_transport_discard(slots[i]);
         if (err != ESP_OK) goto failed;
     }
+    s_owner = xTaskGetCurrentTaskHandle();
+    const esp_timer_create_args_t timer_args = {
+        .callback = timer_wake, .arg = s_owner, .dispatch_method = ESP_TIMER_TASK,
+        .name = "HC_RenderWake",
+    };
+    err = esp_timer_create(&timer_args, &s_timer);
+    if (err != ESP_OK) goto failed;
     ESP_LOGI(TAG, "Framebuffer=%zu B; %u RAM black frames prepared/discarded; all slots FREE; no TX",
              sizeof(s_frame), (unsigned)HC_LED_DMA_BUFFER_COUNT);
     return ESP_OK;
@@ -38,10 +113,278 @@ failed:
     return err;
 }
 
+/* A held mandatory completion cannot be evicted by ordinary frame updates. */
+static void record_completion(const hc_render_slot_t *frame, hc_frame_result_t result)
+{
+    const hc_render_completion_t completion = {.valid = true, .frame_id = frame->id,
+        .timestamp_us = (int64_t)now_us(), .metadata = frame->metadata, .result = result};
+    s_metrics.latest_completion = completion;
+    if (frame->metadata.mandatory && s_mandatory_pending) {
+        s_metrics.mandatory_completion = completion;
+        s_mandatory_pending = false;
+    }
+}
+
+static void drop_ready(void)
+{
+    if (!s_ready_frame.valid) return;
+    (void)hc_led_transport_discard(s_ready_frame.slot);
+    s_ready_frame.valid = false;
+    add(&s_metrics.dropped, 1U);
+}
+
+static uint64_t next_id(void)
+{
+    if (s_frame_id == UINT64_MAX) {
+        (void)hc_render_fault_publish(HC_RENDER_FAULT_SOURCE, ESP_ERR_INVALID_STATE);
+        return 0;
+    }
+    return ++s_frame_id;
+}
+
+static void cancel_job(hc_frame_result_t result)
+{
+    if (s_mandatory_pending) {
+        hc_render_slot_t endpoint = {.metadata = s_job.metadata};
+        if (s_ready_frame.valid) endpoint = s_ready_frame;
+        else if (s_inflight_frame.valid && s_inflight_frame.metadata.mandatory)
+            endpoint = s_inflight_frame;
+        else endpoint.id = next_id();
+        if (endpoint.id != 0U) record_completion(&endpoint, result);
+        else s_mandatory_pending = false;
+    }
+    drop_ready();
+    s_job_valid = false;
+    s_schedule.active = false;
+}
+
+esp_err_t hc_led_render_request(const hc_render_job_t *job)
+{
+    if (!job || job->metadata.kind > HC_FRAME_BLACK ||
+        (!job->source && job->metadata.kind != HC_FRAME_BLACK) ||
+        (job->metadata.mandatory && job->period_us != 0U) ||
+        (job->period_us && job->period_us < HC_RENDER_30FPS_PERIOD_US)) return ESP_ERR_INVALID_ARG;
+    if (!is_owner() || !s_operational || !hc_tx_admission_allowed() || s_timer_failed ||
+        s_mandatory_pending || s_metrics.mandatory_completion.valid) return ESP_ERR_INVALID_STATE;
+    hc_emergency_state_t emergency;
+    if (!hc_emergency_get(&emergency) || emergency.latched ||
+        emergency.generation != job->metadata.emergency_generation) return ESP_ERR_INVALID_STATE;
+    if (s_metrics.requested_valid && job->metadata.request_revision <= s_metrics.requested_revision)
+        return ESP_ERR_INVALID_STATE;
+    const uint64_t now = now_us();
+    const bool replace_slot = s_ready_frame.valid && s_schedule.active && job->period_us &&
+        s_job.period_us == job->period_us && !job->restart_effect && s_schedule.next_slot != 0U;
+    if (!hc_render_schedule_set(&s_schedule, job->period_us, now, job->restart_effect))
+        return ESP_ERR_INVALID_ARG;
+    /* An unsent ordinary slot may be replaced by the latest revision. */
+    if (replace_slot) --s_schedule.next_slot;
+    drop_ready();
+    if (!s_job_valid || job->restart_effect) s_effect_epoch = now;
+    s_job = *job;
+    s_job_valid = true;
+    s_mandatory_pending = job->metadata.mandatory;
+    s_metrics.requested_valid = true;
+    s_metrics.requested_revision = job->metadata.request_revision;
+    return ESP_OK;
+}
+
+static void collect_result(void)
+{
+    hc_led_tx_result_t result = {0};
+    const esp_err_t err = hc_led_transport_service(&result);
+    if (result.returned) {
+        add(&s_metrics.returned, 1U);
+        if (!s_inflight_frame.valid || s_inflight_frame.slot != result.slot) {
+            (void)hc_render_fault_publish(HC_RENDER_FAULT_DESCRIPTOR, ESP_ERR_INVALID_STATE);
+        } else {
+            const uint64_t now = now_us();
+            if (result.successful) {
+                add(&s_metrics.completed, 1U);
+                s_metrics.completed_valid = true;
+                s_metrics.completed_revision = s_inflight_frame.metadata.request_revision;
+                timing(&s_metrics.tx_time, now - s_inflight_frame.submitted_us);
+                if (s_last_completion_valid) timing(&s_metrics.frame_interval, now - s_last_completion_us);
+                s_last_completion_us = now;
+                s_last_completion_valid = true;
+            }
+            hc_emergency_state_t emergency;
+            const bool authorized = hc_tx_admission_allowed() && hc_emergency_get(&emergency) &&
+                !emergency.latched && emergency.generation == s_inflight_frame.metadata.emergency_generation;
+            record_completion(&s_inflight_frame, !result.successful ? HC_FRAME_FAILED :
+                authorized ? HC_FRAME_COMPLETED : HC_FRAME_INTERRUPTED);
+        }
+        s_inflight_frame.valid = false;
+    }
+    if (err != ESP_OK) cancel_job(HC_FRAME_FAILED);
+}
+
+static void prepare_due(void)
+{
+    const uint64_t now = now_us();
+    if (!s_job_valid) return;
+    hc_led_transport_info_t info;
+    if (!hc_led_transport_get_info(&info)) return;
+    const uint64_t next = hc_render_schedule_next(&s_schedule);
+    uint64_t eligible = now;
+    if (s_job.period_us && next > now && info.outstanding_count && info.free_count &&
+        !s_ready_frame.valid && next - now <= HC_RENDER_PREPARE_LEAD_US)
+        eligible = next; /* prepare at most one future slot, only in double mode */
+    if (next > eligible) return;
+    /* A static/mandatory request waits for ownership instead of disappearing. */
+    if (!s_job.period_us && !info.free_count && !s_ready_frame.valid) return;
+    uint64_t due, skipped;
+    if (!hc_render_schedule_take(&s_schedule, eligible, &due, &skipped)) return;
+    add(&s_metrics.missed, skipped);
+    drop_ready();
+    if (!info.free_count && !info.ready_count) { add(&s_metrics.missed, 1U); return; }
+    const uint64_t id = next_id();
+    if (!id) { cancel_job(HC_FRAME_FAILED); return; }
+    const uint64_t start = now_us();
+    const esp_err_t generated = s_job.metadata.kind == HC_FRAME_BLACK ? hc_led_frame_clear(&s_frame) :
+        s_job.source(&s_frame, start - s_effect_epoch, &s_job.metadata);
+    const uint64_t encoded_start = now_us();
+    timing(&s_metrics.render_time, encoded_start - start);
+    if (generated != ESP_OK) {
+        (void)hc_render_fault_publish(HC_RENDER_FAULT_SOURCE, generated);
+        cancel_job(HC_FRAME_FAILED);
+        return;
+    }
+    size_t slot;
+    const esp_err_t err = hc_led_transport_prepare(&s_frame, s_job.brightness, &slot);
+    timing(&s_metrics.encode_time, now_us() - encoded_start);
+    if (err != ESP_OK) {
+        if (err == ESP_ERR_NOT_FOUND && s_job.period_us) { add(&s_metrics.missed, 1U); return; }
+        hc_render_fault_t fault;
+        if (!hc_render_fault_get(&fault) || fault.count == 0U)
+            (void)hc_render_fault_publish(HC_RENDER_FAULT_ENCODE, err);
+        cancel_job(HC_FRAME_FAILED);
+        return;
+    }
+    s_ready_frame = (hc_render_slot_t){.valid = true, .slot = slot, .id = id, .due_us = due, .metadata = s_job.metadata};
+    add(&s_metrics.prepared, 1U);
+    s_metrics.prepared_valid = true;
+    s_metrics.prepared_revision = s_job.metadata.request_revision;
+    /* A computation that crosses the next slot is stale, never sent in a burst. */
+    if (s_job.period_us && hc_render_schedule_next(&s_schedule) <= now_us()) {
+        drop_ready();
+        uint64_t late_due, late_missed;
+        if (hc_render_schedule_take(&s_schedule, now_us(), &late_due, &late_missed)) {
+            add(&s_metrics.missed, late_missed);
+            add(&s_metrics.missed, 1U);
+        }
+    }
+}
+
+static void submit_ready(void)
+{
+    if (!s_ready_frame.valid || hc_led_transport_has_outstanding()) return;
+    const uint64_t now = now_us();
+    if (now < s_ready_frame.due_us) return;
+    timing(&s_metrics.jitter, now - s_ready_frame.due_us);
+    const esp_err_t err = hc_led_transport_submit(s_ready_frame.slot);
+    if (err == ESP_OK) {
+        s_inflight_frame = s_ready_frame;
+        s_inflight_frame.submitted_us = now_us();
+        s_ready_frame.valid = false;
+        add(&s_metrics.submitted, 1U);
+        s_metrics.submitted_valid = true;
+        s_metrics.submitted_revision = s_inflight_frame.metadata.request_revision;
+        s_metrics.max_outstanding = 1U;
+    } else {
+        /* Admission cancellation is not a transport fault. Preserve metadata
+         * for a descriptor of uncertain ownership until its return. */
+        if (hc_led_transport_has_outstanding()) {
+            s_inflight_frame = s_ready_frame;
+            s_ready_frame.valid = false;
+        }
+        hc_render_fault_t fault;
+        const bool failed = hc_render_fault_get(&fault) && fault.count != 0U;
+        cancel_job(failed ? HC_FRAME_FAILED : HC_FRAME_INTERRUPTED);
+    }
+}
+
+static void publish_metrics(void)
+{
+    hc_led_transport_info_t info;
+    if (!hc_led_transport_get_info(&info)) return;
+    uint64_t ack;
+    if (s_metrics.mandatory_completion.valid && hc_snapshots_get_render_ack(&ack) &&
+        ack == s_metrics.mandatory_completion.frame_id) s_metrics.mandatory_completion.valid = false;
+    hc_render_fault_t fault = {0};
+    (void)hc_render_fault_get(&fault);
+    s_metrics.valid = true;
+    s_metrics.timestamp_us = (int64_t)now_us();
+    s_metrics.tx_permission = hc_tx_admission_allowed();
+    s_metrics.transport_status = info.faulted || fault.count ? HC_SUBSYSTEM_FAILED :
+        info.ready ? HC_SUBSYSTEM_READY : HC_SUBSYSTEM_NOT_INITIALIZED;
+    s_metrics.scheduling_active = s_job_valid && (s_schedule.active || s_ready_frame.valid || s_inflight_frame.valid);
+    s_metrics.period_us = s_metrics.scheduling_active ? s_job.period_us : 0U;
+    s_metrics.requested_hz = HC_LED_SPI_CLOCK_HZ;
+    s_metrics.driver_khz = info.driver_khz;
+    s_metrics.max_transfer_bytes = info.max_transfer_bytes;
+    s_metrics.frame_bytes = HC_LED_DMA_BUFFER_BYTES;
+    s_metrics.reset_us = info.driver_khz ? (uint32_t)(HC_LED_RESET_PADDING_BYTES * 8000U / info.driver_khz) : 0U;
+    s_metrics.framebuffer_bytes = sizeof(s_frame);
+    s_metrics.lut_bytes = 1024U;
+    s_metrics.dma_storage_bytes = HC_LED_DMA_STORAGE_BYTES;
+    s_metrics.buffer_count = HC_LED_DMA_BUFFER_COUNT;
+    s_metrics.free_count = info.free_count;
+    s_metrics.ready_count = info.ready_count;
+    s_metrics.outstanding_count = info.outstanding_count;
+    s_metrics.quarantine_count = info.quarantine_count;
+    if (info.outstanding_count) s_metrics.max_outstanding = 1U;
+    s_metrics.encode_errors = info.encode_errors;
+    s_metrics.tx_errors = info.tx_errors;
+    s_metrics.timeouts = info.timeouts;
+    s_metrics.fault_count = fault.count;
+    s_metrics.first_fault = (uint32_t)fault.first_reason;
+    s_metrics.last_fault = (uint32_t)fault.last_reason;
+    s_metrics.first_error = fault.first_error;
+    s_metrics.last_error = fault.last_error;
+    s_metrics.first_fault_us = fault.first_timestamp_us;
+    s_metrics.last_fault_us = fault.last_timestamp_us;
+    s_snapshot_pending = !hc_snapshots_publish_render_metrics(&s_metrics);
+}
+
 bool hc_led_render_service(void)
 {
-    hc_led_transport_observe_permission();
-    hc_led_tx_result_t result;
-    (void)hc_led_transport_service(&result);
+    if (!is_owner() || !s_timer) return false;
+    s_operational = true; /* called only after RELEASE */
+    collect_result();
+    if (!hc_tx_admission_allowed()) {
+        hc_render_fault_t fault;
+        const bool failed = hc_render_fault_get(&fault) && fault.count != 0U;
+        cancel_job(failed ? HC_FRAME_FAILED : HC_FRAME_INTERRUPTED);
+        hc_led_transport_observe_permission();
+    } else {
+        prepare_due();
+        submit_ready();
+    }
+    publish_metrics();
     return hc_led_transport_has_outstanding();
+}
+
+bool hc_led_render_arm_wake(void)
+{
+    if (!is_owner() || !s_timer || s_timer_failed) return false;
+    const uint64_t now = now_us();
+    uint64_t deadline = now + (s_snapshot_pending ? 10000U : HC_RENDER_PROGRESS_CHECK_US);
+    hc_led_transport_info_t info;
+    if (hc_led_transport_get_info(&info)) {
+        if (info.deadline_us > 0 && (uint64_t)info.deadline_us < deadline) deadline = (uint64_t)info.deadline_us;
+        uint64_t due = hc_render_schedule_next(&s_schedule);
+        if (due != UINT64_MAX && s_job.period_us && info.outstanding_count && info.free_count && !s_ready_frame.valid)
+            due = due > HC_RENDER_PREPARE_LEAD_US ? due - HC_RENDER_PREPARE_LEAD_US : 0U;
+        /* Static pending while DMA owns every slot waits for completion. */
+        if (s_job_valid && (s_job.period_us || info.free_count || info.ready_count) && due < deadline)
+            deadline = due;
+        if (s_ready_frame.valid && !info.outstanding_count && s_ready_frame.due_us < deadline)
+            deadline = s_ready_frame.due_us;
+    }
+    esp_err_t err = esp_timer_stop(s_timer);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) { timer_fault(err); return false; }
+    const uint64_t after = now_us();
+    err = esp_timer_start_once(s_timer, deadline > after ? deadline - after : 1U);
+    if (err != ESP_OK) { timer_fault(err); return false; }
+    return true;
 }

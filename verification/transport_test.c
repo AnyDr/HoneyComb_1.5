@@ -9,6 +9,7 @@
 #include "freertos/task.h"
 #include "hc_led_transport.h"
 #include "hc_led_render.h"
+#include "hc_render_schedule.h"
 /* Include the actual arbiter in this host translation unit to inject permission
  * privately. Production firmware has no grant API or test-enabled build flag. */
 #include "hc_emergency.c"
@@ -69,6 +70,45 @@ bool hc_snapshots_publish_safety(const hc_safety_snapshot_t *snapshot)
     assert(render_notifications & HC_NOTIFY_RENDER_REVOKE);
     return true;
 }
+static int timer_token;
+static bool timer_created, timer_active, timer_start_error, snapshot_busy;
+static uint64_t timer_due, render_ack;
+static void (*timer_callback)(void *);
+static void *timer_arg;
+static hc_render_snapshot_t render_snapshot;
+
+esp_err_t esp_timer_create(const esp_timer_create_args_t *args, esp_timer_handle_t *out)
+{
+    assert(!timer_created && args->dispatch_method == ESP_TIMER_TASK && args->callback && args->arg == &owner_token);
+    if (scenario == 39) return ESP_FAIL;
+    timer_created = true; timer_callback = args->callback; timer_arg = args->arg;
+    *out = &timer_token; return ESP_OK;
+}
+esp_err_t esp_timer_start_once(esp_timer_handle_t timer, uint64_t timeout_us)
+{
+    assert(timer == &timer_token && timer_created && !timer_active && timeout_us > 0);
+    if (timer_start_error) return ESP_FAIL;
+    timer_active = true; timer_due = now_us + timeout_us; return ESP_OK;
+}
+esp_err_t esp_timer_stop(esp_timer_handle_t timer)
+{
+    assert(timer == &timer_token && timer_created);
+    if (!timer_active) return ESP_ERR_INVALID_STATE;
+    timer_active = false; return ESP_OK;
+}
+esp_err_t esp_timer_delete(esp_timer_handle_t timer)
+{
+    assert(timer == &timer_token && timer_created && !timer_active);
+    timer_created = false; return ESP_OK;
+}
+bool hc_snapshots_publish_render_metrics(const hc_render_snapshot_t *s)
+{
+    assert(owner == &owner_token && !lock_depth);
+    if (snapshot_busy) return false;
+    render_snapshot = *s; return true;
+}
+bool hc_snapshots_get_render_ack(uint64_t *frame_id) { *frame_id = render_ack; return true; }
+
 static void grant_fixture(void)
 {
     portENTER_CRITICAL(&s_emergency_lock);
@@ -379,13 +419,192 @@ static void tx_scenario(void)
     assert(hc_led_transport_abort() == ESP_OK && allocated == freed);
 }
 
+static esp_err_t render_source(hc_led_frame_t *frame, uint64_t elapsed, const hc_frame_metadata_t *metadata)
+{
+    assert(metadata->kind != HC_FRAME_BLACK && elapsed <= (uint64_t)now_us);
+    if (scenario == 49 || scenario == 52) return ESP_FAIL;
+    if (scenario == 54) now_us += 40000;
+    return hc_led_frame_set_pixel(frame, 0, (uint8_t)metadata->request_revision, 0x11, 0x22);
+}
+static hc_render_job_t job(uint64_t revision, uint32_t period, bool mandatory)
+{
+    return (hc_render_job_t){.metadata = {.request_revision = revision, .settings_revision = revision,
+        .power_revision = 7, .kind = HC_FRAME_USER, .mandatory = mandatory},
+        .period_us = period, .brightness = 255, .source = render_source};
+}
+static void service(void) { (void)hc_led_render_service(); }
+static void finish_render(void) { finish_dma(); service(); }
+static void wake_at(uint64_t when)
+{
+    assert(when >= (uint64_t)now_us);
+    now_us = (int64_t)when;
+    if (timer_active && timer_due <= when) {
+        timer_active = false;
+        timer_callback(timer_arg);
+        assert(render_notifications & HC_NOTIFY_RENDER_TIMER);
+    }
+    service();
+}
+static void render_scenario(void)
+{
+    if (scenario == 39) {
+        assert(hc_led_render_prepare() == ESP_FAIL && !bus && !device && allocated == freed);
+        return;
+    }
+    assert(hc_led_render_prepare() == ESP_OK && timer_created);
+    hc_render_job_t j = job(1, 0, false);
+    assert(hc_led_render_request(&j) == ESP_ERR_INVALID_STATE); /* not RELEASED */
+    service();
+    assert(render_snapshot.valid && render_snapshot.transport_status == HC_SUBSYSTEM_READY && !render_snapshot.tx_permission);
+    assert(render_snapshot.free_count == HC_LED_DMA_BUFFER_COUNT && render_snapshot.driver_khz == 3200 && render_snapshot.max_transfer_bytes == 12276);
+    assert(!render_snapshot.requested_valid && !render_snapshot.render_time.count && !queue_calls);
+    assert(hc_led_render_request(&j) == ESP_ERR_INVALID_STATE); /* no production grant */
+    if (scenario == 40) {
+        assert(hc_led_render_arm_wake() && timer_due == (uint64_t)now_us + 50000);
+        wake_at(timer_due);
+        assert(!queue_calls && !render_snapshot.prepared && !render_snapshot.submitted && !render_snapshot.completed);
+        hc_led_render_abort(); assert(!timer_created && !bus && allocated == freed); return;
+    }
+    grant_fixture();
+    if (scenario == 51) {
+        hc_render_job_t invalid = job(1, 1000, false);
+        assert(hc_led_render_request(&invalid) == ESP_ERR_INVALID_ARG);
+        invalid = j; invalid.source = NULL;
+        assert(hc_led_render_request(&invalid) == ESP_ERR_INVALID_ARG);
+        invalid = j; invalid.metadata.emergency_generation = 1;
+        assert(hc_led_render_request(&invalid) == ESP_ERR_INVALID_STATE);
+        owner = &other_token;
+        assert(hc_led_render_request(&j) == ESP_ERR_INVALID_STATE);
+        assert(!hc_led_render_arm_wake()); owner = &owner_token;
+        hc_led_render_abort(); assert(!queue_calls && !timer_created); return;
+    }
+    if (scenario == 42 || scenario == 43 || scenario == 44 || scenario == 54) j.period_us = HC_RENDER_30FPS_PERIOD_US;
+    if (scenario == 45 || scenario == 46 || scenario == 47 || scenario == 52) j.metadata.mandatory = true;
+    assert(hc_led_render_request(&j) == ESP_OK);
+    const uint64_t epoch = now_us;
+    if (scenario == 50) snapshot_busy = true;
+    service();
+    if (scenario == 49 || scenario == 52) {
+        assert(!queue_calls && render_snapshot.fault_count == 1 && render_snapshot.first_fault == HC_RENDER_FAULT_SOURCE);
+        if (scenario == 52) assert(render_snapshot.mandatory_completion.valid && render_snapshot.mandatory_completion.result == HC_FRAME_FAILED);
+        hc_led_render_abort(); return;
+    }
+    if (scenario == 54) {
+        assert(!queue_calls && render_snapshot.prepared == 1 && render_snapshot.dropped == 1 && render_snapshot.missed == 1);
+        assert(hc_led_render_arm_wake() && timer_due == epoch + 66666U);
+        hc_led_render_abort(); return;
+    }
+    if (scenario == 50) {
+        assert(render_snapshot.prepared == 0 && queue_calls == 1);
+        assert(hc_led_render_arm_wake() && timer_due == epoch + 10000);
+        snapshot_busy = false; wake_at(timer_due);
+    }
+    assert(queue_calls == 1 && pending && render_snapshot.prepared == 1 && render_snapshot.submitted == 1);
+    assert(render_snapshot.prepared_valid && render_snapshot.submitted_valid && !render_snapshot.completed_valid);
+    assert(render_snapshot.outstanding_count == 1 && render_snapshot.max_outstanding == 1);
+    if (scenario == 48) {
+        timer_start_error = true;
+        assert(!hc_led_render_arm_wake() && !hc_tx_admission_allowed());
+        service(); assert(render_snapshot.first_fault == HC_RENDER_FAULT_TIMER);
+        finish_render(); assert(!render_snapshot.outstanding_count);
+    } else if (scenario == 47) {
+        assert(hc_led_render_arm_wake() && timer_due == epoch + 50000);
+        wake_at(timer_due); assert(hc_led_render_arm_wake() && timer_due == epoch + 100000);
+        wake_at(timer_due);
+        assert(render_snapshot.quarantine_count == 1 && render_snapshot.timeouts == 1 && !render_snapshot.completed);
+        assert(render_snapshot.mandatory_completion.valid && render_snapshot.mandatory_completion.result == HC_FRAME_FAILED);
+        assert(hc_led_transport_abort() == ESP_ERR_INVALID_STATE);
+        ++now_us; finish_render();
+        assert(!render_snapshot.quarantine_count && render_snapshot.returned == 1 && render_snapshot.completed == 0);
+    } else if (scenario == 46) {
+        revoke_fixture(); service();
+        assert(render_snapshot.outstanding_count == 1 && render_snapshot.mandatory_completion.valid && render_snapshot.mandatory_completion.result == HC_FRAME_INTERRUPTED);
+        ++now_us; finish_render();
+        assert(render_snapshot.completed == 1 && render_snapshot.latest_completion.result == HC_FRAME_INTERRUPTED);
+        assert(render_snapshot.mandatory_completion.result == HC_FRAME_INTERRUPTED);
+    } else if (scenario == 42 || scenario == 44) {
+        assert(hc_led_render_arm_wake());
+        const uint64_t due1 = epoch + 33333;
+        assert(timer_due == (HC_LED_DMA_BUFFER_COUNT == 2 ? due1 - 9000 : due1));
+        if (HC_LED_DMA_BUFFER_COUNT == 2) {
+            wake_at(timer_due);
+            assert(render_snapshot.prepared == 2 && render_snapshot.ready_count == 1 && queue_calls == 1 && render_snapshot.outstanding_count == 1);
+            if (scenario == 44) {
+                j.metadata.request_revision = 2;
+                assert(hc_led_render_request(&j) == ESP_OK);
+                service(); assert(render_snapshot.dropped == 1 && render_snapshot.prepared_revision == 2);
+            }
+        } else if (scenario == 44) {
+            j.metadata.request_revision = 2; assert(hc_led_render_request(&j) == ESP_OK);
+        }
+        now_us = (int64_t)(epoch + 26960); finish_render();
+        assert(queue_calls == 1);
+        assert(hc_led_render_arm_wake() && timer_due == due1);
+        wake_at(due1);
+        assert(queue_calls == 2 && render_snapshot.submitted_revision == (scenario == 44 ? 2U : 1U));
+        for (unsigned n = 1; n <= 30; ++n) {
+            const uint64_t current = epoch + (uint64_t)n * 1000000U / 30U;
+            const uint64_t next = epoch + (uint64_t)(n+1U) * 1000000U / 30U;
+            assert(hc_led_render_arm_wake());
+            if (HC_LED_DMA_BUFFER_COUNT == 2 && n < 30) {
+                assert(timer_due == next - 9000); wake_at(timer_due);
+                assert(render_snapshot.ready_count == 1 && queue_calls == n+1U);
+            }
+            now_us = (int64_t)(current + 26960); finish_render();
+            if (n < 30) { assert(hc_led_render_arm_wake() && timer_due == next); wake_at(timer_due); }
+        }
+        assert(queue_calls == 31 && render_snapshot.completed == 31 && render_snapshot.missed == 0);
+        assert(render_snapshot.frame_interval.count == 30 && render_snapshot.frame_interval.sum_us == 1000000);
+    } else if (scenario == 43) {
+        now_us = (int64_t)(epoch + 26960); finish_render();
+        wake_at(epoch + 10000000);
+        assert(queue_calls == 2 && render_snapshot.missed == 299);
+        service(); assert(queue_calls == 2);
+        ++now_us; finish_render();
+    } else if (scenario == 45) {
+        now_us = (int64_t)(epoch + 26960); finish_render();
+        assert(render_snapshot.mandatory_completion.valid && render_snapshot.mandatory_completion.result == HC_FRAME_COMPLETED);
+        j.metadata.request_revision = 2; j.metadata.mandatory = false;
+        assert(hc_led_render_request(&j) == ESP_ERR_INVALID_STATE);
+        render_ack = render_snapshot.mandatory_completion.frame_id + 1U;
+        service(); assert(render_snapshot.mandatory_completion.valid);
+        render_ack = render_snapshot.mandatory_completion.frame_id;
+        service(); assert(!render_snapshot.mandatory_completion.valid);
+        assert(hc_led_render_request(&j) == ESP_OK); service();
+        ++now_us; finish_render(); assert(render_snapshot.completed == 2);
+    } else if (scenario == 53) {
+        /* A mandatory static endpoint behind an ordinary outstanding frame. */
+        j = job(2, 0, true); assert(hc_led_render_request(&j) == ESP_OK);
+        service(); assert(queue_calls == 1 && !render_snapshot.missed);
+        if (HC_LED_DMA_BUFFER_COUNT == 1) assert(render_snapshot.prepared == 1);
+        assert(hc_led_render_arm_wake() && timer_due > (uint64_t)now_us);
+        now_us = (int64_t)(epoch + 26960); finish_render();
+        assert(queue_calls == 2 && render_snapshot.submitted_revision == 2);
+        ++now_us; finish_render(); assert(render_snapshot.mandatory_completion.valid);
+    } else {
+        now_us = (int64_t)(epoch + 26960); finish_render();
+        assert(render_snapshot.completed == 1 && render_snapshot.completed_revision == 1 && render_snapshot.tx_time.sum_us == 26960);
+        wake_at(epoch + 1000000); assert(queue_calls == 1 && !render_snapshot.scheduling_active);
+        assert(hc_led_render_request(&j) == ESP_ERR_INVALID_STATE); /* duplicate revision */
+        j.metadata.request_revision = 2; assert(hc_led_render_request(&j) == ESP_OK);
+        service(); assert(queue_calls == 2); ++now_us; finish_render();
+    }
+    assert(calls == HC_LED_DMA_BUFFER_COUNT && !hc_led_transport_has_outstanding());
+    hc_led_render_abort(); assert(!timer_created && !bus && allocated == freed);
+}
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
     scenario = atoi(argv[1]);
-    assert(scenario >= 0 && scenario < 39);
+    assert(scenario >= 0 && scenario < 55);
     assert(hc_emergency_init());
     assert(!hc_emergency_init());
+    if (scenario >= 39) {
+        render_scenario();
+        printf("PASS count=%u render scenario=%d\n", (unsigned)HC_LED_DMA_BUFFER_COUNT, scenario);
+        return 0;
+    }
     if (scenario >= 15) {
         tx_scenario();
         printf("PASS count=%u scenario=%d\n", (unsigned)HC_LED_DMA_BUFFER_COUNT, scenario);

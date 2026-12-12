@@ -13,6 +13,11 @@ bool hc_snapshots_get_control(hc_control_state_t *copy);
 bool hc_snapshots_publish_render(const hc_render_state_t *snapshot);
 bool hc_snapshots_get_render(hc_render_state_t *copy);
 bool hc_snapshots_peek_render(hc_render_state_t *copy);
+/* Distinct from the Control-owned mailbox; bounded, copy-only access. */
+bool hc_snapshots_publish_render_metrics(const hc_render_snapshot_t *snapshot);
+bool hc_snapshots_get_render_metrics(hc_render_snapshot_t *copy);
+bool hc_snapshots_ack_render_completion(uint64_t frame_id);
+bool hc_snapshots_get_render_ack(uint64_t *frame_id);
 
 bool hc_snapshots_publish_telemetry(const hc_telemetry_snapshot_t *snapshot);
 bool hc_snapshots_get_telemetry(hc_telemetry_snapshot_t *copy);
