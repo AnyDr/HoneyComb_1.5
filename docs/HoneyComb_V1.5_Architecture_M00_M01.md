@@ -78,10 +78,7 @@ V1.0 сохранить как эталон поведения и резервн
 ### 5.4 Telemetry and local input
 
 Telemetry: см. [04 — Telemetry & Sensors](ru/04_Telemetry_and_Sensors.md).
-- EC11: existing debounce, detent and long-press logic (1500 ms observed in V1.0); Normal STANDBY ignores rotation and short clicks, long press wakes. Debug permits UI testing in STANDBY without implicit power enable or bypass of Safety; headless rendering may be separately enabled without DATA output. Default Normal.
-- VC-02 UART1 RX GPIO16, 115200 8N1, TX unused. Retain agreed command dictionary, recognition vs controller acknowledgement distinction.
-- Passive buzzer, existing LEDC config and sound patterns. Nonblocking sound playback; no direct state writes by Input. Verify exact LEDC timer/channel against source.
-- ESP-NOW station mode, available ACTIVE and STANDBY, configurable channel, no router required, short nonblocking callbacks, no seventh application task initially. Power saving, security, addressing, pairing, replay/deduplication and ACK protocol resolved in M08.
+Local input and audio: [07 — Input & Audio Feedback](ru/07_Input_and_Audio_Feedback.md), including normal/isolated debug, VC-02 dictionary and LEDC configuration.
 
 ### 5.5 Animation compatibility
 

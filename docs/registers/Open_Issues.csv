@@ -44,3 +44,7 @@
 "CTL-O07","06","","IPC & SMP Synchronization","Single writers/coherent copies, bounded mutex wait/failure, notification coalescing, mandatory completion retention, lock duration, deadlock/starvation, resource sizes; no recurring IPC allocations.","OPEN"
 "CTL-O08","06","","Audio Feedback","V1.0 frequencies/durations/priority, 500 ms limit, local/remote distinction, successful transition feedback, VC recognition versus execution, failure isolation.","OPEN"
 "CTL-O09","06","","Control Diagnostics","Eleven logical diagnostic groups, independent access, validity/age, outcomes/timing/counters, logging/Monitor independence, source-accurate register, profiling overhead, RAM/CPU/stack/IPC and no functional regression.","OPEN"
+"INP-O01","07","","EC11","Quadrature, bounce, detents, direction, gesture boundaries, held boot/recovery, stale events, overflow, ISR ownership; modes and standby isolation.","OPEN"
+"INP-O02","07","","VC-02","Physical dictionary and safe UART levels, supply/common ground; fragmented/corrupt/unknown frames, overflow and recovery, bounded service, no false acknowledgement.","OPEN"
+"INP-O03","07","","Buzzer","LEDC resource config, GPIO21 idle LOW, duty/frequency/timing, failure and best-effort silence; agreed patterns and alarm.","OPEN"
+"INP-O04","07","","Input Task","Independent channels, optional startup, FIFO admission/results, service and progress, stack/CPU and diagnostics; no regressions.","OPEN"

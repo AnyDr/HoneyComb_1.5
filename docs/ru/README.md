@@ -10,6 +10,7 @@
 - [04 — Telemetry & Sensors](04_Telemetry_and_Sensors.md)
 - [05 — Safety System](05_Safety_System.md)
 - [06 — Command & State Management](06_Command_and_State_Management.md)
+- [07 — Input & Audio Feedback](07_Input_and_Audio_Feedback.md)
 
 ## Общие ресурсы
 

@@ -79,7 +79,7 @@ Reference commit beb333f09c252f18a8eab771542b85a9036ffee6. These are actual sour
 | HC_CURRENT_SENSITIVITY_UV_PER_A | same: 11705 | Calibration coefficient, µV/A | Same positive slope; validate native arithmetic. |
 | HC_CURRENT_VALIDATED_MIN_UA / HC_CURRENT_VALIDATED_MAX_UA | same: 38000 / 4758000 | Empirical interval, µA | Outside fit marked extrapolated; thresholds separately qualify. |
 | HC_TEMPERATURE_ENABLED | main/hw/temperature.h: 1 | 0/1; acquisition switch | Normally enabled; isolated diagnostic disable only. |
-| HC_ENCODER_RAW_AB_LOG | main/hw/encoder.h: 1 | 0/1; raw AB events/log, invalid events remain | Optional raw diagnostics, off in normal operation proposed for Input chapter. |
+| HC_ENCODER_RAW_AB_LOG | main/hw/encoder.h: 1 | 0/1; raw AB events/log, invalid events remain | Approved normal default 0; raw debug 1; steps/invalid events retained; INP-O01. |
 | LOG_LOCAL_LEVEL | main/main.c and main/hw/led.c: ESP_LOG_DEBUG | SDK log-level constant; local compiled logging | Review effective logging; no blocking protective path. |
 | HC_LED_TEST_WHITE | main/hw/led.c: HC_BRIGHTNESS_DEFAULT | 0..255 raw, legacy pixel test brightness | Isolated test only; no boot test flash or implicit activation. |
 | HC_ENABLE_DIAG_PROGRESSIVE_FILL | main/animations/animation_config.h: 0 | 0/1; exposes diagnostic animation | Disabled normally; explicit profile, normal Safety. |
@@ -91,7 +91,9 @@ Reference commit beb333f09c252f18a8eab771542b85a9036ffee6. These are actual sour
 | HC_SAFETY_ALARM_A_HZ / HC_SAFETY_ALARM_A_MS | same: 800 / 200 | Hz / ms | Retain. |
 | HC_SAFETY_ALARM_B_HZ / HC_SAFETY_ALARM_B_MS | same: 1600 / 200 | Hz / ms | Retain. |
 | HC_SAFETY_ALARM_SILENCE_MS | same: 100 | ms | Retain. |
-| VC02_LOG_INTERVAL_US | main/comm/vc02.c: 1000000 | Positive interval µs, error/log throttle | Retain bounded logging; Input chapter. |
+| VC02_LOG_INTERVAL_US | main/comm/vc02.c: 1000000 | Positive interval µs, error/log throttle | Retain 1 s throttle; INP-O02. |
+| HC_BUZZER_DUTY | main/hw/buzzer.h: 128 | 1..1023 at 10 bit; 128/1024 approved | Retain; duty affects acoustic output and electrical loading; INP-O03. |
+| HC_BUZZER_LIMIT_INTERVAL_US | main/hw/buzzer.c: 500000 | 500 ms approved | Rate limit accepted limit feedback; no restart; CTL-O08. |
 
 Animation availability switches in main/animations/animation_config.h: HC_ENABLE_NIGHT_SKY, HC_ENABLE_FLAME, HC_ENABLE_RED_ALERT, HC_ENABLE_THREE_BODIES, HC_ENABLE_WATERFALL, HC_ENABLE_LAVA_LAMP, HC_ENABLE_CHAOS, HC_ENABLE_AURORA, HC_ENABLE_RIPPLE, HC_ENABLE_HEX_PULSE, HC_ENABLE_METEOR, HC_ENABLE_MATRIX all default 1; HC_ENABLE_ECLIPSE=0; all 0/1. Availability changes affect catalogue and selection order, never power authorization; detailed migration in Animation Engine. White Light and Rainbow Wave remain baseline effects.
 
@@ -105,7 +107,9 @@ Eleven logical views: System, Control, Commands, Power, Presentation, Render & T
 |---|---|---|---|
 | Operational diagnostics | On for active subsystems; independent of periodic log | Owner data, state/results/errors; Safety/functional watchdog independent | Approved, extend; CTL-O09 |
 | Selectable thematic views | Interface TBD | Independent group access; no data duplication | Approved, planned; CTL-O09 |
-| Standby Input diagnostics | Off; explicit isolated debug profile | Test UI without LED activation; no implicit power ON | Planned; CTL-O03/08 |
+| Standby Input diagnostics | Off; explicit isolated debug profile | Test UI without LED activation; no implicit power ON | Approved, planned; INP-O01, CTL-O03/08 |
+| UART frame debug | Off; explicit debug profile | Inspect VC-02 frame/parser behavior; rate-limited output, no command bypass | Approved, planned; INP-O02 |
+| Buzzer diagnostics | Off; explicit debug profile | Test ordinary patterns/driver; emergency priority retained | Approved, planned; INP-O03 |
 | Headless render diagnostics | Off; explicit isolated profile | Prepare/test frames without DATA TX | Planned; LED-O04/05 |
 | Animation layer colors / single layer | NORMAL; off by default, per-effect optional | Visual debugging; no universal heavy Debug Engine; preserve brightness/TX/Safety | Approved, planned; Animation Engine |
 | ADC calibration and temperature diagnostics | Off detailed logs; channels on | Independent reference, native units, timing/quality, no unsafe loads | Approved, planned; TEL-O01/02/07 |
