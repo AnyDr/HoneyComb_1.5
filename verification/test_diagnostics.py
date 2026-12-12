@@ -55,6 +55,13 @@ int main(void)
         .available = true, .valid = true, .sequence = 1, .current_ua = 1234567,
         .power_uw = 14814804, .valid_samples = 16};
     m->current.last_success = m->current.latest_attempt;
+    m->temperature_valid = m->temperature_fresh = true;
+    m->temperature.enabled = m->temperature.initialized = true;
+    m->temperature.status = HC_SUBSYSTEM_READY;
+    m->temperature.latest_attempt = (hc_temperature_measurement_t){
+        .available = true, .valid = true, .sampled_valid = true,
+        .sequence = 2, .temperature_q4 = -162};
+    m->temperature.last_success = m->temperature.latest_attempt;
     m->tasks[HC_TASK_INPUT].registry_valid = m->tasks[HC_TASK_INPUT].operational = true;
     m->tasks[HC_TASK_RENDER].runtime_valid = true;
     m->tasks[HC_TASK_RENDER].stack_hwm_bytes = 4032;
@@ -89,7 +96,7 @@ int main(void)
 '''
 
 GROUP_FLAGS = ['HC_DIAG_SYSTEM_ENABLED', 'HC_DIAG_CONTROL_ENABLED', 'HC_DIAG_COMMANDS_ENABLED', 'HC_DIAG_POWER_ENABLED', 'HC_DIAG_PRESENTATION_ENABLED', 'HC_DIAG_RENDER_TRANSPORT_ENABLED', 'HC_DIAG_TELEMETRY_ENABLED', 'HC_DIAG_SAFETY_ENABLED', 'HC_DIAG_INPUT_AUDIO_ENABLED', 'HC_DIAG_COMMUNICATION_ENABLED', 'HC_DIAG_IPC_ENABLED']
-MASTER_FLAGS = ['HC_SYS_MONITOR_ENABLED', 'HC_SYS_MONITOR_LOG_ENABLED', 'HC_SYS_MONITOR_INIT_MEMORY', 'HC_SYS_MONITOR_TASK_DETAILS', 'HC_SYS_MONITOR_PROFILING', 'HC_CURRENT_ENABLED', 'HC_DIAG_TEST_HEADLESS_RENDER', 'HC_DIAG_TEST_BLACK_FRAME_TX', 'HC_DIAG_TEST_STATIC_DIRTY', 'HC_DIAG_TEST_DYNAMIC_30FPS']
+MASTER_FLAGS = ['HC_SYS_MONITOR_ENABLED', 'HC_SYS_MONITOR_LOG_ENABLED', 'HC_SYS_MONITOR_INIT_MEMORY', 'HC_SYS_MONITOR_TASK_DETAILS', 'HC_SYS_MONITOR_PROFILING', 'HC_CURRENT_ENABLED', 'HC_TEMPERATURE_ENABLED', 'HC_DIAG_TEST_HEADLESS_RENDER', 'HC_DIAG_TEST_BLACK_FRAME_TX', 'HC_DIAG_TEST_STATIC_DIRTY', 'HC_DIAG_TEST_DYNAMIC_30FPS']
 
 PREFIXES = (
     ("Uptime=", "HEAP ", "STACK ", "MON ", "TASK ", "PROFILE "),
@@ -120,7 +127,7 @@ def check_output(output, mask, details, profiling):
         (3, "Standby=YES InactiveCommandsAccepted=YES LEDActivationAllowed=NO", "Standby=N/A"),
         (4, "requested/prepared/submitted/completed=7/N/A/N/A/6", "PRESENTATION N/A"),
         (5, "FPS target/actual=30.000/30.000", "RENDER transport/metrics=N/A"),
-        (6, "Current=VALID Temp=N/A", "Current=N/A Temp=N/A"),
+        (6, "Current=VALID Temp=VALID", "Current=N/A Temp=N/A"),
         (7, "Latch=SET", "Latch=N/A"),
         (8, "TaskOperational=YES EC11/VC-02/Buzzer=N/A", "TaskOperational=N/A"),
         (9, "ESP-NOW=UNIMPLEMENTED Metrics=N/A", "Metrics=N/A"),
@@ -132,6 +139,8 @@ def check_output(output, mask, details, profiling):
     if mask & (1 << 6):
         assert "I=1234567uA DC=14814804uW" in valid
         assert "I=" not in unavailable
+        assert "T=-10.1250C Q4=-162" in valid
+        assert "T=" not in unavailable
     if mask & (1 << 5):
         assert "RENDER fault first=" in valid
         assert "generate=N/A encode=N/A" in valid
@@ -182,7 +191,7 @@ def main():
             result = subprocess.run(command + [f"-D{name}={(mask >> i) & 1}" for i, name in enumerate(active)],
                                     capture_output=True, text=True)
             assert result.returncode != 0 and "Select only one active Render diagnostic test" in result.stderr
-        print("PASS: 17 UART configurations, 34 valid/unavailable reports, 32 invalid configurations rejected")
+        print("PASS: 17 UART configurations, 34 valid/unavailable reports, 33 invalid configurations rejected")
 
 
 if __name__ == "__main__":

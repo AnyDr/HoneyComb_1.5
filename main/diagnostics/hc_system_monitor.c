@@ -16,6 +16,7 @@
 #include "resource_config.h"
 #include "hc_render_schedule.h"
 #include "current_sensor_config.h"
+#include "temperature_sensor_config.h"
 
 _Static_assert(sizeof(configRUN_TIME_COUNTER_TYPE) == 8U, "Monitor needs 64-bit runtime counters");
 _Static_assert(sizeof(StackType_t) == 1U, "Stack HWM units must be bytes on ESP32");
@@ -184,24 +185,29 @@ static void collect_subsystems(hc_monitor_metrics_t *m)
     m->current_valid = false;
     m->current_fresh = false;
     m->temperature_valid = false;
+    m->temperature_fresh = false;
     if (m->telemetry_valid) {
         const int64_t now = esp_timer_get_time();
         m->telemetry_status = telemetry.telemetry_status;
         m->current = telemetry.current;
+        m->temperature = telemetry.temperature;
         m->telemetry_publication_errors = telemetry.publication_errors;
         const hc_current_measurement_t *current = &telemetry.current.latest_attempt;
         m->current_valid = current->available && current->valid &&
             current->started_us >= 0 && current->completed_us >= current->started_us &&
             now >= current->completed_us;
-        m->temperature_valid = telemetry.temperature_valid && telemetry.temperature_timestamp_us >= 0 &&
-                               now >= telemetry.temperature_timestamp_us;
+        const hc_temperature_measurement_t *temperature = &telemetry.temperature.latest_attempt;
+        m->temperature_valid = temperature->available && temperature->valid &&
+            temperature->sampled_valid && temperature->started_us >= 0 &&
+            temperature->sampled_us >= temperature->started_us &&
+            temperature->completed_us >= temperature->sampled_us && now >= temperature->completed_us;
         if (m->current_valid) {
             m->current_age_us = (uint64_t)(now - current->completed_us);
             m->current_fresh = m->current_age_us < HC_CURRENT_CACHE_MAX_AGE_US;
         }
         if (m->temperature_valid) {
-            m->temperature_c = telemetry.temperature_c;
-            m->temperature_age_us = (uint64_t)(now - telemetry.temperature_timestamp_us);
+            m->temperature_age_us = (uint64_t)(now - temperature->sampled_us);
+            m->temperature_fresh = m->temperature_age_us < HC_TEMPERATURE_CACHE_MAX_AGE_US;
         }
     }
     hc_safety_snapshot_t safety;
@@ -481,6 +487,24 @@ static void report(const hc_system_snapshot_t *system)
                 ESP_LOGI(TAG, "TELEMETRY I=%" PRId64 "uA DC=%" PRId64 "uW Age=%" PRIu64 "ms Fresh=%u Extrapolated=%u Negative=%u",
                          a->current_ua, a->power_uw, m->current_age_us / 1000U,
                          (unsigned)m->current_fresh, (unsigned)a->extrapolated, (unsigned)a->negative);
+        }
+    }
+    if (m->telemetry_valid && m->telemetry_status != HC_SUBSYSTEM_UNIMPLEMENTED) {
+        const hc_temperature_channel_t *c = &m->temperature;
+        const hc_temperature_measurement_t *a = &c->latest_attempt;
+        ESP_LOGI(TAG, "TELEMETRY DS18B20 Status=%s Enabled=%u Init=%u Acquiring=%u InitErr=%" PRId32,
+                 status_name(c->status), (unsigned)c->enabled, (unsigned)c->initialized,
+                 (unsigned)c->acquiring, c->initialization_error);
+        if (a->available) {
+            ESP_LOGI(TAG, "TELEMETRY Temperature attempt=%" PRIu64 " LastSuccess=%" PRIu64 " SensorStatus=%d Error=%" PRId32,
+                     a->sequence, c->last_success.sequence, (int)a->sensor_status, a->error);
+            if (a->started_us >= 0 && a->completed_us >= a->started_us)
+                ESP_LOGI(TAG, "TELEMETRY Temperature cycle=%" PRIu64 "ms",
+                         (uint64_t)(a->completed_us - a->started_us) / 1000U);
+            if (m->temperature_valid)
+                ESP_LOGI(TAG, "TELEMETRY T=%.4fC Q4=%d Age=%" PRIu64 "ms Fresh=%u",
+                         (double)a->temperature_q4 / 16.0, (int)a->temperature_q4,
+                         m->temperature_age_us / 1000U, (unsigned)m->temperature_fresh);
         }
     }
 #endif

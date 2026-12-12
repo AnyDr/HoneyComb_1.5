@@ -128,15 +128,42 @@ typedef struct {
     hc_current_measurement_t latest_attempt, last_success;
 } hc_current_channel_t;
 
+typedef enum {
+    HC_DS18B20_OK = 0,
+    HC_DS18B20_TRANSPORT,
+    HC_DS18B20_MISSING,
+    HC_DS18B20_STUCK_LOW,
+    HC_DS18B20_RESPONSE,
+    HC_DS18B20_ROM,
+    HC_DS18B20_PARASITE_POWER,
+    HC_DS18B20_CRC,
+    HC_DS18B20_RESOLUTION,
+    HC_DS18B20_CONVERSION,
+    HC_DS18B20_RANGE,
+} hc_ds18b20_status_t;
+
+typedef struct {
+    uint64_t sequence;
+    int64_t started_us, sampled_us, completed_us;
+    int16_t temperature_q4; /* Signed native 1/16 C, not a failure sentinel. */
+    int32_t error;
+    hc_ds18b20_status_t sensor_status;
+    bool available, valid, sampled_valid;
+} hc_temperature_measurement_t;
+
+typedef struct {
+    bool enabled, initialized, acquiring;
+    hc_subsystem_status_t status;
+    int32_t initialization_error;
+    hc_temperature_measurement_t latest_attempt, last_success;
+} hc_temperature_channel_t;
+
 typedef struct {
     uint64_t revision;
     int64_t timestamp_us;
     hc_current_channel_t current;
+    hc_temperature_channel_t temperature;
     uint32_t publication_errors;
-    /* Temperature remains unavailable until M04.B. */
-    int64_t temperature_timestamp_us;
-    bool temperature_valid;
-    float temperature_c;
     hc_subsystem_status_t telemetry_status;
 } hc_telemetry_snapshot_t;
 
@@ -254,10 +281,10 @@ typedef struct {
     bool standby, render_tx_permission, emergency_latched;
     bool current_valid, temperature_valid;
     uint64_t current_age_us, temperature_age_us;
-    bool current_fresh;
+    bool current_fresh, temperature_fresh;
     uint32_t telemetry_publication_errors;
     hc_current_channel_t current;
-    float temperature_c;
+    hc_temperature_channel_t temperature;
     hc_emergency_reason_t emergency_reason;
     hc_subsystem_status_t control_status, power_status, renderer_status, transport_status;
     hc_subsystem_status_t telemetry_status, safety_status, communication_status;

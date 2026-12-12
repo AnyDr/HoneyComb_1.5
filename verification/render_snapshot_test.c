@@ -90,7 +90,11 @@ int main(void)
     assert(hc_snapshots_publish_render_metrics(&s));
     assert(hc_snapshots_get_render_metrics(&copy) && !copy.mandatory_completion.valid);
     hc_telemetry_snapshot_t sensor = {.revision = 1,
-        .current.latest_attempt = {.available = true, .valid = true, .current_ua = -15200}}, read = {0};
+        .current.latest_attempt = {.available = true, .valid = true, .current_ua = -15200},
+        .temperature.latest_attempt = {.available = true, .valid = false, .sequence = 2,
+            .sensor_status = HC_DS18B20_CRC},
+        .temperature.last_success = {.available = true, .valid = true, .sequence = 1,
+            .temperature_q4 = -162}}, read = {0};
     assert(!hc_snapshots_publish_telemetry(&sensor)); /* Render cannot publish Telemetry. */
     task = &telemetry;
     busy = true;
@@ -99,7 +103,10 @@ int main(void)
     assert(hc_snapshots_publish_telemetry(&sensor));
     task = &other;
     assert(hc_snapshots_get_telemetry(&read) && read.revision == 1 &&
-           read.current.latest_attempt.current_ua == -15200);
+           read.current.latest_attempt.current_ua == -15200 &&
+           read.temperature.latest_attempt.sequence == 2 && !read.temperature.latest_attempt.valid &&
+           read.temperature.latest_attempt.sensor_status == HC_DS18B20_CRC &&
+           read.temperature.last_success.valid && read.temperature.last_success.temperature_q4 == -162);
     printf("PASS: actual snapshot mutex, owner, held completion/ack and mailbox separation; native sizeof Render=%zu System=%zu B\n", sizeof(hc_render_snapshot_t), sizeof(hc_system_snapshot_t));
     return 0;
 }

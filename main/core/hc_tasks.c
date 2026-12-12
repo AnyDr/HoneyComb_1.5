@@ -139,7 +139,7 @@ bool hc_tasks_mark_operational(hc_task_id_t id)
         entry->operation_timestamp_us = now;
         entry->startup_status = HC_STARTUP_OPERATIONAL;
         /* Task operational status is not functional readiness. Telemetry
-         * has current acquisition only; its own snapshot describes channels. */
+         * has sensor acquisition only; its own snapshot describes channel readiness. */
         if (id == HC_TASK_MONITOR) entry->subsystem_status = HC_SUBSYSTEM_INITIALIZING;
         if (id == HC_TASK_TELEMETRY) entry->subsystem_status = HC_SUBSYSTEM_DEGRADED;
     }

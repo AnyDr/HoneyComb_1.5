@@ -15,6 +15,7 @@
 #include "system_monitor_config.h"
 #include "task_config.h"
 #include "hc_current_sensor.h"
+#include "hc_temperature_sensor.h"
 #include "esp_timer.h"
 
 static const char *const TAG = "HC_FOUNDATION";
@@ -276,6 +277,7 @@ void hc_task_telemetry_entry(void *parameters)
     /* Sensor init failure is a degraded channel, not a mandatory task failure.
      * PREPARE does not acquire measurements or authorize power. */
     hc_current_sensor_init(&snapshot.current);
+    hc_temperature_sensor_init(&snapshot.temperature);
     if (!hc_bootstrap_mark_prepared(HC_TASK_TELEMETRY) ||
         !hc_bootstrap_wait_task_release(HC_TASK_TELEMETRY) ||
         !hc_bootstrap_mark_operation(HC_TASK_TELEMETRY)) {
@@ -284,9 +286,13 @@ void hc_task_telemetry_entry(void *parameters)
     bool dirty = true;
     for (;;) {
         if (hc_current_sensor_service(&snapshot.current)) dirty = true;
+        if (hc_temperature_sensor_service(&snapshot.temperature)) dirty = true;
         if (dirty) {
             snapshot.timestamp_us = esp_timer_get_time();
-            /* Overall Telemetry remains degraded until temperature is implemented. */
+            /* Acquisition readiness only; M04.C/M04.D and Safety remain pending. */
+            snapshot.telemetry_status = snapshot.current.status == HC_SUBSYSTEM_READY &&
+                snapshot.temperature.status == HC_SUBSYSTEM_READY ?
+                HC_SUBSYSTEM_READY : HC_SUBSYSTEM_DEGRADED;
             if (snapshot.revision != UINT64_MAX) ++snapshot.revision;
             if (hc_snapshots_publish_telemetry(&snapshot)) dirty = false;
             else if (snapshot.publication_errors != UINT32_MAX) ++snapshot.publication_errors;
