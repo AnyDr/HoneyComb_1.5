@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "hc_types.h"
+#include "diagnostic_config.h"
 
 typedef struct {
     bool latched;
@@ -20,9 +21,14 @@ bool hc_emergency_publish(hc_emergency_reason_t reason);
 bool hc_emergency_get(hc_emergency_state_t *copy);
 
 /* The admission reservation, permission, latch and fault inhibit share one lock.
- * M03.D.1 deliberately has no grant API. Control can revoke only; Render
- * reserves/releases one outstanding operation. None of these calls performs I/O.
+ * Normal foundation has no grant API. Render reserves/releases one
+ * outstanding operation. None of these calls performs I/O.
  */
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+/* Control only, once after RELEASE in the isolated diagnostic build.
+ * Returns the absolute monotonic expiry; cannot regrant after revoke. */
+bool hc_tx_admission_grant_black_test(int64_t *deadline_us);
+#endif
 bool hc_tx_admission_revoke(void);
 bool hc_tx_admission_allowed(void);
 bool hc_tx_admission_reserve(void);

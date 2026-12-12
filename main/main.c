@@ -95,6 +95,9 @@ void app_main(void)
     ESP_LOGW(TAG, "Functional subsystems not implemented: Control, Safety, Telemetry, "
                   "animation sources/TX grant, Input, ESP-NOW");
     ESP_LOGW(TAG, "LED activation prohibited; SPI/DMA initialized; TX admission locked");
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+    ESP_LOGW(TAG, "BlackFrameTX=1: isolated one-shot diagnostic after RELEASE; LED power/DATA must be disconnected");
+#endif
     if (gpio_commands_ok) {
         ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting M03.D.3 diagnostic foundation");
     } else {

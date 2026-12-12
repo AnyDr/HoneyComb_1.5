@@ -94,6 +94,7 @@ bool esp_ptr_dma_capable(const void *p);
 void mock_log(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 #define ESP_LOGE(...) mock_log(__VA_ARGS__)
 #define ESP_LOGI(...) mock_log(__VA_ARGS__)
+#define ESP_LOGW(...) mock_log(__VA_ARGS__)
 """,
     "esp_timer.h": """#pragma once
 #include <stdint.h>
@@ -118,6 +119,7 @@ typedef int portMUX_TYPE;
 #define pdTRUE 1
 #define pdPASS 1
 #define portMAX_DELAY UINT32_MAX
+#define pdMS_TO_TICKS(ms) ((TickType_t)((ms) / 10U))
 int xPortGetCoreID(void);
 void mock_enter(portMUX_TYPE *lock);
 void mock_exit(portMUX_TYPE *lock);
@@ -146,6 +148,9 @@ typedef void *TaskHandle_t;
 typedef enum { eRunning } eTaskState;
 typedef enum { eSetBits } eNotifyAction;
 TaskHandle_t xTaskGetCurrentTaskHandle(void);
+void vTaskSuspend(TaskHandle_t task);
+BaseType_t xTaskNotifyWaitIndexed(UBaseType_t index, uint32_t clear_on_entry, uint32_t clear_on_exit,
+                                 uint32_t *value, TickType_t wait);
 BaseType_t xTaskNotifyIndexed(TaskHandle_t task, UBaseType_t index, uint32_t bits, eNotifyAction action);
 BaseType_t xTaskNotifyIndexedFromISR(TaskHandle_t task, UBaseType_t index, uint32_t bits, eNotifyAction action, BaseType_t *woken);
 """,
@@ -185,6 +190,16 @@ def main():
             for scenario in range(55, 62):
                 subprocess.run([str(binary), str(scenario)], check=True)
         print("PASS: 14 headless scenarios, including 300-slot full payload verification per buffer mode")
+        for count in (1, 2):
+            binary = fixture / f"black_{count}.exe"
+            subprocess.run(command + [f"-DHC_LED_DMA_BUFFER_COUNT={count}",
+                                      "-DHC_DIAG_TEST_BLACK_FRAME_TX=1", "-ffunction-sections", "-fdata-sections",
+                                      "-I", str(main_dir / "diagnostics"), "-Wl,--gc-sections"] +
+                           [str(p) for p in sources + [main_dir / "core/hc_task_entries.c"]] +
+                           ["-o", str(binary)], check=True)
+            for scenario in range(62, 79):
+                subprocess.run([str(binary), str(scenario)], check=True)
+        print("PASS: 34 Black Frame cases through actual Control entry, admission, Render and transport")
         binary = fixture / "schedule.exe"
         subprocess.run(command + [str(main_dir / "render/hc_render_schedule.c"),
                                   str(root / "verification/schedule_test.c"), "-o", str(binary)], check=True)

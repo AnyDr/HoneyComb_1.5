@@ -62,6 +62,17 @@
 #define HC_DIAG_TEST_HEADLESS_RENDER 0
 #endif
 
+/* Isolated one-shot SPI test. Never energizes Gate or /OE. */
+#ifndef HC_DIAG_TEST_BLACK_FRAME_TX
+#define HC_DIAG_TEST_BLACK_FRAME_TX 0
+#endif
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+/* Total software admission/completion window, distinct from DMA timeout. */
+#define HC_DIAG_BLACK_FRAME_WINDOW_US INT64_C(250000)
+#endif
+_Static_assert(!(HC_DIAG_TEST_HEADLESS_RENDER && HC_DIAG_TEST_BLACK_FRAME_TX),
+               "Select only one active Render diagnostic test");
+
 #define HC_CHECK_DIAG_BOOL(value) \
     _Static_assert((value) == 0 || (value) == 1, #value " must be 0 or 1")
 HC_CHECK_DIAG_BOOL(HC_SYS_MONITOR_ENABLED);
@@ -81,6 +92,7 @@ HC_CHECK_DIAG_BOOL(HC_DIAG_INPUT_AUDIO_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_COMMUNICATION_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_IPC_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_TEST_HEADLESS_RENDER);
+HC_CHECK_DIAG_BOOL(HC_DIAG_TEST_BLACK_FRAME_TX);
 #undef HC_CHECK_DIAG_BOOL
 
 /* Derived condition, not an operator setting. No empty periodic report. */

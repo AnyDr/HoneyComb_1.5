@@ -10,9 +10,12 @@
 static portMUX_TYPE s_emergency_lock = portMUX_INITIALIZER_UNLOCKED;
 static hc_emergency_state_t s_emergency;
 static bool s_initialized;
-/* No production grant path in M03.D.1. Only a later authorized milestone
- * may give Control a way to set permission true. */
+/* No production grant path. Only an explicitly selected isolated test can grant. */
 static bool s_tx_permission, s_tx_reserved;
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+static bool s_black_granted, s_black_reserved_once;
+static int64_t s_black_deadline_us;
+#endif
 static hc_render_fault_t s_render_fault;
 
 static bool owned_by(hc_task_id_t id)
@@ -111,10 +114,46 @@ static bool allowed_locked(void)
     return s_initialized && s_tx_permission && !s_emergency.latched && s_render_fault.count == 0U;
 }
 
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+static bool black_window_open_locked(int64_t now)
+{
+    return s_black_granted && now >= 0 && now < s_black_deadline_us;
+}
+
+bool hc_tx_admission_grant_black_test(int64_t *deadline_us)
+{
+    if (!deadline_us || !owned_by(HC_TASK_CONTROL)) return false;
+    const int64_t now = esp_timer_get_time();
+    if (now < 0 || now > INT64_MAX - HC_DIAG_BLACK_FRAME_WINDOW_US) return false;
+    const int64_t deadline = now + HC_DIAG_BLACK_FRAME_WINDOW_US;
+    portENTER_CRITICAL(&s_emergency_lock);
+    const bool ok = s_initialized && !s_black_granted && !s_tx_permission &&
+        !s_tx_reserved && !s_emergency.latched && s_render_fault.count == 0U;
+    if (ok) {
+        s_black_granted = true;
+        s_black_deadline_us = deadline;
+        s_tx_permission = true;
+    }
+    portEXIT_CRITICAL(&s_emergency_lock);
+    if (ok) {
+        *deadline_us = deadline;
+        notify_task(HC_TASK_RENDER, HC_NOTIFY_RENDER_STATE); /* wake hint only */
+    }
+    return ok;
+}
+#endif
+
 bool hc_tx_admission_allowed(void)
 {
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+    const int64_t now = esp_timer_get_time();
+#endif
     portENTER_CRITICAL(&s_emergency_lock);
-    const bool ok = allowed_locked();
+    const bool ok = allowed_locked()
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+        && black_window_open_locked(now)
+#endif
+        ;
     portEXIT_CRITICAL(&s_emergency_lock);
     return ok;
 }
@@ -133,9 +172,22 @@ bool hc_tx_admission_revoke(void)
 bool hc_tx_admission_reserve(void)
 {
     if (!owned_by(HC_TASK_RENDER)) return false;
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+    const int64_t now = esp_timer_get_time();
+#endif
     portENTER_CRITICAL(&s_emergency_lock);
-    const bool ok = allowed_locked() && !s_tx_reserved;
-    if (ok) s_tx_reserved = true;
+    const bool ok = allowed_locked() && !s_tx_reserved
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+        && black_window_open_locked(now) && !s_black_reserved_once
+#endif
+        ;
+    if (ok) {
+        s_tx_reserved = true;
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+        /* Consume the only attempt at reservation, even if SDK rejects it. */
+        s_black_reserved_once = true;
+#endif
+    }
     portEXIT_CRITICAL(&s_emergency_lock);
     return ok;
 }

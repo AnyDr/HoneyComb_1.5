@@ -171,6 +171,13 @@ esp_err_t hc_led_render_request(const hc_render_job_t *job)
     if (HC_DIAG_TEST_HEADLESS_RENDER || !is_owner() || !s_operational ||
         !hc_tx_admission_allowed() || s_timer_failed ||
         s_mandatory_pending || s_metrics.mandatory_completion.valid) return ESP_ERR_INVALID_STATE;
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+    /* No ordinary frame producer in this build; allow only the fixed endpoint. */
+    if (job->metadata.kind != HC_FRAME_BLACK || !job->metadata.mandatory ||
+        job->metadata.request_revision != 1U || job->metadata.settings_revision != 0U ||
+        job->metadata.power_revision != 0U || job->period_us != 0U || job->source ||
+        job->brightness != 255U || !job->restart_effect) return ESP_ERR_INVALID_ARG;
+#endif
     hc_emergency_state_t emergency;
     if (!hc_emergency_get(&emergency) || emergency.latched ||
         emergency.generation != job->metadata.emergency_generation) return ESP_ERR_INVALID_STATE;
@@ -445,11 +452,32 @@ static void headless_service(void)
 }
 #endif
 
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+static bool s_black_started;
+
+static void black_test_start(void)
+{
+    if (s_black_started || !hc_tx_admission_allowed()) return;
+    s_black_started = true;
+    hc_emergency_state_t emergency;
+    if (!hc_emergency_get(&emergency) || emergency.latched) return;
+    const hc_render_job_t job = {.metadata = {.request_revision = 1U,
+        .emergency_generation = emergency.generation, .kind = HC_FRAME_BLACK,
+        .mandatory = true}, .brightness = 255U, .restart_effect = true};
+    const esp_err_t err = hc_led_render_request(&job);
+    if (err != ESP_OK && hc_tx_admission_allowed())
+        (void)hc_render_fault_publish(HC_RENDER_FAULT_SOURCE, err);
+}
+#endif
+
 bool hc_led_render_service(void)
 {
     if (!is_owner() || !s_timer) return false;
     s_operational = true; /* called only after RELEASE */
     collect_result();
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+    black_test_start();
+#endif
     if (HC_DIAG_TEST_HEADLESS_RENDER || !hc_tx_admission_allowed()) {
         hc_render_fault_t fault;
         const bool failed = hc_render_fault_get(&fault) && fault.count != 0U;

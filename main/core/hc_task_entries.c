@@ -13,6 +13,9 @@
 #include "hc_led_render.h"
 #include "hc_render_schedule.h"
 #include "system_monitor_config.h"
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+#include "esp_timer.h"
+#endif
 
 static const char *const TAG = "HC_FOUNDATION";
 
@@ -94,6 +97,57 @@ static bool observe_emergency(uint32_t *handled_generation)
     return emergency.latched;
 }
 
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+/* Called only by Control after RELEASE. Poll at most for the finite grant
+ * window; notifications are hints, the held completion is authoritative. */
+static bool black_test_poll(int64_t deadline)
+{
+    const int64_t now = esp_timer_get_time();
+    if (now < 0 || now >= deadline) {
+        (void)hc_tx_admission_revoke();
+        ESP_LOGE(TAG, "BLACK TX ABORT: completion/ack window expired; TX locked");
+        return false;
+    }
+    if (!hc_tx_admission_allowed()) (void)hc_tx_admission_revoke();
+    hc_render_snapshot_t snapshot;
+    if (!hc_snapshots_get_render_metrics(&snapshot) || !snapshot.valid ||
+        !snapshot.mandatory_completion.valid) return true;
+    const hc_render_completion_t *completion = &snapshot.mandatory_completion;
+    /* Revoke before acknowledging, even on failure or malformed metadata. */
+    if (!hc_tx_admission_revoke()) {
+        ESP_LOGE(TAG, "BLACK TX ABORT: revoke failed");
+        return false;
+    }
+    if (!completion->frame_id || !completion->metadata.mandatory ||
+        completion->metadata.kind != HC_FRAME_BLACK ||
+        completion->metadata.request_revision != 1U ||
+        completion->metadata.settings_revision != 0U || completion->metadata.power_revision != 0U) {
+        ESP_LOGE(TAG, "BLACK TX ABORT: unexpected completion; TX locked");
+        return false;
+    }
+    /* If the snapshot lock is busy, retry on the next bounded Control pass.
+     * Admission is already revoked; Render may retain the endpoint. */
+    if (!hc_snapshots_ack_render_completion(completion->frame_id)) return true;
+    hc_emergency_state_t emergency;
+    hc_render_fault_t fault;
+    const bool success = completion->result == HC_FRAME_COMPLETED &&
+        completion->timestamp_us >= deadline - HC_DIAG_BLACK_FRAME_WINDOW_US &&
+        completion->timestamp_us < deadline && esp_timer_get_time() < deadline &&
+        hc_emergency_get(&emergency) && !emergency.latched &&
+        emergency.generation == completion->metadata.emergency_generation &&
+        hc_render_fault_get(&fault) && !fault.count &&
+        !hc_tx_admission_allowed() && snapshot.prepared == 1U &&
+        snapshot.submitted == 1U && snapshot.completed == 1U && snapshot.returned == 1U &&
+        snapshot.max_outstanding == 1U && snapshot.buffer_count != 0U &&
+        snapshot.free_count == snapshot.buffer_count && !snapshot.ready_count &&
+        !snapshot.outstanding_count && !snapshot.quarantine_count &&
+        !snapshot.encode_errors && !snapshot.tx_errors && !snapshot.timeouts && !snapshot.fault_count;
+    if (success) ESP_LOGI(TAG, "BLACK TX COMPLETE: one matching DMA result; TX locked; LED activation prohibited");
+    else ESP_LOGE(TAG, "BLACK TX ABORT: endpoint not qualified; TX locked");
+    return false;
+}
+#endif
+
 void hc_task_control_entry(void *parameters)
 {
     (void)parameters;
@@ -103,9 +157,18 @@ void hc_task_control_entry(void *parameters)
     /* Foundation remains fail-closed; there is no production grant path. */
     (void)hc_tx_admission_revoke();
     uint32_t handled_emergency_generation = 0;
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+    int64_t black_deadline = 0;
+    bool black_pending = hc_tx_admission_grant_black_test(&black_deadline);
+    if (black_pending) ESP_LOGI(TAG, "BLACK TX START: isolated diagnostic, one reservation, 250 ms window");
+    else ESP_LOGE(TAG, "BLACK TX ABORT: grant denied; TX locked");
+#endif
     for (;;) {
         /* Initial check also handles an emergency published before startup. */
         (void)observe_emergency(&handled_emergency_generation);
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+        if (black_pending) black_pending = black_test_poll(black_deadline);
+#endif
         hc_command_t command;
         while (hc_commands_receive(&command)) {
             /* Check before each individual disposition, not just each batch. */
@@ -115,6 +178,11 @@ void hc_task_control_entry(void *parameters)
         }
         /* No latch-driven polling. A concurrent send/publish sets a pending
          * notification after storing authoritative data, waking this wait. */
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+        /* Retry transient snapshot contention only during the finite test. */
+        if (black_pending) wait_notification_for(1U);
+        else
+#endif
         wait_notification();
     }
 }

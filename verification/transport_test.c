@@ -11,8 +11,13 @@
 #include "hc_led_render.h"
 #include "hc_render_schedule.h"
 #include "diagnostic_config.h"
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+#include <setjmp.h>
+#include "hc_task_entries.h"
+#include "hc_commands.h"
+#endif
 /* Include the actual arbiter in this host translation unit to inject permission
- * privately. Production firmware has no grant API or test-enabled build flag. */
+ * privately for old scenarios. Black-frame scenarios use the real test grant. */
 #include "hc_emergency.c"
 
 static int scenario, core = 1, owner_token, other_token, device_token;
@@ -36,7 +41,7 @@ void mock_exit(portMUX_TYPE *lock)
     --lock_depth;
     if (inject_at_reservation && s_tx_reserved) {
         inject_at_reservation = false;
-        if (scenario == 34) revoke_fixture();
+        if (scenario == 34 || scenario == 76) revoke_fixture();
         else emergency_fixture();
     }
 }
@@ -77,6 +82,12 @@ static uint64_t timer_due, render_ack;
 static void (*timer_callback)(void *);
 static void *timer_arg;
 static hc_render_snapshot_t render_snapshot;
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+static jmp_buf control_exit;
+static unsigned black_complete_logs, black_abort_logs, black_start_logs, black_ack_calls;
+static int64_t black_queued_us;
+static bool control_aborted;
+#endif
 
 esp_err_t esp_timer_create(const esp_timer_create_args_t *args, esp_timer_handle_t *out)
 {
@@ -134,7 +145,15 @@ static void *raw[HC_LED_DMA_BUFFER_COUNT], *visible[HC_LED_DMA_BUFFER_COUNT];
 int xPortGetCoreID(void) { return core; }
 TaskHandle_t xTaskGetCurrentTaskHandle(void) { return owner; }
 const char *esp_err_to_name(esp_err_t err) { (void)err; return "mock"; }
-void mock_log(const char *tag, const char *fmt, ...) { (void)tag; (void)fmt; }
+void mock_log(const char *tag, const char *fmt, ...)
+{
+    (void)tag; (void)fmt;
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+    if (strstr(fmt, "BLACK TX COMPLETE:")) ++black_complete_logs;
+    if (strstr(fmt, "BLACK TX ABORT:")) ++black_abort_logs;
+    if (strstr(fmt, "BLACK TX START:")) ++black_start_logs;
+#endif
+}
 size_t heap_caps_get_free_size(uint32_t caps) { (void)caps; return 300000U - (allocated-freed)*HC_LED_DMA_BUFFER_BYTES; }
 
 esp_err_t spi_bus_initialize(int host, const spi_bus_config_t *cfg, int dma)
@@ -230,6 +249,16 @@ esp_err_t spi_device_queue_trans(spi_device_handle_t handle, spi_transaction_t *
     assert(trans->length == 86272 && trans->flags == SPI_TRANS_DMA_BUFFER_ALIGN_MANUAL);
     assert(trans->rx_buffer == NULL && trans->rxlength == 0 && known(trans->tx_buffer));
     ++queue_calls;
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+    assert(queue_calls == 1);
+    const uint8_t *payload = trans->tx_buffer;
+    for (size_t i = 0; i < HC_LED_ENCODED_DATA_BYTES; ++i) assert(payload[i] == 0x88U);
+    for (size_t i = HC_LED_ENCODED_DATA_BYTES; i < HC_LED_DMA_BUFFER_BYTES; ++i) assert(payload[i] == 0U);
+    black_queued_us = now_us;
+    if (scenario == 67) return ESP_ERR_INVALID_ARG;
+    if (scenario == 71) emergency_fixture();
+    if (scenario == 68) { pending = trans; return ESP_FAIL; }
+#endif
     if (scenario == 19) return ESP_ERR_TIMEOUT;
     if (scenario == 20) return ESP_ERR_INVALID_ARG;
     if (scenario == 21) return ESP_ERR_NO_MEM;
@@ -685,12 +714,153 @@ static void headless_scenario(void)
 }
 #endif
 
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+/* Exercise the actual Control task entry with a deterministic cooperative
+ * scheduler. SDK, bootstrap barrier and snapshot mutex are host fixtures. */
+bool hc_tasks_mark_entry_started(hc_task_id_t id) { return id == HC_TASK_CONTROL; }
+bool hc_bootstrap_acknowledge_task(hc_task_id_t id) { return id == HC_TASK_CONTROL; }
+bool hc_bootstrap_wait_prepare(hc_task_id_t id) { return id == HC_TASK_CONTROL; }
+bool hc_bootstrap_mark_prepared(hc_task_id_t id) { return id == HC_TASK_CONTROL; }
+bool hc_bootstrap_wait_task_release(hc_task_id_t id) { return id == HC_TASK_CONTROL && scenario != 77; }
+bool hc_bootstrap_mark_operation(hc_task_id_t id) { return id == HC_TASK_CONTROL; }
+bool hc_tasks_mark_aborted(hc_task_id_t id) { assert(id == HC_TASK_CONTROL); control_aborted = true; return true; }
+void vTaskSuspend(TaskHandle_t task) { assert(!task && control_aborted); longjmp(control_exit, 1); }
+bool hc_commands_receive(hc_command_t *command) { (void)command; return false; }
+bool hc_commands_record_completion(const hc_command_t *command, hc_command_result_t result)
+{ (void)command; (void)result; assert(false); return false; }
+bool hc_snapshots_get_render_metrics(hc_render_snapshot_t *copy)
+{
+    assert(owner == &control_token && !lock_depth);
+    if (scenario == 74) return false;
+    *copy = render_snapshot; return true;
+}
+bool hc_snapshots_ack_render_completion(uint64_t frame_id)
+{
+    assert(owner == &control_token && !lock_depth && !hc_tx_admission_allowed());
+    assert(render_snapshot.mandatory_completion.valid && frame_id == render_snapshot.mandatory_completion.frame_id);
+    ++black_ack_calls;
+    if (scenario == 73 && black_ack_calls == 1U) return false;
+    if (scenario == 78) return false;
+    render_ack = frame_id;
+    return true;
+}
+BaseType_t xTaskNotifyWaitIndexed(UBaseType_t index, uint32_t clear_on_entry,
+                                 uint32_t clear_on_exit, uint32_t *value, TickType_t wait)
+{
+    assert(owner == &control_token && index == HC_NOTIFY_INDEX && !clear_on_entry && clear_on_exit == UINT32_MAX);
+    if (wait == portMAX_DELAY) longjmp(control_exit, 1);
+    assert(wait == 1U);
+    assert(now_us <= 300000);
+    int64_t duplicate = -1;
+    assert(!hc_tx_admission_grant_black_test(&duplicate) && duplicate == -1);
+    now_us += 10000;
+    if (scenario == 66 && now_us >= s_black_deadline_us) {
+        /* Expiry inhibits independently of the Control polling/revoke path. */
+        owner = &owner_token;
+        assert(!hc_tx_admission_allowed() && !hc_tx_admission_reserve());
+        service();
+        assert(!queue_calls);
+        owner = &control_token;
+    }
+    if (scenario != 66) {
+        owner = &owner_token;
+        if (scenario == 63 && !queue_calls) {
+            hc_render_job_t invalid = job(1U, 0U, true);
+            assert(hc_led_render_request(&invalid) == ESP_ERR_INVALID_ARG);
+            invalid.metadata.kind = HC_FRAME_BLACK;
+            invalid.metadata.settings_revision = invalid.metadata.power_revision = 0;
+            invalid.source = NULL;
+            invalid.restart_effect = true;
+            invalid.brightness = 128U;
+            assert(hc_led_render_request(&invalid) == ESP_ERR_INVALID_ARG);
+            invalid.brightness = 255U;
+            invalid.metadata.mandatory = false;
+            assert(hc_led_render_request(&invalid) == ESP_ERR_INVALID_ARG);
+        }
+        if (scenario == 70 || scenario == 76) inject_at_reservation = true;
+        if (pending && scenario != 69 && now_us - black_queued_us >= 27000) {
+            if (scenario == 72 && !result_ready && !render_snapshot.fault_count) wrong_result = true;
+            finish_dma();
+        }
+        if (scenario == 75) {
+            timer_start_error = true;
+            assert(!hc_led_render_arm_wake());
+        }
+        service();
+        if (queue_calls) assert(!hc_tx_admission_reserve());
+        owner = &control_token;
+    }
+    *value = control_notifications;
+    control_notifications = 0;
+    return pdTRUE;
+}
+
+static void black_scenario(void)
+{
+    assert(hc_led_render_prepare() == ESP_OK);
+    service(); /* no grant, no submission */
+    assert(!queue_calls && !hc_tx_admission_allowed());
+    int64_t deadline = -1;
+    assert(!hc_tx_admission_grant_black_test(&deadline) && deadline == -1);
+    if (scenario == 64) emergency_fixture();
+    if (scenario == 65) assert(hc_render_fault_publish(HC_RENDER_FAULT_SOURCE, ESP_FAIL));
+    owner = &control_token;
+    if (setjmp(control_exit) == 0) hc_task_control_entry(NULL);
+    assert(owner == &control_token && !hc_tx_admission_allowed());
+    if (scenario == 77) assert(control_aborted && !black_start_logs && !black_abort_logs);
+    else if (scenario == 62 || scenario == 63 || scenario == 73) {
+        assert(black_complete_logs == 1U && !black_abort_logs && black_start_logs == 1U);
+        assert(render_ack && black_ack_calls == (scenario == 73 ? 2U : 1U));
+    } else assert(!black_complete_logs && black_abort_logs == 1U);
+    if (s_black_granted) assert(!hc_tx_admission_grant_black_test(&deadline));
+    owner = &owner_token;
+    /* No new admission even after a late matching descriptor returns. */
+    if (scenario == 69) {
+        assert(render_snapshot.quarantine_count == 1U && render_snapshot.timeouts == 1U);
+        assert(pending && render_snapshot.completed == 0U);
+        finish_dma();
+    }
+    if (pending) { result_error = false; wrong_result = false; if (!result_ready) finish_dma(); }
+    service();
+    const bool submitted = scenario == 62 || scenario == 63 || scenario == 68 || scenario == 69 ||
+        scenario == 71 || scenario == 72 || scenario == 73 || scenario == 74 || scenario == 78;
+    assert(queue_calls == (submitted || scenario == 67 ? 1U : 0U));
+    if (scenario == 62 || scenario == 63 || scenario == 73) {
+        assert(render_snapshot.prepared == 1U && render_snapshot.submitted == 1U &&
+               render_snapshot.completed == 1U && render_snapshot.returned == 1U);
+        assert(render_snapshot.latest_completion.result == HC_FRAME_COMPLETED && !render_snapshot.mandatory_completion.valid);
+        assert(!render_snapshot.fault_count && !render_snapshot.quarantine_count);
+    }
+    if (scenario == 67 || scenario == 68) assert(render_snapshot.first_fault == HC_RENDER_FAULT_SUBMISSION);
+    if (scenario == 69) assert(render_snapshot.first_fault == HC_RENDER_FAULT_TIMEOUT && !render_snapshot.completed);
+    if (scenario == 72) assert(render_snapshot.first_fault == HC_RENDER_FAULT_DESCRIPTOR && !render_snapshot.completed);
+    if (scenario == 75) assert(render_snapshot.first_fault == HC_RENDER_FAULT_TIMER);
+    if (scenario == 70 || scenario == 71 || scenario == 76)
+        assert(render_snapshot.latest_completion.result == HC_FRAME_INTERRUPTED);
+    if (scenario == 74 || scenario == 78) assert(render_snapshot.mandatory_completion.valid && !render_ack);
+    assert(!hc_tx_admission_reserve() && !hc_led_transport_has_outstanding());
+    assert(render_snapshot.free_count == HC_LED_DMA_BUFFER_COUNT);
+    const unsigned before = queue_calls;
+    wake_at((uint64_t)now_us + 1000000U);
+    assert(queue_calls == before && !hc_tx_admission_allowed());
+    hc_led_render_abort();
+    assert(!timer_created && !bus && allocated == freed);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
     scenario = atoi(argv[1]);
     assert(hc_emergency_init());
     assert(!hc_emergency_init());
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+    if (scenario >= 62 && scenario <= 78) {
+        black_scenario();
+        printf("PASS count=%u black scenario=%d\n", (unsigned)HC_LED_DMA_BUFFER_COUNT, scenario);
+        return 0;
+    }
+#endif
 #if HC_DIAG_TEST_HEADLESS_RENDER
     if (scenario >= 55 && scenario <= 61) {
         headless_scenario();

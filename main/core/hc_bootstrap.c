@@ -288,7 +288,11 @@ bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
     xEventGroupSetBits(s_startup_events, HC_STARTUP_RELEASE_BIT |
         (monitor_allowed ? HC_MONITOR_RELEASE_BIT : 0U));
     ESP_LOGI(TAG, "Foundation startup barrier passed; RELEASE granted");
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+    ESP_LOGW(TAG, "Functional lamp operation not implemented; isolated one-shot TX diagnostic selected");
+#else
     ESP_LOGW(TAG, "Functional lamp operation not implemented; SPI/DMA initialized without TX");
+#endif
     ESP_LOGW(TAG, "LED activation prohibited");
     ESP_LOGI(TAG, "STANDBY / FOUNDATION_ONLY");
     return true;
