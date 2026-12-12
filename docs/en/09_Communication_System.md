@@ -38,11 +38,11 @@ flowchart TD
 
 SDK limits apply per radio interface/peer list, not the entire ecosystem. A broadcast peer, when used, occupies a total-list entry. Encrypted RX requires peers on both sides with matching LMK. No default PMK or unencrypted fallback. Channel 6 provisional; qualify actual country/channel/SDK config and Wi-Fi resource cost. Limits source: ESP-IDF 5.5.1 documentation below.
 
-The six-device radio topology consists of two command devices (Universal Remote and Home Server via its ESP32 Gateway) and four endpoint executors. These are ecosystem roles, not six command sources or a requirement to populate every SDK peer slot. Only the two authorized command devices originate ordinary network control; executor peers exchange authorized state/telemetry/results and service traffic, not ordinary control commands. Local EC11/VC-02 remain independent and equal in ordinary arbitration.
+The six-device radio topology consists of two command devices (Universal Remote and Home Server via its ESP32 Gateway) and four endpoint executors. These are ecosystem roles, not six command sources or a requirement to populate every SDK peer slot. Only the two authorized command devices originate ordinary network control; executor peers exchange authorized state/telemetry/receipt acknowledgements and service traffic, not ordinary control commands. Local EC11/VC-02 remain independent and equal in ordinary arbitration.
 
 ## 2. Ownership and IPC
 
-HC_Communication is the seventh application task; total stack budget 28672 B. Optional, failure F2 without stopping working local control. Owns Wi-Fi/ESP-NOW lifecycle, peer/session state, parser, TX scheduling and subscriptions. Wi-Fi callbacks only copy bounded data/metadata or retain TX outcome and notify task; no parsing, Control, GPIO, logging or blocking. Check returns, length, queue and callback data lifetime. Start Wi-Fi before ESP-NOW init, deinit before Wi-Fi stop; qualify callback teardown and in-flight ownership. Next TX after preceding callback completes; timeout does not authorize reuse of unconfirmed TX context. RX full drops/rejects new with counter, TX telemetry may coalesce; accepted command results and last emergency retained independently of queues, available for delivery when TX resources free. No guaranteed immediate delivery under RF loss. Control FIFO 16 and emergency path independent. Bounded service and init allocation, SDK heap monitored; no network operations in Control/Safety.
+HC_Communication is the seventh application task; total stack budget 28672 B. Optional, failure F2 without stopping working local control. Owns Wi-Fi/ESP-NOW lifecycle, peer/session state, parser, TX scheduling and subscriptions. Wi-Fi callbacks only copy bounded data/metadata or retain TX outcome and notify task; no parsing, Control, GPIO, logging or blocking. Check returns, length, queue and callback data lifetime. Start Wi-Fi before ESP-NOW init, deinit before Wi-Fi stop; qualify callback teardown and in-flight ownership. Next TX after preceding callback completes; timeout does not authorize reuse of unconfirmed TX context. RX full drops/rejects new with counter, TX telemetry may coalesce; command receipt acknowledgements and last emergency retained independently of queues, available for delivery when TX resources free. No guaranteed immediate delivery under RF loss. Control FIFO 16 and emergency path independent. Bounded service and init allocation, SDK heap monitored; no network operations in Control/Safety.
 
 ## 3. Identity and common protocol
 
@@ -72,7 +72,7 @@ Persistent uint64 Device ID, new uint64 Boot Session ID each boot from reliable 
 | 3 | REQUEST |
 | 4 | RESPONSE |
 | 5 | COMMAND |
-| 6 | COMMAND_RESULT |
+| 6 | COMMAND_ACK |
 | 7 | STATE_UPDATE |
 | 8 | TELEMETRY |
 | 9 | DIAGNOSTICS |
@@ -86,7 +86,7 @@ REQUEST/RESPONSE read-only with respect to application state; COMMAND mutates it
 
 Preconfigured trusted peers via controlled local provisioning, no automatic pairing or Pairing Wizard. PMK and separate per-pair LMK; credentials not logged/published, NVS encryption not assumed automatically: verify physical protection and provisioning/rotation. Broadcast cannot carry commands, confidential data or authorization. READ, CONTROL, MANUAL_RECOVERY, CONFIGURATION are independent permissions; CONFIGURATION cannot change Safety/firmware or open pairing without agreed local access. Gateway trusted only for explicitly mapped source Device IDs, not arbitrary claimed identities. Verify authenticated peer/ingress binding.
 
-Challenge-response over encrypted unicast confirms session freshness: fresh receiver-issued connection token, source/destination identity and boot IDs. Old token invalid on reconnect/reset; ordinary packet cannot create trusted session. Exact handshake and replay tests before implementation. Reconnect within same boot session does not reset command dedup watermark; new boot/session does not permit replay of old commands. COMMAND contains Request ID, Operation ID, typed args; monotonic request IDs per source/destination/session, distinct from message sequence. Same ID and args return pending/retained result; different payload with same ID is protocol error. Old IDs after eviction rejected; high-water mark retained in bounded authorized source state until respective boot session ends. Never evict pending or accept without result record and FIFO slot; atomic reserve/enqueue per [06](06_Command_and_State_Management.md). Exhaustion BUSY. Admission retry uses original ID; unknown result after expiry/reset requires state query, not new automatic command. MAC ACK does not prove admission/execution. Admission ACCEPTED then terminal Completion; admission rejection terminal. Accepted command not automatically cancelled on reconnect; retain session identity for result correlation. Network POWER_TOGGLE prohibited, OTA_START unsupported.
+Challenge-response over encrypted unicast confirms session freshness: fresh receiver-issued connection token, source/destination identity and boot IDs. Old token invalid on reconnect/reset; ordinary packet cannot create trusted session. Exact handshake and replay tests before implementation. Reconnect within same boot session does not reset command dedup watermark; new boot/session does not permit replay of old commands. COMMAND contains Request ID, Operation ID, typed args; monotonic request IDs per source/destination/session, distinct from message sequence. Same ID and args return the retained receipt ACK without executing again; different payload with same ID is protocol error. Old IDs after eviction rejected; high-water mark retained in bounded authorized source state until respective boot session ends. Reserve receipt record and FIFO slot atomically per [06](06_Command_and_State_Management.md). Positive COMMAND_ACK confirms receipt for processing after validation and successful enqueue only; immediate receipt/admission rejection (e.g. BUSY) is not execution feedback. No later per-command execution ACK, result packet or ACK-of-ACK. Actual lamp state is obtained from ordinary STATE_UPDATE, telemetry, Safety events or read-only queries; neither receipt ACK nor MAC ACK proves execution. Retry uses original ID; unknown receipt after expiry/reset requires state query, not new automatic command. Accepted command not automatically cancelled on reconnect. Network POWER_TOGGLE prohibited, OTA_START unsupported.
 
 Manual recovery is new explicit POWER_ON tied to current destination boot ID and Emergency Generation, from trusted UI with MANUAL_RECOVERY. Automation cannot self-assert manual intent; Home Server separates authenticated interactive path from automation, Gateway retains provenance. Permission bit alone does not prove intent; protocol trusts correct authorized UI behavior, exact binding/expiry/one-time authorization in COM-O04/05 and SAF-O04. Local Safety solely authorizes recovery; network/Gateway never clear latch. Emergency identity: Device ID + Boot Session ID + Generation, revision for updates. No unbounded lamp history; server archives received data, reset before delivery may lose it.
 
@@ -106,22 +106,22 @@ UNKNOWN grey, SYNCHRONIZING blue, ONLINE green, STALE yellow, OFFLINE red; separ
 | STALE | ≥6000 ms without authenticated application exchange |
 | OFFLINE | ≥12000 ms without authenticated application exchange |
 | Reconnect attempt | 5000 ms |
-| Admission timeout / retries | 250 ms / 2 retries |
-| Pending admission | 1 per logical source–destination pair |
+| Receipt ACK timeout / retries | 250 ms / 2 retries |
+| Pending receipt ACK | 1 per logical source–destination pair |
 | Ordinary command rate | 10/s per source |
-| Command Result Registry | 32 records total |
-| Completed result retention | Up to 30 s, subject to capacity |
+| Command Receipt Registry | 32 records total |
+| Receipt record retention | Up to 30 s, subject to capacity |
 | Operational telemetry | 5000 ms per subscription |
 | Diagnostic groups | 5000 ms per subscription |
 | Detailed profiling | On request |
 | State update | On change / reconnect |
 | Safety event | Immediate scheduling; retained record |
-| Command result | Admission / completion |
+| Command ACK | Receipt only; no execution confirmation |
 | Catalogue | On version change / synchronization |
 
-Subscriptions bounded per authorized recipient and session, independently for 11 logical diagnostic groups in chapter 06. Telemetry latest wins, events/results retained in bounded records; prioritize safety/result delivery over ordinary diagnostics without evicting accepted commands. Exact logical server identity/subscription limits, fairness, TX/handshake timeouts and rate limiter qualification in COM-O02/05/06/07. No unbounded structures. Local control remains available on link loss.
+Subscriptions bounded per authorized recipient and session, independently for 11 logical diagnostic groups in chapter 06. Telemetry latest wins, Safety events/receipt ACKs retained in bounded records; prioritize safety/receipt ACK delivery over ordinary diagnostics without evicting accepted commands. Exact logical server identity/subscription limits, fairness, TX/handshake timeouts and rate limiter qualification in COM-O02/05/06/07. No unbounded structures. Local control remains available on link loss.
 
-Aggregate nominal ordinary network command rate is at most 20/s (2 × 10/s). Keep 32 result records: never evict pending records; prefer reclaiming completed records whose receipt is confirmed if the wire contract provides that confirmation. Define deterministic capacity/expiry policy and explicit unknown-result response; retain dedup watermark independently of record eviction. Up to 30 s is not a guaranteed minimum. If no eligible record is available return BUSY; no automatic replay. Bound logical identities and subscriptions before implementation.
+Aggregate nominal ordinary network command rate is at most 20/s (2 × 10/s). Keep at most 32 receipt records for replay-safe retries; do not retain network execution results or wait for execution completion to reclaim an ACK record. Define deterministic capacity/expiry and unknown-receipt response; retain dedup watermark independently of record eviction. Up to 30 s is not a guaranteed minimum. If no eligible record is available return BUSY; no automatic replay. Bound logical identities and subscriptions before implementation.
 
 ## 7. Gateway and diagnostics
 
@@ -139,7 +139,7 @@ Communication group: transport readiness, channel, authorized/online peers, RSSI
 - [ ] **COM-O02 — Communication Task.** Core/priority/stack, optional startup, bounded callbacks/queues/TX ownership, measured RAM/CPU/ADC coexistence and progress under mixed load.
 - [ ] **COM-O03 — Protocol.** Approve exact wire contract before coding: payload layouts/IDs, version/length/flags, framing, integer/sequence bounds and golden vectors; malformed/unsupported packets do not mutate state.
 - [ ] **COM-O04 — Identity & Security.** Provisioning, key storage, unique identity/boot entropy, authenticated ingress, unauthorized/broadcast rejection, trusted manual recovery provenance.
-- [ ] **COM-O05 — Results & Replay.** Challenge/token/session, retry/duplicate/eviction/reconnect/reset/wrap, bounded registry, admission atomicity, rate limit, lost results, stale recovery rejected.
+- [ ] **COM-O05 — Receipt ACK & Replay.** Challenge/token/session, retry/duplicate/eviction/reconnect/reset/wrap, bounded registry, admission atomicity, rate limit, lost receipt ACK, no execution ACK, stale recovery rejected.
 - [ ] **COM-O06 — Catalogue & Subscriptions.** Canonical CRC/version/cache, chunks/loss/mismatch, bounds, independent groups and fresh state/Safety.
 - [ ] **COM-O07 — Connection.** Liveness/timeouts/reconnect, stale/offline accuracy, no auto replay/power change, subscription restoration.
 - [ ] **COM-O08 — Gateway & Integration.** USB/UART COBS/CRC, trusted forwarding, multi-node source identity, simultaneous sources, server/remote offline independence, emergency report dedup.

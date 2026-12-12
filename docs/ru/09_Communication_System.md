@@ -38,11 +38,11 @@ flowchart TD
 
 Лимиты SDK относятся к одному радиоинтерфейсу/peer list, не ко всей экосистеме. Broadcast peer при использовании занимает место общего списка. Для encrypted RX обе стороны добавляют peer с одинаковым LMK. Не использовать default PMK или незашифрованный fallback. Выбор канала 6 предварительный, фактический country/channel/SDK config и Wi-Fi resource cost квалифицируются. Источник лимитов — документация ESP-IDF 5.5.1 ниже.
 
-Радиотопология из шести устройств включает два командных устройства (Universal Remote и Home Server через ESP32 Gateway) и четыре конечных исполнителя. Это роли экосистемы, а не шесть источников команд и не требование заполнить все SDK peer slots. Только два авторизованных командных устройства инициируют обычное сетевое управление; исполнительные peer обмениваются разрешёнными state/telemetry/results и служебными данными, не обычными командами управления. Локальные EC11/VC-02 независимы и равноправны при обычном арбитраже.
+Радиотопология из шести устройств включает два командных устройства (Universal Remote и Home Server через ESP32 Gateway) и четыре конечных исполнителя. Это роли экосистемы, а не шесть источников команд и не требование заполнить все SDK peer slots. Только два авторизованных командных устройства инициируют обычное сетевое управление; исполнительные peer обмениваются разрешёнными state/telemetry/подтверждениями получения и служебными данными, не обычными командами управления. Локальные EC11/VC-02 независимы и равноправны при обычном арбитраже.
 
 ## 2. Ownership и IPC
 
-HC_Communication — седьмая application task; суммарный stack budget 28672 B. Optional, отказ F2 без остановки исправного локального управления. Владеет Wi-Fi/ESP-NOW lifecycle, peer/session state, parser, TX scheduling и подписками. Wi-Fi callbacks только копируют bounded data/metadata или фиксируют результат передачи и уведомляют задачу; без parsing, Control, GPIO, logging или blocking. Проверять return codes, длину, очередь и lifetime callback data. Wi-Fi start до ESP-NOW init, deinit до Wi-Fi stop; callback teardown и in-flight ownership квалифицируются. Следующий TX после завершения предыдущего callback; timeout не разрешает повторное использование неподтверждённого TX context. RX full — reject/drop new с counter, TX telemetry может coalesce; результаты принятых команд и last emergency хранятся независимо от очередей, при освобождении TX доступны для доставки. Не обещать гарантированную немедленную доставку при RF loss. Control FIFO 16 и emergency path остаются независимыми. Bounded service и allocation при init, SDK heap monitored; без сетевых операций внутри Control/Safety.
+HC_Communication — седьмая application task; суммарный stack budget 28672 B. Optional, отказ F2 без остановки исправного локального управления. Владеет Wi-Fi/ESP-NOW lifecycle, peer/session state, parser, TX scheduling и подписками. Wi-Fi callbacks только копируют bounded data/metadata или фиксируют результат передачи и уведомляют задачу; без parsing, Control, GPIO, logging или blocking. Проверять return codes, длину, очередь и lifetime callback data. Wi-Fi start до ESP-NOW init, deinit до Wi-Fi stop; callback teardown и in-flight ownership квалифицируются. Следующий TX после завершения предыдущего callback; timeout не разрешает повторное использование неподтверждённого TX context. RX full — reject/drop new с counter, TX telemetry может coalesce; подтверждения получения команд и last emergency хранятся независимо от очередей, при освобождении TX доступны для доставки. Не обещать гарантированную немедленную доставку при RF loss. Control FIFO 16 и emergency path остаются независимыми. Bounded service и allocation при init, SDK heap monitored; без сетевых операций внутри Control/Safety.
 
 ## 3. Идентификация и общий протокол
 
@@ -72,7 +72,7 @@ Device ID uint64 постоянный, Boot Session ID uint64 новый при 
 | 3 | REQUEST |
 | 4 | RESPONSE |
 | 5 | COMMAND |
-| 6 | COMMAND_RESULT |
+| 6 | COMMAND_ACK |
 | 7 | STATE_UPDATE |
 | 8 | TELEMETRY |
 | 9 | DIAGNOSTICS |
@@ -86,7 +86,7 @@ REQUEST/RESPONSE read-only относительно прикладного со�
 
 Preconfigured trusted peers через контролируемую локальную настройку, без автоматического pairing и Pairing Wizard. PMK и отдельный LMK каждой пары, credentials не логируются/не публикуются, NVS encryption не подразумевается автоматически: физическая защита и provisioning/rotation проверяются. Broadcast не допускает команды, confidential data или авторизацию. READ, CONTROL, MANUAL_RECOVERY, CONFIGURATION — независимые разрешения; CONFIGURATION не разрешает менять Safety/прошивку или открывать pairing без согласованного локального доступа. Gateway доверен только для явно сопоставленных source Device IDs, не произвольных заявленных идентификаторов. Проверяется authenticated peer/ingress binding.
 
-Challenge-response на защищённом unicast подтверждает актуальность сессии: свежий receiver-issued connection token, source/destination identity и boot IDs. Старый token недействителен после reconnect/reset, обычный пакет не создаёт доверенную сессию. Точный handshake и replay tests до реализации. Reconnect в той же boot session не сбрасывает command dedup watermark; новый boot/session не разрешает replay прежних команд. COMMAND содержит Request ID, Operation ID, typed args; monotonic request IDs по source/destination/session, не message sequence. Повтор с тем же Request ID и аргументами возвращает pending/retained result; другой payload с тем же ID — protocol error. Старые IDs после eviction отклоняются; high-water mark хранится в bounded authorized source state до конца соответствующей boot session. Не вытеснять pending и не принимать без записи результата и FIFO slot; atomic reserve/enqueue per [06](06_Command_and_State_Management.md). Переполнение — BUSY. Повтор admission использует исходный ID; неизвестный результат после expiry/reset — запрос состояния, не новая автоматическая команда. MAC ACK не доказывает admission/execution. Admission ACCEPTED, затем terminal Completion; admission reject terminal. Уже принятая команда не отменяется автоматически при reconnect; session identity сохраняется для корреляции результата. Сетевой POWER_TOGGLE запрещён, OTA_START unsupported.
+Challenge-response на защищённом unicast подтверждает актуальность сессии: свежий receiver-issued connection token, source/destination identity и boot IDs. Старый token недействителен после reconnect/reset, обычный пакет не создаёт доверенную сессию. Точный handshake и replay tests до реализации. Reconnect в той же boot session не сбрасывает command dedup watermark; новый boot/session не разрешает replay прежних команд. COMMAND содержит Request ID, Operation ID, typed args; monotonic request IDs по source/destination/session, не message sequence. Повтор с тем же Request ID и аргументами возвращает сохранённый receipt ACK без повторного исполнения; другой payload с тем же ID — protocol error. Старые IDs после eviction отклоняются; high-water mark хранится в bounded authorized source state до конца соответствующей boot session. Резервирование receipt record и FIFO slot атомарно по [06](06_Command_and_State_Management.md). Положительный COMMAND_ACK подтверждает только получение для обработки после валидации и успешного enqueue; немедленный отказ при приёме (например BUSY) не является результатом исполнения. Нет последующего per-command execution ACK, result packet или ACK-of-ACK. Фактическое состояние лампы передаётся обычными STATE_UPDATE, Telemetry, Safety Event или read-only queries; ни receipt ACK, ни MAC ACK не доказывают исполнение. Повтор использует исходный ID; неизвестное получение после expiry/reset требует запроса состояния, не новой автоматической команды. Уже принятая команда не отменяется автоматически при reconnect. Сетевой POWER_TOGGLE запрещён, OTA_START unsupported.
 
 Ручной recovery — новая явная команда POWER_ON с актуальными destination boot ID и Emergency Generation, от доверенного UI с MANUAL_RECOVERY. Automation не может сама заявить ручное действие; Home Server отделяет authenticated interactive path от автоматизации, Gateway сохраняет provenance. Один permission bit не доказывает намерение; протокол доверяет корректности авторизованного UI, точное binding/expiry/one-time authorization — COM-O04/05 и SAF-O04. Локальная Safety единолично авторизует recovery, ни сеть, ни Gateway не снимают latch. Emergency identity: Device ID + Boot Session ID + Generation, revision для обновлений. Неограниченная история не хранится на лампе; server архивирует полученное, reset до передачи может потерять данные.
 
@@ -106,22 +106,22 @@ UNKNOWN grey, SYNCHRONIZING blue, ONLINE green, STALE yellow, OFFLINE red; от�
 | STALE | ≥6000 ms without authenticated application exchange |
 | OFFLINE | ≥12000 ms without authenticated application exchange |
 | Reconnect attempt | 5000 ms |
-| Admission timeout / retries | 250 ms / 2 retries |
-| Pending admission | 1 per logical source–destination pair |
+| Receipt ACK timeout / retries | 250 ms / 2 retries |
+| Pending receipt ACK | 1 per logical source–destination pair |
 | Ordinary command rate | 10/s per source |
-| Command Result Registry | 32 records total |
-| Completed result retention | Up to 30 s, subject to capacity |
+| Command Receipt Registry | 32 records total |
+| Receipt record retention | Up to 30 s, subject to capacity |
 | Operational telemetry | 5000 ms per subscription |
 | Diagnostic groups | 5000 ms per subscription |
 | Detailed profiling | On request |
 | State update | On change / reconnect |
 | Safety event | Immediate scheduling; retained record |
-| Command result | Admission / completion |
+| Command ACK | Receipt only; no execution confirmation |
 | Catalogue | On version change / synchronization |
 
-Подписки ограничены по авторизованному получателю и session, независимо по 11 logical diagnostic groups из главы 06. Telemetry latest wins, события/результаты удерживаются в bounded records; приоритет доставки safety/result перед обычной диагностикой без вытеснения принятых команд. Точный лимит логических server identities/subscriptions, fairness, timeouts TX/handshake и rate limiter qualification — COM-O02/05/06/07. Не добавлять неограниченные структуры. При потере связи доступен локальный контроль.
+Подписки ограничены по авторизованному получателю и session, независимо по 11 logical diagnostic groups из главы 06. Telemetry latest wins, Safety events/receipt ACK удерживаются в bounded records; приоритет доставки safety/receipt ACK перед обычной диагностикой без вытеснения принятых команд. Точный лимит логических server identities/subscriptions, fairness, timeouts TX/handshake и rate limiter qualification — COM-O02/05/06/07. Не добавлять неограниченные структуры. При потере связи доступен локальный контроль.
 
-Суммарная номинальная скорость обычных сетевых команд не более 20/s (2 × 10/s). Сохраняются 32 result records: pending не вытесняются; предпочтительно освобождать завершённые записи с подтверждённым получением, если wire contract предусматривает подтверждение. Определяются детерминированная политика ёмкости/истечения и явный ответ при неизвестном результате; dedup watermark сохраняется независимо от вытеснения. До 30 s — не гарантированный минимум. Если подходящей записи нет, возвращается BUSY; автоматического replay нет. Логические identities и подписки ограничиваются до реализации.
+Суммарная номинальная скорость обычных сетевых команд не более 20/s (2 × 10/s). Не более 32 receipt records для безопасных повторов; сетевые результаты исполнения не хранятся, освобождение ACK record не зависит от завершения команды. Определяются детерминированная политика ёмкости/истечения и ответ при неизвестном получении; dedup watermark сохраняется независимо от вытеснения. До 30 s — не гарантированный минимум. Если подходящей записи нет, возвращается BUSY; автоматического replay нет. Логические identities и подписки ограничиваются до реализации.
 
 ## 7. Gateway и диагностика
 
@@ -139,7 +139,7 @@ Communication group: transport readiness, channel, authorized/online peers, RSSI
 - [ ] **COM-O02 — Communication Task.** Core/priority/stack, optional startup, bounded callbacks/queues/TX ownership, measured RAM/CPU/ADC coexistence и progress under mixed load.
 - [ ] **COM-O03 — Protocol.** До кодирования утвердить exact wire contract: payload layouts/IDs, version/length/flags, framing, integer/sequence bounds и golden vectors; malformed/unsupported packets не меняют состояние.
 - [ ] **COM-O04 — Identity & Security.** Provisioning, key storage, unique identity/boot entropy, authenticated ingress, unauthorized/broadcast rejection, trusted manual recovery provenance.
-- [ ] **COM-O05 — Results & Replay.** Challenge/token/session, retry/duplicate/eviction/reconnect/reset/wrap, bounded registry, admission atomicity, rate limit, lost results, stale recovery rejected.
+- [ ] **COM-O05 — Receipt ACK & Replay.** Challenge/token/session, retry/duplicate/eviction/reconnect/reset/wrap, bounded registry, admission atomicity, rate limit, lost receipt ACK, no execution ACK, stale recovery rejected.
 - [ ] **COM-O06 — Catalogue & Subscriptions.** Canonical CRC/version/cache, chunks/loss/mismatch, bounds, независимые группы и fresh state/Safety.
 - [ ] **COM-O07 — Connection.** Liveness/timeouts/reconnect, stale/offline accuracy, no auto replay/power change, subscription restoration.
 - [ ] **COM-O08 — Gateway & Integration.** USB/UART COBS/CRC, trusted forwarding, multi-node source identity, simultaneous sources, server/remote offline independence, emergency report dedup.
