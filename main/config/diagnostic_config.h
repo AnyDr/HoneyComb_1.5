@@ -64,7 +64,7 @@
 
 /* Isolated one-shot SPI test. Never energizes Gate or /OE. */
 #ifndef HC_DIAG_TEST_BLACK_FRAME_TX
-#define HC_DIAG_TEST_BLACK_FRAME_TX 0
+#define HC_DIAG_TEST_BLACK_FRAME_TX 1
 #endif
 #if HC_DIAG_TEST_BLACK_FRAME_TX
 /* Total software admission/completion window, distinct from DMA timeout. */
