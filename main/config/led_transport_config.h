@@ -31,6 +31,13 @@
 #define HC_LED_SPI_SYMBOL_ONE        0xCU /* 1100 */
 #define HC_LED_RESET_INTERVAL_US     320U
 
+/* Preserve the physical color mapping of V1.0; 0 is an explicit test option. */
+#ifndef HC_LED_SWAP_RG
+#define HC_LED_SWAP_RG 1
+#endif
+_Static_assert(HC_LED_SWAP_RG == 0 || HC_LED_SWAP_RG == 1,
+               "HC_LED_SWAP_RG must be 0 or 1");
+
 /* GRB order; sizes are derived, not independent allocation constants.
  * Reset padding rounds upward to whole zero bytes at the configured clock.
  */

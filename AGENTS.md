@@ -14,7 +14,7 @@
 - Never build without the current milestone's authorization. Never flash or erase hardware without explicit operator authorization; observe architecture backup/isolation prerequisites.
 - Do not commit, tag, add remotes or push without authorization. Preserve effective build metadata for qualified builds.
 - Report all modified files and verification results. Distinguish facts from assumptions; never claim an unperformed build, test or electrical check passed.
-- Stop at the approved milestone boundary. M02.D is approved; M02.E requires separate operator approval after M02.D build/review.
+- Stop at the approved milestone boundary in PROJECT_STATUS. M02.E extended qualification is deferred by the operator; M03.A/B development is approved. Further implementation and every hardware test require their respective authorization.
 
 M02.D implementation boundary:
 - Six application tasks by default. Only HC_Monitor performs functional diagnostics; the other five are foundation placeholders.

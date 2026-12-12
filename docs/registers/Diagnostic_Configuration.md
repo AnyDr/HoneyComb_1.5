@@ -30,6 +30,7 @@ Source: [resource_config.h](../../main/config/resource_config.h), [led_transport
 | HC_LED_SPI_BITS_PER_DATA_BIT | 4 | 4 | Symbol width, fixed profile. |
 | HC_LED_SPI_SYMBOL_ZERO | 0x8 | 0x8 | 1000, MSB first. |
 | HC_LED_SPI_SYMBOL_ONE | 0xC | 0xC | 1100, MSB first. |
+| HC_LED_SWAP_RG | 1 | 0 or 1, explicit | Preserve V1.0 physical color mapping; 0 is a test option, no runtime switch. Encoder applies it without modifying normalized GRB. |
 | HC_LED_RESET_INTERVAL_US | 320 | current profile 320 | Derived 128 zero bytes in current profile; both candidate tests use identical 128 bytes. |
 
 Existing static assertions restrict the current configuration; alternative profile requires reviewed implementation/configuration and actual clock verification. MCU-O07, LED-O02/03/04/05, MCU-O01/02.
