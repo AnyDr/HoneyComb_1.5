@@ -17,6 +17,7 @@
 #include "hc_render_schedule.h"
 #include "current_sensor_config.h"
 #include "temperature_sensor_config.h"
+#include "hc_telemetry_policy.h"
 
 _Static_assert(sizeof(configRUN_TIME_COUNTER_TYPE) == 8U, "Monitor needs 64-bit runtime counters");
 _Static_assert(sizeof(StackType_t) == 1U, "Stack HWM units must be bytes on ESP32");
@@ -192,23 +193,19 @@ static void collect_subsystems(hc_monitor_metrics_t *m)
         m->current = telemetry.current;
         m->temperature = telemetry.temperature;
         m->telemetry_publication_errors = telemetry.publication_errors;
-        const hc_current_measurement_t *current = &telemetry.current.latest_attempt;
-        m->current_valid = current->available && current->valid &&
-            current->started_us >= 0 && current->completed_us >= current->started_us &&
-            now >= current->completed_us;
-        const hc_temperature_measurement_t *temperature = &telemetry.temperature.latest_attempt;
-        m->temperature_valid = temperature->available && temperature->valid &&
-            temperature->sampled_valid && temperature->started_us >= 0 &&
-            temperature->sampled_us >= temperature->started_us &&
-            temperature->completed_us >= temperature->sampled_us && now >= temperature->completed_us;
-        if (m->current_valid) {
-            m->current_age_us = (uint64_t)(now - current->completed_us);
-            m->current_fresh = m->current_age_us < HC_CURRENT_CACHE_MAX_AGE_US;
-        }
-        if (m->temperature_valid) {
-            m->temperature_age_us = (uint64_t)(now - temperature->sampled_us);
-            m->temperature_fresh = m->temperature_age_us < HC_TEMPERATURE_CACHE_MAX_AGE_US;
-        }
+        m->telemetry_input_read_errors = telemetry.input_read_errors;
+        m->telemetry_safety_request_valid = telemetry.safety_request_valid;
+        /* Read-time projection of retained results; no acquisition or renewal. */
+        m->current.quality = hc_current_quality(&telemetry.current, telemetry.release_us, now);
+        m->temperature.quality = hc_temperature_quality(&telemetry.temperature, telemetry.release_us, now);
+        m->current_valid = m->current.quality.valid;
+        m->temperature_valid = m->temperature.quality.valid;
+        m->current_fresh = m->current.quality.fresh;
+        m->temperature_fresh = m->temperature.quality.fresh;
+        if (m->current_valid)
+            m->current_age_us = (uint64_t)(now - telemetry.current.latest_attempt.completed_us);
+        if (m->temperature_valid)
+            m->temperature_age_us = (uint64_t)(now - telemetry.temperature.latest_attempt.sampled_us);
     }
     hc_safety_snapshot_t safety;
     m->safety_valid = hc_snapshots_get_safety(&safety);
@@ -283,6 +280,58 @@ static const char *status_name(hc_subsystem_status_t status)
     }
 }
 
+#endif
+
+#if HC_DIAG_TELEMETRY_ENABLED
+static const char *acquisition_mode_name(hc_acquisition_mode_t mode)
+{
+    switch (mode) {
+    case HC_ACQUISITION_NORMAL: return "NORMAL";
+    case HC_ACQUISITION_ACCELERATED: return "ACCELERATED";
+    case HC_ACQUISITION_RETRY: return "RETRY";
+    case HC_ACQUISITION_DISABLED: return "DISABLED";
+    default: return "UNKNOWN";
+    }
+}
+
+static const char *sensor_health_name(hc_sensor_health_t health)
+{
+    switch (health) {
+    case HC_SENSOR_INITIALIZING: return "INITIALIZING";
+    case HC_SENSOR_NOT_SAMPLED: return "NOT_SAMPLED";
+    case HC_SENSOR_HEALTHY: return "HEALTHY";
+    case HC_SENSOR_ACQUIRING: return "ACQUIRING";
+    case HC_SENSOR_ACQUISITION_FAILED: return "ACQUISITION_FAILED";
+    case HC_SENSOR_STALE: return "STALE";
+    case HC_SENSOR_DISABLED: return "DISABLED";
+    case HC_SENSOR_INVALID_TIMESTAMP: return "INVALID_TIMESTAMP";
+    default: return "UNKNOWN";
+    }
+}
+
+static void report_sensor_quality(const char *channel, hc_sensor_quality_t q,
+                                  hc_acquisition_mode_t mode, bool request_valid,
+                                  bool accelerated)
+{
+    ESP_LOGI(TAG, "TELEMETRY %s Health=%s Requested=%s Mode=%s Fresh=%u Overdue=%u Usable=%u Grace=%u",
+             channel, sensor_health_name(q.health),
+             request_valid ? (accelerated ? "ACCELERATED" : "NORMAL") : "N/A",
+             acquisition_mode_name(mode), (unsigned)q.fresh, (unsigned)q.overdue,
+             (unsigned)q.usable, (unsigned)q.initial_grace);
+}
+
+static void report_current_context(const char *which, const hc_measurement_context_t *c)
+{
+    if (!c->valid) return;
+    ESP_LOGI(TAG, "TELEMETRY Current context %s PowerState=%d ContextRev=%" PRIu64
+             " PowerRev=%" PRIu64 " SettingsRev=%" PRIu64 " Pending=%u",
+             which, (int)c->power_state, c->power_context_revision, c->power_completion_revision,
+             c->settings_revision, (unsigned)c->settings_pending);
+    if (c->presentation_valid)
+        ESP_LOGI(TAG, "TELEMETRY Current confirmed %s Rev=%" PRIu64 " Brightness=%u Effect=%u Parameter=%" PRId32,
+                 which, c->confirmed_settings_revision, (unsigned)c->brightness,
+                 (unsigned)c->effect_id, c->parameter);
+}
 #endif
 
 #if HC_DIAG_SYSTEM_ENABLED
@@ -474,7 +523,17 @@ static void report(const hc_system_snapshot_t *system)
                  status_name(c->status), (unsigned)c->enabled, (unsigned)c->initialized,
                  (unsigned)c->calibration_available, (unsigned)c->acquiring,
                  c->initialization_error, c->calibration_error, m->telemetry_publication_errors);
+        report_sensor_quality("Current", c->quality, c->mode, m->telemetry_safety_request_valid,
+                              c->acceleration_requested);
+        ESP_LOGI(TAG, "TELEMETRY Current PendingRequests=0x%02x Coalesced=%" PRIu32
+                 " InputReadErrors=%" PRIu32, (unsigned)c->pending_requests,
+                 c->coalesced_requests, m->telemetry_input_read_errors);
         if (a->available) {
+            ESP_LOGI(TAG, "TELEMETRY Current context Complete=%u Changed=%u Settled=%s",
+                     (unsigned)a->context_complete, (unsigned)a->context_changed,
+                     a->context_complete ? (a->settled ? "YES" : "NO") : "N/A");
+            report_current_context("start", &a->start_context);
+            report_current_context("end", &a->end_context);
             ESP_LOGI(TAG, "TELEMETRY Current attempt=%" PRIu64 " LastSuccess=%" PRIu64 " Samples=%u valid/%u failed Error=%" PRId32 " Saturated=%u",
                      a->sequence, c->last_success.sequence, (unsigned)a->valid_samples,
                      (unsigned)a->failed_samples, a->error, (unsigned)a->saturated);
@@ -495,6 +554,8 @@ static void report(const hc_system_snapshot_t *system)
         ESP_LOGI(TAG, "TELEMETRY DS18B20 Status=%s Enabled=%u Init=%u Acquiring=%u InitErr=%" PRId32,
                  status_name(c->status), (unsigned)c->enabled, (unsigned)c->initialized,
                  (unsigned)c->acquiring, c->initialization_error);
+        report_sensor_quality("Temperature", c->quality, c->mode,
+                              m->telemetry_safety_request_valid, c->acceleration_requested);
         if (a->available) {
             ESP_LOGI(TAG, "TELEMETRY Temperature attempt=%" PRIu64 " LastSuccess=%" PRIu64 " SensorStatus=%d Error=%" PRId32,
                      a->sequence, c->last_success.sequence, (int)a->sensor_status, a->error);

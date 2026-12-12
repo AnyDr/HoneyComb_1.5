@@ -22,6 +22,8 @@ bool hc_snapshots_get_render_ack(uint64_t *frame_id);
 /* Telemetry owner only; bounded copy, retry publication on contention. */
 bool hc_snapshots_publish_telemetry(const hc_telemetry_snapshot_t *snapshot);
 bool hc_snapshots_get_telemetry(hc_telemetry_snapshot_t *copy);
+/* One bounded copy for the Telemetry owner; neither source is synthesized. */
+bool hc_snapshots_get_telemetry_inputs(hc_control_state_t *control, hc_safety_snapshot_t *safety);
 
 bool hc_snapshots_publish_safety(const hc_safety_snapshot_t *snapshot);
 bool hc_snapshots_get_safety(hc_safety_snapshot_t *copy);

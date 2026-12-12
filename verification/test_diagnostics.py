@@ -51,6 +51,9 @@ int main(void)
     m->telemetry_status = HC_SUBSYSTEM_DEGRADED;
     m->current.enabled = m->current.initialized = m->current.calibration_available = true;
     m->current.status = HC_SUBSYSTEM_READY;
+    m->current.mode = HC_ACQUISITION_NORMAL;
+    m->current.quality = (hc_sensor_quality_t){.health = HC_SENSOR_HEALTHY,
+        .valid = true, .fresh = true, .usable = true};
     m->current.latest_attempt = (hc_current_measurement_t){
         .available = true, .valid = true, .sequence = 1, .current_ua = 1234567,
         .power_uw = 14814804, .valid_samples = 16};
@@ -58,6 +61,9 @@ int main(void)
     m->temperature_valid = m->temperature_fresh = true;
     m->temperature.enabled = m->temperature.initialized = true;
     m->temperature.status = HC_SUBSYSTEM_READY;
+    m->temperature.mode = HC_ACQUISITION_ACCELERATED;
+    m->temperature.quality = (hc_sensor_quality_t){.health = HC_SENSOR_ACQUIRING,
+        .valid = true, .fresh = true, .usable = true};
     m->temperature.latest_attempt = (hc_temperature_measurement_t){
         .available = true, .valid = true, .sampled_valid = true,
         .sequence = 2, .temperature_q4 = -162};
@@ -139,6 +145,9 @@ def check_output(output, mask, details, profiling):
     if mask & (1 << 6):
         assert "I=1234567uA DC=14814804uW" in valid
         assert "I=" not in unavailable
+        assert "Current Health=HEALTHY Requested=N/A Mode=NORMAL Fresh=1 Overdue=0 Usable=1" in valid
+        assert "Temperature Health=ACQUIRING Requested=N/A Mode=ACCELERATED" in valid
+        assert "Current context Complete=0 Changed=0 Settled=N/A" in valid
         assert "T=-10.1250C Q4=-162" in valid
         assert "T=" not in unavailable
     if mask & (1 << 5):

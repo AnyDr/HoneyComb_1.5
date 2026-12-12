@@ -5,10 +5,10 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 
-static int render, control, telemetry, other, mutex, queue;
+static int render, control, telemetry, safety, other, mutex, queue;
 static TaskHandle_t task = &render;
 static bool busy, locked;
-static uint32_t render_notifications, control_notifications;
+static uint32_t render_notifications, control_notifications, safety_notifications;
 static hc_render_state_t mailbox;
 int64_t esp_timer_get_time(void) { return 100; }
 TaskHandle_t xTaskGetCurrentTaskHandle(void) { return task; }
@@ -18,6 +18,7 @@ TaskHandle_t hc_tasks_get_notification_handle(hc_task_id_t id)
     if (id == HC_TASK_RENDER) return &render;
     if (id == HC_TASK_CONTROL) return &control;
     if (id == HC_TASK_TELEMETRY) return &telemetry;
+    if (id == HC_TASK_SAFETY) return &safety;
     return NULL;
 }
 BaseType_t xTaskNotifyIndexed(TaskHandle_t t, UBaseType_t index, uint32_t bits, eNotifyAction action)
@@ -25,6 +26,7 @@ BaseType_t xTaskNotifyIndexed(TaskHandle_t t, UBaseType_t index, uint32_t bits, 
     assert(!locked && index == HC_NOTIFY_INDEX && action == eSetBits);
     if (t == &render) render_notifications |= bits;
     else if (t == &control) control_notifications |= bits;
+    else if (t == &safety) safety_notifications |= bits;
     else assert(false);
     return pdTRUE;
 }
@@ -95,12 +97,20 @@ int main(void)
             .sensor_status = HC_DS18B20_CRC},
         .temperature.last_success = {.available = true, .valid = true, .sequence = 1,
             .temperature_q4 = -162}}, read = {0};
+    hc_control_state_t control_input;
+    hc_safety_snapshot_t safety_input;
     assert(!hc_snapshots_publish_telemetry(&sensor)); /* Render cannot publish Telemetry. */
+    assert(!hc_snapshots_get_telemetry_inputs(&control_input, &safety_input));
     task = &telemetry;
     busy = true;
     assert(!hc_snapshots_publish_telemetry(&sensor) && !hc_snapshots_get_telemetry(&read));
+    assert(!hc_snapshots_get_telemetry_inputs(&control_input, &safety_input) && !safety_notifications);
     busy = false;
-    assert(hc_snapshots_publish_telemetry(&sensor));
+    assert(hc_snapshots_get_telemetry_inputs(&control_input, &safety_input));
+    assert(!control_input.measurement_context.valid && !safety_input.acquisition_request_valid);
+    assert(hc_snapshots_publish_telemetry(&sensor) && safety_notifications == HC_NOTIFY_SAFETY_TELEMETRY);
+    safety_notifications = 0;
+    assert(hc_snapshots_publish_telemetry(&sensor) && !safety_notifications);
     task = &other;
     assert(hc_snapshots_get_telemetry(&read) && read.revision == 1 &&
            read.current.latest_attempt.current_ua == -15200 &&

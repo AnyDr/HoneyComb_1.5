@@ -1,5 +1,6 @@
 #include "hc_current_sensor.h"
 #include "current_sensor_config.h"
+#include "hc_telemetry_policy.h"
 
 #if HC_CURRENT_ENABLED
 #include <stddef.h>
@@ -15,7 +16,23 @@ static adc_oneshot_unit_handle_t s_unit;
 static adc_cali_handle_t s_calibration;
 static hc_current_measurement_t s_work;
 static uint32_t s_sum_mv;
-static int64_t s_due_us, s_calibration_retry_us;
+static int64_t s_due_us, s_calibration_retry_us, s_earliest_start_us, s_settings_due_us;
+static hc_measurement_context_t s_context;
+static bool s_context_observed, s_context_close_pending;
+static uint64_t s_refresh_revision;
+
+static hc_acquisition_mode_t current_mode(const hc_current_channel_t *c)
+{
+    return hc_acquisition_mode(c->enabled, c->initialized,
+        c->latest_attempt.available && !c->latest_attempt.valid, c->acceleration_requested);
+}
+
+static void request(hc_current_channel_t *c, uint8_t flag)
+{
+    if ((c->pending_requests & flag) && c->coalesced_requests != UINT32_MAX)
+        ++c->coalesced_requests;
+    c->pending_requests |= flag;
+}
 
 static int64_t after_us(int64_t now, int64_t interval)
 {
@@ -99,6 +116,7 @@ static void prepare_adc(hc_current_channel_t *channel)
         channel->status = HC_SUBSYSTEM_DEGRADED;
     }
     channel->initialization_error = err;
+    channel->mode = current_mode(channel);
     const int64_t now = esp_timer_get_time();
     s_due_us = channel->initialized ? now : after_us(now, HC_CURRENT_RETRY_INTERVAL_US);
 }
@@ -109,6 +127,9 @@ static void finish_batch(hc_current_channel_t *channel, int64_t completed_us, in
     s_work.completed_us = completed_us;
     s_work.sequence = channel->latest_attempt.sequence + 1U;
     s_work.statistics_valid = s_work.valid_samples != 0U;
+    /* Owner closes the context using a fresh observation after the final ADC read. */
+    s_work.settled = false;
+    s_context_close_pending = true;
     if (s_work.statistics_valid)
         s_work.mean_mv = (int32_t)((s_sum_mv + s_work.valid_samples / 2U) / s_work.valid_samples);
     s_work.valid = s_work.valid_samples == HC_CURRENT_SAMPLE_COUNT &&
@@ -135,6 +156,7 @@ static void finish_batch(hc_current_channel_t *channel, int64_t completed_us, in
     channel->latest_attempt = s_work;
     channel->acquiring = false;
     channel->status = s_work.valid ? HC_SUBSYSTEM_READY : HC_SUBSYSTEM_DEGRADED;
+    channel->mode = current_mode(channel);
     s_due_us = after_us(schedule_from_us, s_work.valid ?
                         HC_CURRENT_NORMAL_INTERVAL_US : HC_CURRENT_RETRY_INTERVAL_US);
 }
@@ -182,6 +204,7 @@ static void take_sample(hc_current_channel_t *channel)
         if (s_work.error == ESP_OK) s_work.error = err;
     }
     s_due_us = after_us(completed >= started ? completed : started, HC_CURRENT_SAMPLE_INTERVAL_US);
+    s_earliest_start_us = s_due_us;
     if (attempts + 1U == HC_CURRENT_SAMPLE_COUNT)
         finish_batch(channel, completed, completed >= started ? completed : started);
 }
@@ -190,7 +213,7 @@ static void take_sample(hc_current_channel_t *channel)
 void hc_current_sensor_init(hc_current_channel_t *channel)
 {
     *channel = (hc_current_channel_t){.enabled = HC_CURRENT_ENABLED != 0,
-        .status = HC_SUBSYSTEM_DISABLED};
+        .status = HC_SUBSYSTEM_DISABLED, .mode = HC_ACQUISITION_DISABLED};
 #if HC_CURRENT_ENABLED
     prepare_adc(channel);
 #endif
@@ -200,18 +223,39 @@ bool hc_current_sensor_service(hc_current_channel_t *channel)
 {
 #if HC_CURRENT_ENABLED
     const int64_t now = esp_timer_get_time();
-    if (now < 0 || now < s_due_us) return false;
+    const hc_acquisition_mode_t mode = current_mode(channel);
+    bool changed = channel->mode != mode;
+    channel->mode = mode;
+    if (now < 0) return changed;
+    int64_t due = s_due_us;
+    const bool settings_due = (channel->pending_requests & HC_CURRENT_REQUEST_SETTINGS) &&
+        now >= s_settings_due_us;
+    if (!channel->acquiring && channel->initialized && channel->latest_attempt.valid &&
+        mode != HC_ACQUISITION_RETRY) {
+        if (mode == HC_ACQUISITION_ACCELERATED)
+            due = after_us(channel->latest_attempt.started_us, HC_CURRENT_FAST_INTERVAL_US);
+        if (settings_due || (channel->pending_requests & (HC_CURRENT_REQUEST_POWER | HC_CURRENT_REQUEST_REFRESH)))
+            due = now;
+        if (due < s_earliest_start_us) due = s_earliest_start_us;
+    }
+    if (now < due) return changed;
     if (!channel->initialized) {
         prepare_adc(channel);
         return true;
     }
-    bool changed = false;
     if (!channel->acquiring) {
         /* No wrap of the native sequence or automatic catch-up batches. */
-        if (channel->latest_attempt.sequence == UINT64_MAX) return false;
+        if (channel->latest_attempt.sequence == UINT64_MAX) return changed;
         if (!channel->calibration_available && now >= s_calibration_retry_us)
             initialize_calibration(channel);
+        s_context_close_pending = false;
         s_work = (hc_current_measurement_t){.calibration_available = channel->calibration_available};
+        if (s_context_observed) {
+            s_work.start_context = s_work.end_context = s_context;
+            s_work.context_complete = true;
+        }
+        channel->pending_requests &= (uint8_t)~(HC_CURRENT_REQUEST_POWER | HC_CURRENT_REQUEST_REFRESH);
+        if (settings_due) channel->pending_requests &= (uint8_t)~HC_CURRENT_REQUEST_SETTINGS;
         s_sum_mv = 0;
         channel->acquiring = true;
         changed = true;
@@ -221,5 +265,81 @@ bool hc_current_sensor_service(hc_current_channel_t *channel)
 #else
     (void)channel;
     return false;
+#endif
+}
+
+bool hc_current_sensor_observe(hc_current_channel_t *channel,
+                               const hc_measurement_context_t *context,
+                               uint64_t refresh_revision)
+{
+#if HC_CURRENT_ENABLED
+    const int64_t now = esp_timer_get_time();
+    if (now < 0) return false;
+    const uint8_t before = channel->pending_requests;
+    const uint32_t coalesced = channel->coalesced_requests;
+    s_context_observed = hc_context_valid(context);
+    if (s_context_observed && s_context.valid &&
+        (context->power_context_revision < s_context.power_context_revision ||
+         context->power_completion_revision < s_context.power_completion_revision ||
+         context->settings_revision < s_context.settings_revision ||
+         context->confirmed_settings_revision < s_context.confirmed_settings_revision))
+        s_context_observed = false;
+    if (s_context_observed) {
+        if (!s_context.valid || context->power_completion_revision != s_context.power_completion_revision)
+            request(channel, HC_CURRENT_REQUEST_POWER);
+        if (context->presentation_valid && (!s_context.presentation_valid ||
+            context->confirmed_settings_revision != s_context.confirmed_settings_revision)) {
+            request(channel, HC_CURRENT_REQUEST_SETTINGS);
+            s_settings_due_us = after_us(now, HC_CURRENT_SETTINGS_DEBOUNCE_US);
+        }
+        s_context = *context;
+    }
+    if (channel->acquiring) {
+        if (!s_context_observed) {
+            s_work.context_complete = false;
+            s_work.end_context.valid = false;
+        } else {
+            if (s_work.start_context.valid && !hc_context_equal(&s_work.start_context, &s_context))
+                s_work.context_changed = true;
+            s_work.end_context = s_context;
+        }
+    }
+    if (refresh_revision > s_refresh_revision) {
+        s_refresh_revision = refresh_revision;
+        const hc_current_measurement_t *a = &channel->latest_attempt;
+        if (!a->available || !a->valid || a->completed_us < 0 || now < a->completed_us ||
+            now - a->completed_us >= HC_CURRENT_CACHE_MAX_AGE_US) {
+            if (channel->acquiring) {
+                if (channel->coalesced_requests != UINT32_MAX) ++channel->coalesced_requests;
+            } else request(channel, HC_CURRENT_REQUEST_REFRESH);
+        }
+    }
+    return before != channel->pending_requests || coalesced != channel->coalesced_requests;
+#else
+    (void)channel; (void)context; (void)refresh_revision;
+    return false;
+#endif
+}
+
+void hc_current_sensor_close_context(hc_current_channel_t *channel)
+{
+#if HC_CURRENT_ENABLED
+    hc_current_measurement_t *a = &channel->latest_attempt;
+    if (!s_context_close_pending || !a->available || channel->acquiring) return;
+    s_context_close_pending = false;
+    if (!s_context_observed) {
+        a->context_complete = false;
+        a->end_context.valid = false;
+    } else {
+        a->end_context = s_context;
+        if (a->start_context.valid && !hc_context_equal(&a->start_context, &s_context))
+            a->context_changed = true;
+    }
+    a->settled = a->context_complete && !a->context_changed &&
+        hc_context_settled(&a->start_context) && hc_context_settled(&a->end_context);
+    if (a->valid && channel->last_success.sequence == a->sequence)
+        channel->last_success = *a;
+#else
+    (void)channel;
 #endif
 }

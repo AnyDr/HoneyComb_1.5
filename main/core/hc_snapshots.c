@@ -186,8 +186,15 @@ bool hc_snapshots_publish_telemetry(const hc_telemetry_snapshot_t *snapshot)
         xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) {
         return false;
     }
+    const bool new_attempt = snapshot->current.latest_attempt.sequence != s_telemetry.current.latest_attempt.sequence ||
+        snapshot->temperature.latest_attempt.sequence != s_telemetry.temperature.latest_attempt.sequence;
     s_telemetry = *snapshot;
     xSemaphoreGive(s_snapshot_mutex);
+    if (new_attempt) {
+        TaskHandle_t safety = hc_tasks_get_notification_handle(HC_TASK_SAFETY);
+        if (safety != NULL)
+            xTaskNotifyIndexed(safety, HC_NOTIFY_INDEX, HC_NOTIFY_SAFETY_TELEMETRY, eSetBits);
+    }
     return true;
 }
 
@@ -198,6 +205,16 @@ bool hc_snapshots_get_telemetry(hc_telemetry_snapshot_t *copy)
         return false;
     }
     *copy = s_telemetry;
+    xSemaphoreGive(s_snapshot_mutex);
+    return true;
+}
+
+bool hc_snapshots_get_telemetry_inputs(hc_control_state_t *control, hc_safety_snapshot_t *safety)
+{
+    if (!control || !safety || !snapshot_owner(HC_TASK_TELEMETRY) || !s_snapshot_mutex ||
+        xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) return false;
+    *control = s_control;
+    *safety = s_safety;
     xSemaphoreGive(s_snapshot_mutex);
     return true;
 }

@@ -54,6 +54,7 @@ typedef enum {
 #define HC_NOTIFY_RENDER_TIMER    (1U << 6)
 #define HC_NOTIFY_RENDER_ACK      (1U << 7)
 #define HC_NOTIFY_CONTROL_RENDER_COMPLETION (1U << 8)
+#define HC_NOTIFY_SAFETY_TELEMETRY (1U << 9)
 
 typedef enum {
     HC_COMMAND_SOURCE_EC11 = 0,
@@ -99,6 +100,44 @@ typedef struct {
     hc_subsystem_status_t transport_status;
 } hc_render_state_t;
 
+/* Control supplies confirmed context, not a reconstruction from Render or GPIO.
+ * Revisions are monotonic within a boot; power_context_revision includes phases. */
+typedef enum {
+    HC_CONTEXT_UNKNOWN = 0, HC_CONTEXT_BOOT, HC_CONTEXT_STANDBY,
+    HC_CONTEXT_STARTING, HC_CONTEXT_ACTIVE, HC_CONTEXT_STOPPING,
+    HC_CONTEXT_EMERGENCY, HC_CONTEXT_FAULT
+} hc_power_context_state_t;
+
+typedef struct {
+    uint64_t power_context_revision, power_completion_revision;
+    uint64_t settings_revision, confirmed_settings_revision;
+    int32_t parameter;
+    uint16_t effect_id;
+    uint8_t brightness;
+    hc_power_context_state_t power_state;
+    bool valid, presentation_valid, settings_pending;
+} hc_measurement_context_t;
+
+typedef enum {
+    HC_ACQUISITION_NORMAL = 0, HC_ACQUISITION_ACCELERATED,
+    HC_ACQUISITION_RETRY, HC_ACQUISITION_DISABLED
+} hc_acquisition_mode_t;
+
+typedef enum {
+    HC_SENSOR_INITIALIZING = 0, HC_SENSOR_NOT_SAMPLED, HC_SENSOR_HEALTHY,
+    HC_SENSOR_ACQUIRING, HC_SENSOR_ACQUISITION_FAILED, HC_SENSOR_STALE,
+    HC_SENSOR_DISABLED, HC_SENSOR_INVALID_TIMESTAMP
+} hc_sensor_health_t;
+
+typedef struct {
+    hc_sensor_health_t health;
+    bool valid, fresh, overdue, usable, initial_grace;
+} hc_sensor_quality_t;
+
+#define HC_CURRENT_REQUEST_POWER    (1U << 0)
+#define HC_CURRENT_REQUEST_SETTINGS (1U << 1)
+#define HC_CURRENT_REQUEST_REFRESH  (1U << 2)
+
 typedef struct {
     uint32_t revision;
     int64_t timestamp_us;
@@ -106,6 +145,8 @@ typedef struct {
     hc_subsystem_status_t control_status;
     hc_subsystem_status_t power_status;
     bool standby;
+    hc_measurement_context_t measurement_context;
+    uint64_t telemetry_refresh_revision; /* Control coalesces explicit refresh requests. */
 } hc_control_state_t;
 
 /* Native completed current batch. Availability, validity and historical
@@ -119,6 +160,8 @@ typedef struct {
     uint16_t valid_samples, failed_samples;
     bool available, valid, raw_valid, voltage_valid, statistics_valid;
     bool calibration_available, saturated, negative, extrapolated;
+    hc_measurement_context_t start_context, end_context;
+    bool context_complete, context_changed, settled;
 } hc_current_measurement_t;
 
 typedef struct {
@@ -126,6 +169,11 @@ typedef struct {
     hc_subsystem_status_t status;
     int32_t initialization_error, calibration_error;
     hc_current_measurement_t latest_attempt, last_success;
+    hc_sensor_quality_t quality;
+    hc_acquisition_mode_t mode;
+    bool acceleration_requested;
+    uint8_t pending_requests;
+    uint32_t coalesced_requests;
 } hc_current_channel_t;
 
 typedef enum {
@@ -156,6 +204,9 @@ typedef struct {
     hc_subsystem_status_t status;
     int32_t initialization_error;
     hc_temperature_measurement_t latest_attempt, last_success;
+    hc_sensor_quality_t quality;
+    hc_acquisition_mode_t mode;
+    bool acceleration_requested;
 } hc_temperature_channel_t;
 
 typedef struct {
@@ -163,7 +214,9 @@ typedef struct {
     int64_t timestamp_us;
     hc_current_channel_t current;
     hc_temperature_channel_t temperature;
-    uint32_t publication_errors;
+    int64_t release_us;
+    bool safety_request_valid;
+    uint32_t publication_errors, input_read_errors;
     hc_subsystem_status_t telemetry_status;
 } hc_telemetry_snapshot_t;
 
@@ -173,6 +226,8 @@ typedef struct {
     bool emergency_latched;
     hc_emergency_reason_t reason;
     hc_subsystem_status_t safety_status;
+    bool acquisition_request_valid;
+    bool current_accelerated, temperature_accelerated;
 } hc_safety_snapshot_t;
 
 typedef enum { HC_FRAME_USER = 0, HC_FRAME_SYSTEM, HC_FRAME_BLACK } hc_frame_kind_t;
@@ -282,7 +337,8 @@ typedef struct {
     bool current_valid, temperature_valid;
     uint64_t current_age_us, temperature_age_us;
     bool current_fresh, temperature_fresh;
-    uint32_t telemetry_publication_errors;
+    bool telemetry_safety_request_valid;
+    uint32_t telemetry_publication_errors, telemetry_input_read_errors;
     hc_current_channel_t current;
     hc_temperature_channel_t temperature;
     hc_emergency_reason_t emergency_reason;

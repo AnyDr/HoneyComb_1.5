@@ -57,6 +57,7 @@ HARNESS = r'''
 #include <string.h>
 #include "hc_temperature_sensor.h"
 #include "temperature_sensor_config.h"
+#include "hc_telemetry_policy.h"
 #include "driver/uart.h"
 
 static int64_t now = 1000, tx_done_at, convert_observed;
@@ -237,6 +238,28 @@ int main(int argc, char **argv)
         cycle_script(actual85); next(&c);
         assert(c.latest_attempt.valid && c.latest_attempt.temperature_q4 == 1360 &&
                c.last_success.sequence == 3U && installs == 1U && attached);
+    } else if (scenario == 5) {
+        hc_sensor_quality_t q = hc_temperature_quality(&c, 0, now);
+        assert(q.initial_grace && !q.valid && !q.overdue);
+        q = hc_temperature_quality(&c, 0, HC_TEMPERATURE_INITIAL_GRACE_US);
+        assert(!q.initial_grace && q.overdue);
+        cycle_script(negative); acquire(&c);
+        const int64_t sampled = c.latest_attempt.sampled_us;
+        assert(now - c.latest_attempt.started_us > HC_TEMPERATURE_FAST_INTERVAL_US);
+        c.acceleration_requested = true;
+        cycle_script(negative); acquire(&c); /* No parallel conversion or catch-up. */
+        assert(c.mode == HC_ACQUISITION_ACCELERATED && c.latest_attempt.sampled_us > sampled);
+        q = hc_temperature_quality(&c, 0, c.latest_attempt.sampled_us + HC_TEMPERATURE_CACHE_MAX_AGE_US);
+        assert(q.valid && !q.fresh && q.overdue && !q.usable);
+        step_count = step_index = 0; reset(0xf0); acquire(&c);
+        assert(c.mode == HC_ACQUISITION_RETRY && c.last_success.sequence == 2);
+        q = hc_temperature_quality(&c, 0, now);
+        assert(!q.valid && !q.usable && q.health == HC_SENSOR_ACQUISITION_FAILED);
+        cycle_script(negative); next(&c);
+        assert(c.mode == HC_ACQUISITION_ACCELERATED && c.latest_attempt.valid);
+        c.acceleration_requested = false;
+        assert(hc_temperature_sensor_service(&c) && !c.acquiring && c.mode == HC_ACQUISITION_NORMAL);
+        assert(!hc_temperature_sensor_service(&c));
     } else {
         if (scenario == 1) reset(0xf0);
         else if (scenario == 2) { reset(0xe0); suppress_rx = true; }
@@ -286,7 +309,7 @@ def main():
         sources = [str(main_dir / "telemetry/hc_ds18b20.c"),
                    str(main_dir / "telemetry/hc_temperature_sensor.c"), str(harness), "-o", str(binary)]
         subprocess.run(command + sources, check=True)
-        for scenario in range(4):
+        for scenario in (0, 1, 2, 3, 5):
             subprocess.run([str(binary), str(scenario)], check=True)
         subprocess.run(command + ["-DHC_TEMPERATURE_ENABLED=0"] + sources, check=True)
         subprocess.run([str(binary), "4"], check=True)

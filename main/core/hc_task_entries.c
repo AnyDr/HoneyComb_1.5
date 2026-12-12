@@ -16,6 +16,7 @@
 #include "task_config.h"
 #include "hc_current_sensor.h"
 #include "hc_temperature_sensor.h"
+#include "hc_telemetry_policy.h"
 #include "esp_timer.h"
 
 static const char *const TAG = "HC_FOUNDATION";
@@ -265,6 +266,37 @@ void hc_task_control_entry(void *parameters)
     }
 }
 
+/* Existing owner snapshots are sampled without waiting; unknown input does
+ * not fabricate context or downgrade a previously requested accelerated mode. */
+static bool telemetry_observe_inputs(hc_telemetry_snapshot_t *s)
+{
+    hc_control_state_t control;
+    hc_safety_snapshot_t safety;
+    const bool copied = hc_snapshots_get_telemetry_inputs(&control, &safety);
+    const int64_t now = esp_timer_get_time();
+    const bool request_valid = copied && safety.acquisition_request_valid &&
+        safety.timestamp_us >= 0 && safety.timestamp_us <= now;
+    bool changed = s->safety_request_valid != request_valid;
+    s->safety_request_valid = request_valid;
+    if (request_valid) {
+        changed |= s->current.acceleration_requested != safety.current_accelerated ||
+                   s->temperature.acceleration_requested != safety.temperature_accelerated;
+        s->current.acceleration_requested = safety.current_accelerated;
+        s->temperature.acceleration_requested = safety.temperature_accelerated;
+    }
+    const bool control_valid = copied && control.valid &&
+        control.timestamp_us >= 0 && control.timestamp_us <= now;
+    if (hc_current_sensor_observe(&s->current,
+            control_valid ? &control.measurement_context : NULL,
+            control_valid ? control.telemetry_refresh_revision : 0U))
+        changed = true;
+    if (!copied && s->input_read_errors != UINT32_MAX) {
+        ++s->input_read_errors;
+        changed = true;
+    }
+    return changed;
+}
+
 void hc_task_telemetry_entry(void *parameters)
 {
     (void)parameters;
@@ -283,15 +315,29 @@ void hc_task_telemetry_entry(void *parameters)
         !hc_bootstrap_mark_operation(HC_TASK_TELEMETRY)) {
         park_aborted(HC_TASK_TELEMETRY);
     }
+    snapshot.release_us = esp_timer_get_time();
     bool dirty = true;
     for (;;) {
+        if (telemetry_observe_inputs(&snapshot)) dirty = true;
+        const uint64_t previous_current = snapshot.current.latest_attempt.sequence;
         if (hc_current_sensor_service(&snapshot.current)) dirty = true;
+        if (snapshot.current.latest_attempt.sequence != previous_current) {
+            /* Capture the end context after, not before, the final ADC conversion. */
+            if (telemetry_observe_inputs(&snapshot)) dirty = true;
+            hc_current_sensor_close_context(&snapshot.current);
+        }
         if (hc_temperature_sensor_service(&snapshot.temperature)) dirty = true;
+        const int64_t now = esp_timer_get_time();
+        const hc_sensor_quality_t cq = hc_current_quality(&snapshot.current, snapshot.release_us, now);
+        const hc_sensor_quality_t tq = hc_temperature_quality(&snapshot.temperature, snapshot.release_us, now);
+        if (!hc_quality_equal(cq, snapshot.current.quality) ||
+            !hc_quality_equal(tq, snapshot.temperature.quality)) dirty = true;
+        snapshot.current.quality = cq;
+        snapshot.temperature.quality = tq;
         if (dirty) {
-            snapshot.timestamp_us = esp_timer_get_time();
-            /* Acquisition readiness only; M04.C/M04.D and Safety remain pending. */
-            snapshot.telemetry_status = snapshot.current.status == HC_SUBSYSTEM_READY &&
-                snapshot.temperature.status == HC_SUBSYSTEM_READY ?
+            snapshot.timestamp_us = now;
+            /* Acquisition availability only; not functional readiness or Safety authorization. */
+            snapshot.telemetry_status = cq.usable && tq.usable ?
                 HC_SUBSYSTEM_READY : HC_SUBSYSTEM_DEGRADED;
             if (snapshot.revision != UINT64_MAX) ++snapshot.revision;
             if (hc_snapshots_publish_telemetry(&snapshot)) dirty = false;

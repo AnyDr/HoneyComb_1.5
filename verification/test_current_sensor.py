@@ -52,6 +52,7 @@ HARNESS = r'''
 #include <stdlib.h>
 #include "hc_current_sensor.h"
 #include "current_sensor_config.h"
+#include "hc_telemetry_policy.h"
 #include "esp_adc/adc_oneshot.h"
 #include "esp_adc/adc_cali_scheme.h"
 #include "esp_timer.h"
@@ -168,6 +169,63 @@ int main(int argc, char **argv)
         no_efuse = false;
         next_batch(&c);
         assert(cal_calls == 1U && c.latest_attempt.valid && c.last_success.sequence == 2U);
+    } else if (scenario == 4) {
+        hc_measurement_context_t ctx = {.valid = true, .power_state = HC_CONTEXT_STANDBY,
+            .power_context_revision = 1, .power_completion_revision = 1};
+        assert(hc_current_sensor_observe(&c, &ctx, 0));
+        batch(&c);
+        assert(!c.latest_attempt.settled); /* Await post-batch observation. */
+        hc_current_sensor_observe(&c, &ctx, 0);
+        hc_current_sensor_close_context(&c);
+        assert(c.latest_attempt.settled && c.last_success.settled);
+        const int64_t first_start = c.latest_attempt.started_us;
+        c.acceleration_requested = true;
+        now = first_start + HC_CURRENT_FAST_INTERVAL_US - 1;
+        assert(hc_current_sensor_service(&c) && c.mode == HC_ACQUISITION_ACCELERATED && !c.acquiring);
+        assert(!hc_current_sensor_service(&c));
+        ++now; batch(&c);
+        ctx.power_context_revision++;
+        hc_current_sensor_observe(&c, &ctx, 0);
+        hc_current_sensor_close_context(&c);
+        assert(c.latest_attempt.context_changed && !c.latest_attempt.settled && c.latest_attempt.valid);
+        c.acceleration_requested = false;
+        now += 20000;
+        assert(hc_current_sensor_service(&c) && c.mode == HC_ACQUISITION_NORMAL && !c.acquiring);
+        ctx.power_state = HC_CONTEXT_ACTIVE; ctx.power_context_revision++;
+        ctx.power_completion_revision++; ctx.presentation_valid = true;
+        ctx.settings_revision = ctx.confirmed_settings_revision = 1;
+        assert(hc_current_sensor_observe(&c, &ctx, 0));
+        batch(&c); /* Power change immediate; settings debounce remains pending. */
+        assert(c.pending_requests == HC_CURRENT_REQUEST_SETTINGS);
+        hc_current_sensor_observe(&c, &ctx, 0); hc_current_sensor_close_context(&c);
+        assert(c.latest_attempt.settled);
+        ctx.settings_revision = ctx.confirmed_settings_revision = 2;
+        assert(hc_current_sensor_observe(&c, &ctx, 0));
+        const int64_t settings_due = now + HC_CURRENT_SETTINGS_DEBOUNCE_US;
+        ctx.settings_revision = ctx.confirmed_settings_revision = 3;
+        now += 100000;
+        assert(hc_current_sensor_observe(&c, &ctx, 0));
+        now = settings_due;
+        assert(!hc_current_sensor_service(&c)); /* Last change restarts debounce. */
+        now = settings_due + 100000;
+        bad_sample = reads + 1U;
+        batch(&c);
+        assert(c.mode == HC_ACQUISITION_RETRY && !c.latest_attempt.valid);
+        c.acceleration_requested = true;
+        assert(hc_current_sensor_observe(&c, &ctx, 1));
+        now = c.latest_attempt.completed_us + HC_CURRENT_RETRY_INTERVAL_US - 1;
+        assert(!hc_current_sensor_service(&c) && c.mode == HC_ACQUISITION_RETRY);
+        ++now; batch(&c);
+        hc_current_sensor_observe(&c, NULL, 1); hc_current_sensor_close_context(&c);
+        assert(c.latest_attempt.valid && !c.latest_attempt.context_complete && !c.latest_attempt.settled);
+        assert(c.mode == HC_ACQUISITION_ACCELERATED && !c.pending_requests);
+        const int64_t done = c.latest_attempt.completed_us;
+        hc_sensor_quality_t q = hc_current_quality(&c, 0, done + HC_CURRENT_CACHE_MAX_AGE_US);
+        assert(q.valid && !q.fresh && q.usable && !q.overdue && q.health == HC_SENSOR_STALE);
+        q = hc_current_quality(&c, 0, done + HC_CURRENT_SAFETY_OVERDUE_US);
+        assert(q.valid && !q.usable && q.overdue);
+        q = hc_current_quality(&c, 0, done - 1);
+        assert(!q.valid && q.health == HC_SENSOR_INVALID_TIMESTAMP);
     } else {
         assert(c.initialized && c.calibration_available && cal_calls == 1U);
         batch(&c);
@@ -228,7 +286,7 @@ def main():
         binary = fixture / "current.exe"
         sources = [str(main_dir / "telemetry/hc_current_sensor.c"), str(harness), "-o", str(binary)]
         subprocess.run(command + sources, check=True)
-        for scenario in range(3):
+        for scenario in (0, 1, 2, 4):
             subprocess.run([str(binary), str(scenario)], check=True)
         subprocess.run(command + ["-DHC_CURRENT_ENABLED=0"] + sources, check=True)
         subprocess.run([str(binary), "3"], check=True)
