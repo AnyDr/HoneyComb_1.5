@@ -177,6 +177,8 @@ Notifications index 0: существующие bits 0 Control command, 1 Contro
 
 ## 9. Диагностика
 
+Опциональная диагностика разработки управляется сгруппированными compile-time переключателями 0/1 в `main/config/diagnostic_config.h`. Отключённый опциональный код форматирования, profiling и тестов исключается препроцессором. Активные диагностические тесты используют существующие задачи-владельцы и драйверы; отдельный CLI, runtime test manager и параллельная диагностическая служба отсутствуют. Взаимоисключающие тесты отклоняются при сборке. Включение теста не разрешает аппаратное испытание; сохраняются конечная длительность, остановка и условия безопасности изолированных тестов. Обязательные рабочие данные, защитный контроль и записи отказов независимы.
+
 Control публикует readiness, power state/phase/age, start blockers, active fault, emergency generation, desired/confirmed settings и revisions, last progress. Gate и /OE — commanded LOW/HIGH/UNKNOWN, не measured. TX Permission, elapsed/last ON/OFF/emergency shutdown durations (ms), transition success/interruption/failure, GPIO/timeouts. Counters по admission и terminal outcomes раздельно, FIFO occupancy/approximate peak, expired/duplicate, result occupancy/delivery errors, last source/result. Min/avg/max, count/validity для admission/queue/processing/total execution/presentation latency (µs); не смешивать elapsed wall time с WCET. Batch/service max, deadline misses, progress age, activation count, published/observed/consumed revisions, snapshot failures/contention, recovery grants/denials/invalidations, audio drops. Нет неограниченной истории.
 
 Обязательная тематическая организация диагностики для HoneyComb и общей экосистемы:

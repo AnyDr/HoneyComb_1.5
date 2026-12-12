@@ -7,6 +7,7 @@
 - Do not invent APIs, behavior, migration source or hardware characteristics. Verify against installed ESP-IDF 5.5.1 and actual source; report architectural uncertainties.
 - Never silently change GPIO assignments, safety parameters or disabled features. Do not implement future milestones prematurely.
 - No creative refactoring, unnecessary abstractions/dependencies, third-party components, Arduino, PlatformIO or C++ application code.
+- Optional diagnostics: centralize implemented 0/1 switches by group in `main/config/diagnostic_config.h`. Disabled optional test/profiling/formatting code is excluded at preprocessing; use existing owner tasks and drivers. No diagnostic CLI, runtime test manager, parallel diagnostic service or additional task. Reject incompatible test flags at compile time. Preserve required operational data, Safety and watchdogs; isolated TX tests need separate hardware authorization and physical isolation.
 - Avoid recurring runtime application heap allocation. Respect single-owner mutable resources and bounded, synchronized communication.
 - M02.A/B provides configuration and inactive GPIO commands only. Mandatory functional subsystems remain unimplemented; no SYSTEM_READY or LED activation.
 - Software GPIO commands do not certify reset/boot or electrical safety. Handle GPIO failures truthfully and attempt both inactive commands independently.
@@ -14,7 +15,7 @@
 - Never build without the current milestone's authorization. Never flash or erase hardware without explicit operator authorization; observe architecture backup/isolation prerequisites.
 - Do not commit, tag, add remotes or push without authorization. Preserve effective build metadata for qualified builds.
 - Report all modified files and verification results. Distinguish facts from assumptions; never claim an unperformed build, test or electrical check passed.
-- Stop at the approved milestone boundary in PROJECT_STATUS. M02.E extended qualification is deferred by the operator; M03.A/B/C, M03.D.1/D.2/D.3 decomposition and the segment 68 geometry correction are approved; current APPLY is M03.D.3 passive diagnostic views only; active-test launch/stop/admission requires separate approval. Further implementation and every hardware test require their respective authorization.
+- Stop at the approved milestone boundary in PROJECT_STATUS. M02.E extended qualification is deferred by the operator; M03.A/B/C, M03.D.1/D.2/D.3 decomposition and the segment 68 geometry correction are approved; current APPLY is M03.D.3 passive diagnostic views only; active tests will use compile-time 0/1 flags only; their finite execution and isolated admission contract require separate approval. Further implementation and every hardware test require their respective authorization.
 
 M02.D implementation boundary:
 - Six application tasks by default. Only HC_Monitor performs functional diagnostics; the other five are foundation placeholders.
@@ -51,7 +52,7 @@ The table describes module responsibilities; unimplemented directories are not k
 | `verification` | Future host tests and verification resources |
 | `docs` | Approved architecture and project status |
 
-A single `main` component is used. Configuration headers are included in `main.c`, so their compile-time checks participate in subsequent builds. HC_Render initializes SPI/DMA during PREPARE. M03.D.1 adds guarded transaction APIs, shared reservation/revoke and retained Render faults. M03.D.2 adds owner-only frame jobs, one-shot scheduler and separate Render diagnostics. M03.D.3 passive views add compile-time UART group selection and central detail/profiling controls; no production TX grant, frame-job producer, active test mode or functional lamp activation. Further patches retain their approved boundaries.
+A single `main` component is used. Configuration headers are included in `main.c`, so their compile-time checks participate in subsequent builds. HC_Render initializes SPI/DMA during PREPARE. M03.D.1 adds guarded transaction APIs, shared reservation/revoke and retained Render faults. M03.D.2 adds owner-only frame jobs, one-shot scheduler and separate Render diagnostics. M03.D.3 passive views add individual compile-time 0/1 UART view selection and centralized optional diagnostic controls; no production TX grant, frame-job producer, active test mode or functional lamp activation. Further patches retain their approved boundaries.
 
 ## Standard build and artifact retention
 

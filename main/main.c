@@ -84,9 +84,14 @@ void app_main(void)
                             gate_preload, gate_config, gate_retain);
     report_inactive_command("/OE", HC_GPIO_LEVEL_SHIFTER_OE, "HIGH",
                             oe_preload, oe_config, oe_retain);
-    ESP_LOGI(TAG, "DIAG Monitor=%d PeriodicLog=%d UARTGroups=0x%03X TaskDetails=%d ReportProfiling=%d; active tests unavailable",
-             HC_SYS_MONITOR_ENABLED, HC_SYS_MONITOR_LOG_ENABLED, (unsigned)HC_DIAG_UART_GROUP_MASK,
+    ESP_LOGI(TAG, "DIAG Monitor=%d PeriodicLog=%d InitMemory=%d TaskDetails=%d ReportProfiling=%d; active tests unavailable",
+             HC_SYS_MONITOR_ENABLED, HC_SYS_MONITOR_LOG_ENABLED, HC_SYS_MONITOR_INIT_MEMORY,
              HC_SYS_MONITOR_TASK_DETAILS, HC_SYS_MONITOR_PROFILING);
+    ESP_LOGI(TAG, "DIAG views System=%d Control=%d Commands=%d Power=%d Presentation=%d Render=%d Telemetry=%d Safety=%d Input=%d Communication=%d IPC=%d",
+             HC_DIAG_SYSTEM_ENABLED, HC_DIAG_CONTROL_ENABLED, HC_DIAG_COMMANDS_ENABLED,
+             HC_DIAG_POWER_ENABLED, HC_DIAG_PRESENTATION_ENABLED, HC_DIAG_RENDER_TRANSPORT_ENABLED,
+             HC_DIAG_TELEMETRY_ENABLED, HC_DIAG_SAFETY_ENABLED, HC_DIAG_INPUT_AUDIO_ENABLED,
+             HC_DIAG_COMMUNICATION_ENABLED, HC_DIAG_IPC_ENABLED);
     ESP_LOGW(TAG, "Functional subsystems not implemented: Control, Safety, Telemetry, "
                   "animation sources/TX grant, Input, ESP-NOW");
     ESP_LOGW(TAG, "LED activation prohibited; SPI/DMA initialized; TX admission locked");

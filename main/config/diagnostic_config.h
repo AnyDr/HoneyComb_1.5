@@ -1,37 +1,85 @@
 #ifndef HC_DIAGNOSTIC_CONFIG_H
 #define HC_DIAGNOSTIC_CONFIG_H
 
-/* Logical UART views, not wire-protocol IDs, acquisition switches or TX
- * permissions. Selecting a view must not change its producer's behavior. */
-#define HC_DIAG_GROUP_SYSTEM           (1U << 0)
-#define HC_DIAG_GROUP_CONTROL          (1U << 1)
-#define HC_DIAG_GROUP_COMMANDS         (1U << 2)
-#define HC_DIAG_GROUP_POWER            (1U << 3)
-#define HC_DIAG_GROUP_PRESENTATION     (1U << 4)
-#define HC_DIAG_GROUP_RENDER_TRANSPORT (1U << 5)
-#define HC_DIAG_GROUP_TELEMETRY        (1U << 6)
-#define HC_DIAG_GROUP_SAFETY           (1U << 7)
-#define HC_DIAG_GROUP_INPUT_AUDIO      (1U << 8)
-#define HC_DIAG_GROUP_COMMUNICATION    (1U << 9)
-#define HC_DIAG_GROUP_IPC              (1U << 10)
-#define HC_DIAG_GROUP_ALL              ((1U << 11) - 1U)
-
-/* Development default: all views. Zero suppresses periodic view formatting
- * only; boot messages, warnings/errors and collection remain independent. */
-#ifndef HC_DIAG_UART_GROUP_MASK
-#define HC_DIAG_UART_GROUP_MASK HC_DIAG_GROUP_ALL
+/* All implemented optional diagnostic switches live here. Edit 0/1, rebuild.
+ * UART views select output only, not owner data, Safety or TX permission.
+ * Operational build: disable optional Monitor/logging/profiling as needed. */
+#ifndef HC_SYS_MONITOR_ENABLED
+#define HC_SYS_MONITOR_ENABLED 1
 #endif
-#define HC_DIAG_UART_GROUP_ENABLED(group) (((HC_DIAG_UART_GROUP_MASK) & (group)) != 0U)
-_Static_assert(((HC_DIAG_UART_GROUP_MASK) & HC_DIAG_GROUP_ALL) == (HC_DIAG_UART_GROUP_MASK),
-               "Unknown diagnostic UART group bit");
-
-/* Existing optional details/profiling, with unchanged defaults. No active
- * diagnostic program or grant is enabled by any of these settings. */
+#ifndef HC_SYS_MONITOR_LOG_ENABLED
+#define HC_SYS_MONITOR_LOG_ENABLED 1
+#endif
+#ifndef HC_SYS_MONITOR_INIT_MEMORY
+#define HC_SYS_MONITOR_INIT_MEMORY 1
+#endif
 #ifndef HC_SYS_MONITOR_TASK_DETAILS
 #define HC_SYS_MONITOR_TASK_DETAILS 0
 #endif
 #ifndef HC_SYS_MONITOR_PROFILING
 #define HC_SYS_MONITOR_PROFILING 0
 #endif
+
+/* Periodic UART thematic groups (development defaults). */
+#ifndef HC_DIAG_SYSTEM_ENABLED
+#define HC_DIAG_SYSTEM_ENABLED 1
+#endif
+#ifndef HC_DIAG_CONTROL_ENABLED
+#define HC_DIAG_CONTROL_ENABLED 1
+#endif
+#ifndef HC_DIAG_COMMANDS_ENABLED
+#define HC_DIAG_COMMANDS_ENABLED 1
+#endif
+#ifndef HC_DIAG_POWER_ENABLED
+#define HC_DIAG_POWER_ENABLED 1
+#endif
+#ifndef HC_DIAG_PRESENTATION_ENABLED
+#define HC_DIAG_PRESENTATION_ENABLED 1
+#endif
+#ifndef HC_DIAG_RENDER_TRANSPORT_ENABLED
+#define HC_DIAG_RENDER_TRANSPORT_ENABLED 1
+#endif
+#ifndef HC_DIAG_TELEMETRY_ENABLED
+#define HC_DIAG_TELEMETRY_ENABLED 1
+#endif
+#ifndef HC_DIAG_SAFETY_ENABLED
+#define HC_DIAG_SAFETY_ENABLED 1
+#endif
+#ifndef HC_DIAG_INPUT_AUDIO_ENABLED
+#define HC_DIAG_INPUT_AUDIO_ENABLED 1
+#endif
+#ifndef HC_DIAG_COMMUNICATION_ENABLED
+#define HC_DIAG_COMMUNICATION_ENABLED 1
+#endif
+#ifndef HC_DIAG_IPC_ENABLED
+#define HC_DIAG_IPC_ENABLED 1
+#endif
+
+#define HC_CHECK_DIAG_BOOL(value) \
+    _Static_assert((value) == 0 || (value) == 1, #value " must be 0 or 1")
+HC_CHECK_DIAG_BOOL(HC_SYS_MONITOR_ENABLED);
+HC_CHECK_DIAG_BOOL(HC_SYS_MONITOR_LOG_ENABLED);
+HC_CHECK_DIAG_BOOL(HC_SYS_MONITOR_INIT_MEMORY);
+HC_CHECK_DIAG_BOOL(HC_SYS_MONITOR_TASK_DETAILS);
+HC_CHECK_DIAG_BOOL(HC_SYS_MONITOR_PROFILING);
+HC_CHECK_DIAG_BOOL(HC_DIAG_SYSTEM_ENABLED);
+HC_CHECK_DIAG_BOOL(HC_DIAG_CONTROL_ENABLED);
+HC_CHECK_DIAG_BOOL(HC_DIAG_COMMANDS_ENABLED);
+HC_CHECK_DIAG_BOOL(HC_DIAG_POWER_ENABLED);
+HC_CHECK_DIAG_BOOL(HC_DIAG_PRESENTATION_ENABLED);
+HC_CHECK_DIAG_BOOL(HC_DIAG_RENDER_TRANSPORT_ENABLED);
+HC_CHECK_DIAG_BOOL(HC_DIAG_TELEMETRY_ENABLED);
+HC_CHECK_DIAG_BOOL(HC_DIAG_SAFETY_ENABLED);
+HC_CHECK_DIAG_BOOL(HC_DIAG_INPUT_AUDIO_ENABLED);
+HC_CHECK_DIAG_BOOL(HC_DIAG_COMMUNICATION_ENABLED);
+HC_CHECK_DIAG_BOOL(HC_DIAG_IPC_ENABLED);
+#undef HC_CHECK_DIAG_BOOL
+
+/* Derived condition, not an operator setting. No empty periodic report. */
+#define HC_DIAG_UART_REPORT_ENABLED (HC_SYS_MONITOR_LOG_ENABLED && ( \
+    HC_DIAG_SYSTEM_ENABLED || HC_DIAG_CONTROL_ENABLED || HC_DIAG_COMMANDS_ENABLED || \
+    HC_DIAG_POWER_ENABLED || HC_DIAG_PRESENTATION_ENABLED || HC_DIAG_RENDER_TRANSPORT_ENABLED || \
+    HC_DIAG_TELEMETRY_ENABLED || HC_DIAG_SAFETY_ENABLED || HC_DIAG_INPUT_AUDIO_ENABLED || \
+    HC_DIAG_COMMUNICATION_ENABLED || HC_DIAG_IPC_ENABLED))
 
 #endif

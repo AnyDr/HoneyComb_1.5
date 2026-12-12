@@ -177,6 +177,8 @@ Recovery commit follows chapter 05; no grant clears the latch before coordinated
 
 ## 9. Diagnostics
 
+Optional development diagnostics are controlled by grouped 0/1 compile-time switches in `main/config/diagnostic_config.h`. Disabled optional formatting, profiling and test code is excluded by preprocessing. Active diagnostic tests use existing owner tasks and drivers; no separate CLI, runtime test manager or parallel diagnostic service. Mutually exclusive tests are rejected at compile time. An enabled test does not authorize hardware operation; isolated tests retain their finite execution, stop and safety conditions. Required operational data, protective supervision and fault records remain independent.
+
 Control publishes readiness, power state/phase/age, start blockers, active fault, emergency generation, desired/confirmed settings and revisions, last progress. Gate and /OE commanded LOW/HIGH/UNKNOWN, not measured. TX Permission, elapsed/last ON/OFF/emergency shutdown durations (ms), transition successes/interruptions/failures, GPIO/timeouts. Separate admission and terminal outcome counters, FIFO occupancy/approximate peak, expired/duplicate, result occupancy/delivery errors, last source/result. Min/avg/max, count/validity for admission/queue/processing/total execution/presentation latency (µs); do not confuse elapsed wall time with WCET. Batch/service max, deadline misses, progress age, activation count, published/observed/consumed revisions, snapshot failures/contention, recovery grants/denials/invalidations, audio drops. No unbounded history.
 
 Mandatory thematic diagnostics for HoneyComb and the shared device ecosystem:

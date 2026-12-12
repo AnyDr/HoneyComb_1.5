@@ -252,7 +252,10 @@ static void report_stack_transitions(const hc_monitor_metrics_t *m)
     }
 }
 
-#if HC_SYS_MONITOR_LOG_ENABLED
+#if HC_DIAG_UART_REPORT_ENABLED
+#if HC_DIAG_CONTROL_ENABLED || HC_DIAG_POWER_ENABLED || HC_DIAG_RENDER_TRANSPORT_ENABLED || \
+    HC_DIAG_TELEMETRY_ENABLED || HC_DIAG_SAFETY_ENABLED || HC_DIAG_COMMUNICATION_ENABLED || \
+    (HC_DIAG_SYSTEM_ENABLED && HC_SYS_MONITOR_TASK_DETAILS)
 static const char *status_name(hc_subsystem_status_t status)
 {
     switch (status) {
@@ -268,6 +271,9 @@ static const char *status_name(hc_subsystem_status_t status)
     }
 }
 
+#endif
+
+#if HC_DIAG_SYSTEM_ENABLED
 static void format_cpu(char text[12], const hc_monitor_cpu_t *cpu)
 {
     if (cpu->valid) (void)snprintf(text, 12, "%u.%u%%",
@@ -275,6 +281,9 @@ static void format_cpu(char text[12], const hc_monitor_cpu_t *cpu)
     else (void)snprintf(text, 12, "N/A");
 }
 
+#endif
+
+#if HC_DIAG_RENDER_TRANSPORT_ENABLED
 static void format_timing(char text[64], const hc_render_timing_t *timing)
 {
     if (!timing->count) (void)snprintf(text, 64, "N/A");
@@ -282,12 +291,18 @@ static void format_timing(char text[64], const hc_render_timing_t *timing)
         timing->sum_us / timing->count, timing->min_us, timing->max_us);
 }
 
+#endif
+
+#if HC_DIAG_PRESENTATION_ENABLED
 static void format_revision(char text[24], bool valid, uint64_t revision)
 {
     if (valid) (void)snprintf(text, 24, "%" PRIu64, revision);
     else (void)snprintf(text, 24, "N/A");
 }
 
+#endif
+
+#if HC_DIAG_RENDER_TRANSPORT_ENABLED
 static void report_render(const hc_monitor_metrics_t *m)
 {
     if (!m->render_metrics_valid) {
@@ -327,6 +342,9 @@ static void report_render(const hc_monitor_metrics_t *m)
             r->first_fault, r->first_error, r->first_fault_us, r->last_fault, r->last_error, r->last_fault_us);
 }
 
+#endif
+
+#if HC_DIAG_PRESENTATION_ENABLED
 static void report_presentation(const hc_monitor_metrics_t *m)
 {
     if (!m->render_metrics_valid) {
@@ -343,6 +361,9 @@ static void report_presentation(const hc_monitor_metrics_t *m)
         req, prep, sub, done, (unsigned)r->mandatory_completion.valid);
 }
 
+#endif
+
+#if HC_DIAG_SYSTEM_ENABLED
 static void report_system(const hc_monitor_metrics_t *m)
 {
     char cpu0[12], cpu1[12], stack[HC_TASK_COUNT][12];
@@ -386,6 +407,9 @@ static void report_system(const hc_monitor_metrics_t *m)
 #endif
 }
 
+#endif
+
+#if HC_DIAG_COMMANDS_ENABLED
 static void report_commands(const hc_monitor_metrics_t *m)
 {
     if (m->commands_valid) {
@@ -396,52 +420,60 @@ static void report_commands(const hc_monitor_metrics_t *m)
     } else ESP_LOGI(TAG, "CMD N/A");
 }
 
+#endif
+
 static void report(const hc_system_snapshot_t *system)
 {
     const hc_monitor_metrics_t *m = &system->monitor;
     /* These switches select output only. Collection, owner snapshots,
-     * emergency notifications and retained faults do not consult the mask. */
-    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_SYSTEM)) report_system(m);
-    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_CONTROL)) {
-        ESP_LOGI(TAG, "CONTROL Status=%s",
-                 m->control_valid ? status_name(m->control_status) : "N/A");
-    }
-    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_COMMANDS)) report_commands(m);
-    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_POWER)) {
-        ESP_LOGI(TAG, "POWER Status=%s Standby=%s InactiveCommandsAccepted=%s LEDActivationAllowed=%s | FOUNDATION_ONLY",
-                 m->control_valid ? status_name(m->power_status) : "N/A",
-                 m->control_valid ? (m->standby ? "YES" : "NO") : "N/A",
-                 system->gpio_inactive_commands_confirmed ? "YES" : "NO",
-                 system->led_activation_allowed ? "YES" : "NO");
-    }
-    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_PRESENTATION)) report_presentation(m);
-    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_RENDER_TRANSPORT)) {
-        ESP_LOGI(TAG, "RENDER Animation=%s", m->render_valid ? status_name(m->renderer_status) : "N/A");
-        report_render(m);
-    }
-    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_TELEMETRY)) {
-        ESP_LOGI(TAG, "TELEMETRY Status=%s Current=%s Temp=%s",
-                 m->telemetry_valid ? status_name(m->telemetry_status) : "N/A",
-                 m->current_valid ? "VALID" : "N/A", m->temperature_valid ? "VALID" : "N/A");
-    }
-    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_SAFETY)) {
-        ESP_LOGI(TAG, "SAFETY Status=%s Latch=%s",
-                 m->safety_valid ? status_name(m->safety_status) : "N/A",
-                 m->emergency_valid ? (m->emergency_latched ? "SET" : "CLEAR") : "N/A");
-    }
-    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_INPUT_AUDIO)) {
-        const hc_monitor_task_t *input = &m->tasks[HC_TASK_INPUT];
-        ESP_LOGI(TAG, "INPUT TaskOperational=%s EC11/VC-02/Buzzer=N/A",
-                 input->registry_valid ? (input->operational ? "YES" : "NO") : "N/A");
-    }
-    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_COMMUNICATION)) {
-        ESP_LOGI(TAG, "COMM ESP-NOW=%s Metrics=%s", status_name(m->communication_status),
-                 m->communication_metrics_valid ? "VALID" : "N/A");
-    }
-    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_IPC)) {
-        ESP_LOGI(TAG, "IPC RenderMailbox=%s RenderSnapshot=%s",
-                 m->render_valid ? "VALID" : "N/A", m->render_metrics_valid ? "VALID" : "N/A");
-    }
+     * emergency notifications and retained faults do not consult these switches. */
+#if HC_DIAG_SYSTEM_ENABLED
+    report_system(m);
+#endif
+#if HC_DIAG_CONTROL_ENABLED
+    ESP_LOGI(TAG, "CONTROL Status=%s",
+             m->control_valid ? status_name(m->control_status) : "N/A");
+#endif
+#if HC_DIAG_COMMANDS_ENABLED
+    report_commands(m);
+#endif
+#if HC_DIAG_POWER_ENABLED
+    ESP_LOGI(TAG, "POWER Status=%s Standby=%s InactiveCommandsAccepted=%s LEDActivationAllowed=%s | FOUNDATION_ONLY",
+             m->control_valid ? status_name(m->power_status) : "N/A",
+             m->control_valid ? (m->standby ? "YES" : "NO") : "N/A",
+             system->gpio_inactive_commands_confirmed ? "YES" : "NO",
+             system->led_activation_allowed ? "YES" : "NO");
+#endif
+#if HC_DIAG_PRESENTATION_ENABLED
+    report_presentation(m);
+#endif
+#if HC_DIAG_RENDER_TRANSPORT_ENABLED
+    ESP_LOGI(TAG, "RENDER Animation=%s", m->render_valid ? status_name(m->renderer_status) : "N/A");
+    report_render(m);
+#endif
+#if HC_DIAG_TELEMETRY_ENABLED
+    ESP_LOGI(TAG, "TELEMETRY Status=%s Current=%s Temp=%s",
+             m->telemetry_valid ? status_name(m->telemetry_status) : "N/A",
+             m->current_valid ? "VALID" : "N/A", m->temperature_valid ? "VALID" : "N/A");
+#endif
+#if HC_DIAG_SAFETY_ENABLED
+    ESP_LOGI(TAG, "SAFETY Status=%s Latch=%s",
+             m->safety_valid ? status_name(m->safety_status) : "N/A",
+             m->emergency_valid ? (m->emergency_latched ? "SET" : "CLEAR") : "N/A");
+#endif
+#if HC_DIAG_INPUT_AUDIO_ENABLED
+    const hc_monitor_task_t *input = &m->tasks[HC_TASK_INPUT];
+    ESP_LOGI(TAG, "INPUT TaskOperational=%s EC11/VC-02/Buzzer=N/A",
+             input->registry_valid ? (input->operational ? "YES" : "NO") : "N/A");
+#endif
+#if HC_DIAG_COMMUNICATION_ENABLED
+    ESP_LOGI(TAG, "COMM ESP-NOW=%s Metrics=%s", status_name(m->communication_status),
+             m->communication_metrics_valid ? "VALID" : "N/A");
+#endif
+#if HC_DIAG_IPC_ENABLED
+    ESP_LOGI(TAG, "IPC RenderMailbox=%s RenderSnapshot=%s",
+             m->render_valid ? "VALID" : "N/A", m->render_metrics_valid ? "VALID" : "N/A");
+#endif
 }
 #endif
 
@@ -466,7 +498,7 @@ void hc_system_monitor_run(void)
     bool loaded = false, announced = false, error_logged = false;
     uint64_t sample_count = 0, missed = 0, errors = 0, previous_start = 0, max_collect = 0;
     uint64_t next_due = (uint64_t)esp_timer_get_time();
-#if HC_SYS_MONITOR_LOG_ENABLED && HC_SYS_MONITOR_PROFILING
+#if HC_DIAG_UART_REPORT_ENABLED && HC_SYS_MONITOR_PROFILING
     uint64_t previous_report = 0, max_report = 0;
     bool previous_report_valid = false;
 #endif
@@ -499,7 +531,7 @@ void hc_system_monitor_run(void)
             if (m->tasks[HC_TASK_MONITOR].operational) {
                 m->tasks[HC_TASK_MONITOR].subsystem_status = HC_SUBSYSTEM_READY;
             }
-#if HC_SYS_MONITOR_LOG_ENABLED && HC_SYS_MONITOR_PROFILING
+#if HC_DIAG_UART_REPORT_ENABLED && HC_SYS_MONITOR_PROFILING
             m->previous_report_valid = previous_report_valid;
             m->previous_report_us = previous_report;
             m->max_report_us = max_report;
@@ -519,7 +551,7 @@ void hc_system_monitor_run(void)
                     else ESP_LOGE(TAG, "System Monitor registry READY update FAILED");
                 }
                 report_stack_transitions(m);
-#if HC_SYS_MONITOR_LOG_ENABLED
+#if HC_DIAG_UART_REPORT_ENABLED
 #if HC_SYS_MONITOR_PROFILING
                 const uint64_t report_start = (uint64_t)esp_timer_get_time();
 #endif

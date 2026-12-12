@@ -22,6 +22,7 @@ HARNESS = r'''
 #include "hc_tasks.h"
 #include "hc_render_schedule.h"
 #include "esp_log.h"
+#if HC_DIAG_UART_REPORT_ENABLED
 static const char *const TAG = "HC_MON";
 void mock_log(const char *tag, const char *fmt, ...)
 {
@@ -32,6 +33,7 @@ void mock_log(const char *tag, const char *fmt, ...)
     va_end(args);
     putchar('\n');
 }
+#endif
 const hc_task_config_t *hc_tasks_get_config(hc_task_id_t id)
 {
     (void)id;
@@ -64,15 +66,22 @@ int main(void)
     unsigned char before[sizeof s];
     memcpy(before, &s, sizeof s);
     puts("VALID");
+    #if HC_DIAG_UART_REPORT_ENABLED
     report(&s);
+#endif
     assert(memcmp(before, &s, sizeof s) == 0);
     memset(&s, 0, sizeof s);
     memcpy(before, &s, sizeof s);
     puts("UNAVAILABLE");
+    #if HC_DIAG_UART_REPORT_ENABLED
     report(&s);
+#endif
     assert(memcmp(before, &s, sizeof s) == 0);
 }
 '''
+
+GROUP_FLAGS = ['HC_DIAG_SYSTEM_ENABLED', 'HC_DIAG_CONTROL_ENABLED', 'HC_DIAG_COMMANDS_ENABLED', 'HC_DIAG_POWER_ENABLED', 'HC_DIAG_PRESENTATION_ENABLED', 'HC_DIAG_RENDER_TRANSPORT_ENABLED', 'HC_DIAG_TELEMETRY_ENABLED', 'HC_DIAG_SAFETY_ENABLED', 'HC_DIAG_INPUT_AUDIO_ENABLED', 'HC_DIAG_COMMUNICATION_ENABLED', 'HC_DIAG_IPC_ENABLED']
+MASTER_FLAGS = ['HC_SYS_MONITOR_ENABLED', 'HC_SYS_MONITOR_LOG_ENABLED', 'HC_SYS_MONITOR_INIT_MEMORY', 'HC_SYS_MONITOR_TASK_DETAILS', 'HC_SYS_MONITOR_PROFILING']
 
 PREFIXES = (
     ("Uptime=", "HEAP ", "STACK ", "MON ", "TASK ", "PROFILE "),
@@ -125,7 +134,7 @@ def main():
     root = Path(__file__).resolve().parents[1]
     main_dir = root / "main"
     source = (main_dir / "diagnostics/hc_system_monitor.c").read_text(encoding="utf-8")
-    start = source.index("#if HC_SYS_MONITOR_LOG_ENABLED\nstatic const char *status_name")
+    start = source.index("#if HC_DIAG_UART_REPORT_ENABLED\n#if HC_DIAG_CONTROL_ENABLED")
     end = source.index("/* Absolute monotonic deadlines", start)
     with tempfile.TemporaryDirectory() as directory:
         fixture = Path(directory)
@@ -137,24 +146,25 @@ def main():
         harness = fixture / "report_test.c"
         harness.write_text(HARNESS, encoding="utf-8")
         binary = fixture / "report.exe"
-        command = [args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
+        command = [args.cc, "-std=c11", "-O0", "-Wall", "-Wextra", "-Werror"]
         for path in (fixture, main_dir / "config", main_dir / "core", main_dir / "render"):
             command.extend(["-I", str(path)])
         command += [str(harness), "-o", str(binary)]
         configs = [(None, 0, 0), (0, 0, 0)] + [(1 << bit, 0, 0) for bit in range(11)]
         configs += [(0xA1, 0, 0), (0x7FF, 1, 1), (0, 1, 1)]
         for mask, details, profiling in configs:
-            flags = [] if mask is None else [f"-DHC_DIAG_UART_GROUP_MASK={mask}U"]
+            flags = [] if mask is None else [f"-D{name}={(mask >> bit) & 1}"
+                for bit, name in enumerate(GROUP_FLAGS)]
             flags += [f"-DHC_SYS_MONITOR_TASK_DETAILS={details}", f"-DHC_SYS_MONITOR_PROFILING={profiling}"]
             subprocess.run(command + flags, check=True)
             check_output(subprocess.check_output([str(binary)], text=True),
                          0x7FF if mask is None else mask, details, profiling)
-        for invalid in ("HC_DIAG_UART_GROUP_MASK=2048U", "HC_DIAG_UART_GROUP_MASK=-1",
-                        "HC_DIAG_UART_GROUP_MASK=(1ULL<<32)", "HC_SYS_MONITOR_TASK_DETAILS=2",
-                        "HC_SYS_MONITOR_PROFILING=2"):
+        subprocess.run(command + ["-DHC_SYS_MONITOR_LOG_ENABLED=0"], check=True)
+        check_output(subprocess.check_output([str(binary)], text=True), 0, 0, 0)
+        for invalid in [name + "=2" for name in GROUP_FLAGS + MASTER_FLAGS]:
             result = subprocess.run(command + ["-D" + invalid], capture_output=True, text=True)
             assert result.returncode != 0 and "static assertion failed" in result.stderr, invalid
-        print("PASS: 16 UART configurations, 32 valid/unavailable reports, 5 invalid configurations rejected")
+        print("PASS: 17 UART configurations, 34 valid/unavailable reports, 16 invalid configurations rejected")
 
 
 if __name__ == "__main__":
