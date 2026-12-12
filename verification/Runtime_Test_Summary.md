@@ -1,8 +1,8 @@
 # HoneyComb V1.5 — Runtime Test Summary
 
-Repository: `AnyDr/HoneyComb_1.5` · Documentation checkpoint: `554c345021c3fb0a7747cdaa64e954d9ee4d444c` · Evidence through Static Dirty-only (12 December 2026).
+Repository: `AnyDr/HoneyComb_1.5` · Source checkpoint: `744b489674a2eeee2634b5e462793fced628510b` · Evidence through Dynamic Double Buffer (12 December 2026).
 
-Scope: compact working summary of the nine supplied ESP32 runtime logs. Existing accepted results are retained; this is not a new qualification run. Verification Matrix remains the authoritative project evidence register. Append later tests to the same tables, without repeating accepted tests.
+Scope: compact working summary of the ten supplied ESP32 runtime logs. Existing accepted results are retained; this is not a new qualification run. Verification Matrix remains the authoritative project evidence register. Append later tests to the same tables, without repeating accepted tests.
 
 ## 1. Runtime results
 
@@ -17,10 +17,11 @@ Scope: compact working summary of the nine supplied ESP32 runtime logs. Existing
 | M03.D.3 black ON | `97c7ddce1` | 60 | 13 | PASS (scope only) | One matching DMA result; TX locked |
 | M03.D.3 static OFF | `947ddeddb` | 50 | 11 | PASS (scope only) | All active tests OFF; no TX |
 | M03.D.3 static ON | `1ae36b3e3` | 45 | 10 | PASS (scope only) | 3 matching results; 3 duplicate rejections; TX locked |
+| M03.D.3 dynamic ON | `7deab7fce` | 530 | 107 | PASS (scope only) | 1800 matching returns at 30 FPS; TX locked |
 
 ## 2. Resources & stability
 
-Final recorded Monitor sample; heap fields are free/minimum/largest in bytes, CPU values are final interval estimates (not peak active load). DMA heap overlaps internal heap; do not sum them. Stack HWM is historical remaining bytes. All nine logs show constant heap fields from 15 s onwards, consecutive Monitor samples, zero missed/publication errors and no logged error-level events or repeated application boot.
+Final recorded Monitor sample; heap fields are free/minimum/largest in bytes, CPU values are final interval estimates (not peak active load). DMA heap overlaps internal heap; do not sum them. Stack HWM is historical remaining bytes. All ten logs show constant heap fields from 15 s onwards, consecutive Monitor samples, zero missed/publication errors and no logged error-level events or repeated application boot.
 
 | Test | CPU0/1 (%) | Internal/DMA heap (B) | Stack HWM S/C/T/I/M/R (B) | Monitor collect max (µs) |
 |---|---:|---:|---|---:|
@@ -33,6 +34,7 @@ Final recorded Monitor sample; heap fields are free/minimum/largest in bytes, CP
 | M03.D.3 black ON | 3.1/0.1 | 241604/237116/110592 | 2412/1604/3452/2420/1828/4028 | 11522 |
 | M03.D.3 static OFF | 3.0/0.1 | 241620/237132/110592 | 2412/3444/3452/2420/1828/4028 | 1625 |
 | M03.D.3 static ON | 3.1/0.1 | 241596/237108/110592 | 2404/1596/3444/2428/1836/4020 | 11507 |
+| M03.D.3 dynamic ON | 3.1/0.1 | 241604/237116/110592 | 2412/2196/3452/2420/1732/4028 | 1464 |
 
 S/C/T/I/M/R = Safety / Control / Telemetry / Input / Monitor / Render. Headless active Core 1 load: 3.7% and 3.5% in the first two 5 s intervals. Extended M03.C idle crossed 2^32 µs without visible runtime counter artifacts.
 
@@ -51,18 +53,20 @@ Counters from final valid Render Snapshot. P/S/C/R = prepared/submitted/complete
 | M03.D.3 black ON | 1/1/1/1 | 0/0 | 2/0/0/0 | 1 | 0/0/0/0 | LOCKED |
 | M03.D.3 static OFF | 0/0/0/0 | 0/0 | 2/0/0/0 | 0 | 0/0/0/0 | LOCKED |
 | M03.D.3 static ON | 3/3/3/3 | 0/0 | 2/0/0/0 | 1 | 0/0/0/0 | LOCKED |
+| M03.D.3 dynamic ON | 1801/1800/1800/1800 | 0/1 | 2/0/0/0 | 1 | 0/0/0/0 | LOCKED |
 
 | Active test | Generate avg/min/max (µs) | Encode avg/min/max (µs) | TX avg/min/max (µs) | Completion interval avg/min/max (µs) | Submission lateness avg/min/max (µs) |
 |---|---:|---:|---:|---:|---:|
 | M03.D.3 headless | 151/150/159 | 931/929/1012 | N/A | N/A | N/A |
 | M03.D.3 black ON | 22/22/22 | 954/954/954 | 27018/27018/27018 | N/A | 1222/1222/1222 |
 | M03.D.3 static ON | 102/10/275 | 944/934/953 | 27009/27002/27025 | 999688/999661/999715 | 1150/989/1274 |
+| M03.D.3 dynamic ON | 123/123/148 | 930/929/1012 | 26996/26993/27022 | 33332/31784/33342 | 57/56/1469 |
 
-M03.C onward: SPI2 GPIO19, requested 3,200,000 Hz, driver reported 3200 kHz, max transfer 12,276 B, 2 × 10,784 B DMA buffers. Profile A theoretical transfer: 26,960 µs; measured Static Dirty-only mean 27,009 µs (+49 µs, +0.18%). The difference includes software/driver handling. Headless 30 FPS is RAM-only, not completed TX FPS.
+M03.C onward: SPI2 GPIO19, requested 3,200,000 Hz, driver reported 3200 kHz, max transfer 12,276 B, 2 × 10,784 B DMA buffers. Profile A theoretical transfer: 26,960 µs; measured Static Dirty-only mean 27,009 µs (+49 µs, +0.18%). The difference includes software/driver handling. Headless 30 FPS is RAM-only, not completed TX FPS. Dynamic Double Buffer: active CPU0/1 3.3–4.0%/4.1–4.3%, sustained 30.000 completion FPS (first measured interval 30.010), one unsent READY frame discarded at stop, 470 s post-stop idle. Dynamic ON Build image 276573 B, Flash Code 134606 B, Flash Data 62204 B, IRAM 68595 B, DRAM 21896 B, RTC SLOW 56 B. Single-buffer target comparison not required by owner.
 
 ## 4. Evidence index
 
-All nine original SHA256 values recalculated and matched to the supplied SHA256SUMS.txt. ELF values above are boot-log prefixes, not independently hashed ELF binaries.
+All nine original SHA256 values recalculated and matched to the supplied SHA256SUMS.txt. The tenth log SHA256 is calculated from the supplied original text. ELF values above are boot-log prefixes, not independently hashed ELF binaries.
 
 | Test | Source log | SHA256 |
 |---|---|---|
@@ -75,10 +79,11 @@ All nine original SHA256 values recalculated and matched to the supplied SHA256S
 | M03.D.3 black ON | `M03-D3_black_active.txt` | `44d8c6ddd8a26bfe8152ce69128f62dfa6b82c490f5661e74fd14667990bfd5d` |
 | M03.D.3 static OFF | `M03-D3_static_baseline.txt` | `74e4b22685b5891b2d0d1049637028659f111e12d77a8e632604e8ba82c7b5df` |
 | M03.D.3 static ON | `M03-D3_static_active.txt` | `5f77593e1a02e021aad68b7e250ce4ce9f9fdceb44313fb96b456df0d4e917d4` |
+| M03.D.3 dynamic ON | `Pasted text(20261212-215353).txt` | `a3bc2a3a54af3ff0ed59ef19a807ede75a601472d0d5c8f940db2397d6d7e33f` |
 
 ## 5. Boundaries & continuation
 
 - Logs contain the known BOYA generic Flash driver warning and foundation-only subsystem warnings. No error-level events were observed; warnings remain distinct from test failures.
 - Physical isolation, backup, electrical waveform, optical output, full-load safety and functional Safety/Telemetry are not demonstrated by these logs.
 - Matching ELF/BIN/MAP, effective sdkconfig, exact local Git HEAD and physical verification records are absent from this archive. Host/build-only evidence remains in Verification Matrix; it is not reconstructed from runtime logs.
-- Next: Dynamic 30 FPS Double Buffer, approximately 60 s using existing diagnostics; assess sustained FPS, DMA ownership, memory stability, transport errors, hangs/resets. Separate authorization and physical isolation remain required. No result yet. Subsequent targeted tests remain subject to project scope and risk.
+- Dynamic Double Buffer nominal runtime accepted. Next: review remaining revoke/timeout/quarantine scope and existing host evidence, then isolated waveform/profile and logging checks. No new hardware authorization. Latest integrated host regression not reported. Double Buffer selected; revisit single buffer only for actual resource constraints.
