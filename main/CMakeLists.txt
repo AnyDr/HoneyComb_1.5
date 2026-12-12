@@ -8,7 +8,8 @@ idf_component_register(
         "core/hc_emergency.c"
         "core/hc_task_entries.c"
         "diagnostics/hc_system_monitor.c"
-    INCLUDE_DIRS "." "config" "core" "diagnostics"
+        "geometry/led_geometry.c"
+    INCLUDE_DIRS "." "config" "core" "diagnostics" "geometry"
     # SPI dependency supplies SDK types/constants for configuration checks only.
     PRIV_REQUIRES esp_driver_gpio esp_driver_spi esp_app_format esp_timer log heap esp_system
 )
