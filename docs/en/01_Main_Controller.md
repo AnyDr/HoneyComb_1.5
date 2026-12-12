@@ -23,7 +23,8 @@ HoneyComb V1.5 uses an ESP32-D0WD-V3 controller on the existing PCB. It coordina
 | Supply | MCU 3.3 V; level shifter 5 V; LEDs 12 V |
 | Console | UART0, 115200 baud |
 | Wireless | ESP-NOW, no router |
-| Deep Sleep, OTA, filesystem | Not used |
+| Deep Sleep, filesystem | Not used |
+| OTA | OTA_START recognized, backend inactive |
 
 ## 3. Interfaces
 
@@ -77,7 +78,8 @@ The partition layout occupies exactly 4 MiB (end 0x400000). App and NVS start ad
 flowchart TD
     A["BOOT_SAFE"] --> B["SYSTEM_INIT"]
     B --> C["RESOURCE_INIT"]
-    C --> D["PERIPHERAL_INIT"]
+    C --> T["TASK_INIT"]
+    T --> D["PERIPHERAL_INIT"]
     D --> E["SELF_CHECK"]
     E --> F{"Readiness"}
     F -->|OK| G["SYSTEM_READY"]
@@ -85,11 +87,11 @@ flowchart TD
     F -->|FAIL| I["Activation blocked"]
 ```
 
-At the earliest application opportunity, Gate LOW and /OE HIGH are commanded independently and LED TX is prohibited. A GPIO command failure leaves the electrical state unknown and blocks initialization and activation. Required functional subsystem failures block activation; auxiliary failures allow safe degraded operation. Unavailability of either or both sensor channels is the agreed exception: YELLOW and degraded corresponding protection, not an independent trip or ordinary start blocker without a retained emergency. Other safe-admission and independent hardware-protection conditions remain applicable; see [04 — Telemetry & Sensors](04_Telemetry_and_Sensors.md). All start requests share readiness and Safety checks.
+At the earliest application opportunity, Gate LOW and /OE HIGH are commanded independently and LED TX is prohibited. A GPIO command failure leaves the electrical state unknown and blocks initialization and activation. Required functional subsystem failures block activation; auxiliary failures allow safe degraded operation. Unavailability of either or both sensor channels is the agreed exception: YELLOW and degraded corresponding protection, not an independent trip or ordinary start blocker without a retained emergency. Other safe-admission and independent hardware-protection conditions remain applicable; see [04 — Telemetry & Sensors](04_Telemetry_and_Sensors.md). All start requests share readiness and Safety checks. Safety, Control, Telemetry and Render are mandatory; Input and Monitor auxiliary. Eight stages, startup barriers and functional readiness: [06 — Command & State Management](06_Command_and_State_Management.md).
 
 | State | Controller | LED load / TX |
 |---|---|---|
-| STANDBY | Safety, Telemetry, Input, ESP-NOW and Monitor operate | Power off command; TX prohibited |
+| STANDBY | Available Control, Render, Safety, Telemetry, Input, ESP-NOW and Monitor operate | Power off command; TX prohibited |
 | ACTIVE | All available subsystems operate | TX subject to Control permission and Safety |
 | EMERGENCY | Independent emergency path; latched protection | No new TX; protective power-off |
 
@@ -112,6 +114,8 @@ System Monitor operates in ACTIVE and STANDBY. Its 5 s report covers CPU per cor
 Periodic UART logging is independent of collection/publication; boot reports and warnings/errors remain active when periodic output is disabled. Explicit Monitor disable omits collection. Stack warning threshold is ≤25% remaining, critical ≤512 B, with critical taking precedence. These thresholds and CPU load are diagnostic, not independent shutdown triggers. Functional progress differs from idle-task watchdog coverage. Require dual-core IWDT 300 ms, TWDT 5000 ms with explicit panic, both idle tasks and Safety/Control/Telemetry/Render registration; progress policy and qualification: [05 — Safety System](05_Safety_System.md).
 
 Saved dumps are reported, not automatically erased. Matching ELF/BIN/MAP, effective sdkconfig, partitions, SDK version and Git commit accompany qualified firmware. No unbounded history or recurring application heap allocation.
+
+Thematic diagnostic groups, working data independence from Monitor and diagnostic profiles: [06 — Command & State Management](06_Command_and_State_Management.md); [Diagnostic Configuration](../registers/Diagnostic_Configuration.md).
 
 ## 7. Registers and sources
 

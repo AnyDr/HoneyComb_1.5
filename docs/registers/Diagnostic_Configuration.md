@@ -1,0 +1,117 @@
+# Diagnostic Configuration
+
+Single shared developer reference for diagnostic and experimental configuration. This register distinguishes tracked V1.5 foundation definitions, pinned V1.0 migration references, approved target policy and planned controls. It does not assert that a generated local sdkconfig, a flashed image or physical hardware matches the tracked settings. All controls below are build-time unless stated otherwise. No diagnostic setting may bypass protective interlocks, authorize unsafe load, or disable Safety while the load is energized. Fault injection uses isolated LED power/DATA, independent protection and separately approved tests.
+
+## 1. V1.5 foundation controls
+
+Source: [system_monitor_config.h](../../main/config/system_monitor_config.h), [implementation](../../main/diagnostics/hc_system_monitor.c). Implemented in source; target runtime qualification pending.
+
+| Symbol | Tracked default | Allowed | Purpose / effects / dependencies |
+|---|---:|---|---|
+| HC_SYS_MONITOR_ENABLED | 1 | 0/1 | 0 excludes Monitor task and its collection; working subsystem data/results and Safety remain independent in target architecture. |
+| HC_SYS_MONITOR_LOG_ENABLED | 1 | 0/1 | Periodic UART formatting/output; operational profile 0; collection/publication remain enabled when Monitor enabled. Boot and meaningful warnings/errors independent. |
+| HC_SYS_MONITOR_TASK_DETAILS | 0 | 0/1 | Additional periodic task/heap details; requires periodic report. |
+| HC_SYS_MONITOR_PROFILING | 0 | 0/1 | Previous/max periodic report elapsed time, not global profiling; requires Monitor and periodic log. |
+| HC_SYS_MONITOR_INIT_MEMORY | 1 | 0/1 | Boot memory before/after shared resource initialization and PREPARE; requires Monitor enabled. Not exact allocator attribution. |
+| HC_SYS_MONITOR_PERIOD_MS | 5000 | positive; 5000 approved | Absolute periodic schedule; skipped slots, no catch-up; changing period requires review of progress timeout. |
+| HC_SYS_MONITOR_STACK_WARN_PERCENT | 25 | 1..99; 25 approved | Historical remaining HWM warning; diagnostic only. |
+| HC_SYS_MONITOR_STACK_CRITICAL_BYTES | 512 | positive; 512 approved | Historical remaining HWM critical; takes precedence over percentage; not independent shutdown. |
+
+Development defaults: enabled=1, log=1, task details/profiling as needed, init memory=1. Operational: enabled=1, log=0, task details=0, profiling=0, init memory=1. Check N/A/age, first CPU sample, publication, stack thresholds, logging independence and overhead in MCU-O04 and CTL-O09. Measure actual build sizes and timing; no fake zeros.
+
+### Transport qualification controls
+
+Source: [resource_config.h](../../main/config/resource_config.h), [led_transport_config.h](../../main/config/led_transport_config.h). Configured only; transport not implemented in foundation.
+
+| Symbol | Tracked | Allowed / approved candidate | Purpose / side effects |
+|---|---:|---|---|
+| HC_LED_DMA_BUFFER_COUNT | 2 | 1 or 2, explicit | Single/double mode; 10784 B each, no silent fallback. Single mode changes overlap/throughput. |
+| HC_LED_SPI_CLOCK_HZ | 3200000 | Current provisional; compare achievable 3076923 Hz | Timing profile A/B, B preferred for qualification; scope actual symbols. Do not silently change clock or enable TX. |
+| HC_LED_SPI_BITS_PER_DATA_BIT | 4 | 4 | Symbol width, fixed profile. |
+| HC_LED_SPI_SYMBOL_ZERO | 0x8 | 0x8 | 1000, MSB first. |
+| HC_LED_SPI_SYMBOL_ONE | 0xC | 0xC | 1100, MSB first. |
+| HC_LED_RESET_INTERVAL_US | 320 | current profile 320 | Derived 128 zero bytes in current profile; both candidate tests use identical 128 bytes. |
+
+Existing static assertions restrict the current configuration; alternative profile requires reviewed implementation/configuration and actual clock verification. MCU-O07, LED-O02/03/04/05, MCU-O01/02.
+
+## 2. SDK diagnostics and protective configuration
+
+Source: [sdkconfig.defaults](../../sdkconfig.defaults); ESP-IDF 5.5.1 ESP32 Kconfig. The tracked baseline is not the generated effective sdkconfig. Values explicitly set below are tracked; default-derived entries are SDK defaults previously reviewed for this platform or target policy, not a local build measurement. Changing protective settings requires explicit architectural review; never disable protection to pass a powered test.
+
+| Exact symbol | Tracked / SDK baseline | V1.5 target | Purpose / dependencies |
+|---|---|---|---|
+| CONFIG_BOOTLOADER_WDT_ENABLE | y | y | Boot watchdog; not application progress. |
+| CONFIG_ESP_INT_WDT | y | y | Interrupt watchdog. |
+| CONFIG_ESP_INT_WDT_CHECK_CPU1 | y | y | Both cores. |
+| CONFIG_ESP_INT_WDT_TIMEOUT_MS | SDK default 300 without PSRAM | 300 | Initial target; qualify actual config. |
+| CONFIG_ESP_TASK_WDT_EN | y | y | TWDT support. |
+| CONFIG_ESP_TASK_WDT_INIT | y | y | SDK initialization. |
+| CONFIG_ESP_TASK_WDT_PANIC | SDK default n | y | Explicit fatal panic; current defaults do not explicitly set it. |
+| CONFIG_ESP_TASK_WDT_TIMEOUT_S | SDK default 5 | 5 | Initial 5000 ms timeout, not functional progress deadline. |
+| CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0 | SDK default y | y | Idle supervision. |
+| CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 | SDK default y | y | Idle supervision. |
+| CONFIG_ESP_BROWNOUT_DET | y | y | MCU supply detector, not LED rail monitoring. |
+| CONFIG_FREERTOS_CHECK_STACKOVERFLOW_CANARY | y | y | Stack overflow checking. |
+| CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS | y | y | Scheduler runtime counters. |
+| CONFIG_FREERTOS_USE_TRACE_FACILITY | y | y | Task metadata. |
+| CONFIG_FREERTOS_RUN_TIME_STATS_USING_ESP_TIMER | y | y | Microsecond source; CPU estimate. |
+| CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64 | y | y | 64-bit counters; U32 not selected. |
+| CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U32 | n | n | Do not reintroduce 32-bit rollover limitation. |
+| CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH | y | y | Fatal diagnostic dump in 256 KiB partition. |
+| CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF | y | y | Matching ELF required for decode. |
+| CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT | y | y | Print and restart; no auto LED ON. |
+| CONFIG_ESP_SYSTEM_PANIC_REBOOT_DELAY_SECONDS | default 0 | 0 | No added delay; effective check. |
+| CONFIG_ESP_CONSOLE_UART_DEFAULT | y | y | UART0 default baud 115200; periodic report independent. |
+
+Boolean Kconfig choices y/n as supported by dependencies; numeric values are approved targets rather than unrestricted tuning ranges. Verify generated Kconfig, mandatory task registration after RELEASE, actual progress, idle-task checks, fault reset, Core Dump capacity/decode and boot report (MCU-O03/04/05, SAF-O06). Do not use JTAG to mask watchdog tests. No automatic dump erase. Sources: [Watchdogs](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32/api-reference/system/wdts.html), [Fatal errors](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32/api-guides/fatal-errors.html), [Core Dump](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32/api-guides/core_dump.html), [FreeRTOS](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32/api-reference/system/freertos_idf.html).
+
+## 3. Pinned V1.0 migration references
+
+Reference commit beb333f09c252f18a8eab771542b85a9036ffee6. These are actual source definitions, not implemented V1.5 symbols or evidence of installed firmware. Values may differ in a build override. Preserve useful diagnostic behavior only within approved V1.5 constraints.
+
+| Symbol | V1.0 source/default | Allowed / purpose / side effects | V1.5 disposition |
+|---|---|---|---|
+| HC_CURRENT_ENABLED | main/hw/current_sensor_config.h: 0 | 0/1; disables acquisition when 0; pinned diagnostic flicker configuration | Normally enabled; disabled is degraded, not a powered test authorization. |
+| HC_CURRENT_POWER_LOG_ENABLED | same: 0 | 0/1; current/power logs | Optional logs, measurement independent. |
+| HC_CURRENT_CALIBRATION_LOG_ENABLED | same: 0 | 0/1; calibration success diagnostics | Off normally; retain errors. |
+| HC_CURRENT_LOG_MIN_INTERVAL_MS | same: 1000 | Positive interval; log throttle | Retain bounded rate, qualify. |
+| HC_CURRENT_ZERO_OFFSET_UV | same: 1675784 | Calibration coefficient, µV | Provisional measured fit; do not casually change. |
+| HC_CURRENT_SENSITIVITY_UV_PER_A | same: 11705 | Calibration coefficient, µV/A | Same positive slope; validate native arithmetic. |
+| HC_CURRENT_VALIDATED_MIN_UA / HC_CURRENT_VALIDATED_MAX_UA | same: 38000 / 4758000 | Empirical interval, µA | Outside fit marked extrapolated; thresholds separately qualify. |
+| HC_TEMPERATURE_ENABLED | main/hw/temperature.h: 1 | 0/1; acquisition switch | Normally enabled; isolated diagnostic disable only. |
+| HC_ENCODER_RAW_AB_LOG | main/hw/encoder.h: 1 | 0/1; raw AB events/log, invalid events remain | Optional raw diagnostics, off in normal operation proposed for Input chapter. |
+| LOG_LOCAL_LEVEL | main/main.c and main/hw/led.c: ESP_LOG_DEBUG | SDK log-level constant; local compiled logging | Review effective logging; no blocking protective path. |
+| HC_LED_TEST_WHITE | main/hw/led.c: HC_BRIGHTNESS_DEFAULT | 0..255 raw, legacy pixel test brightness | Isolated test only; no boot test flash or implicit activation. |
+| HC_ENABLE_DIAG_PROGRESSIVE_FILL | main/animations/animation_config.h: 0 | 0/1; exposes diagnostic animation | Disabled normally; explicit profile, normal Safety. |
+| HC_ENABLE_REGISTERED_ANIMATION_OUTPUT | same: 1 | 0/1; animation output gate | Preserve independent activation guards; not a bypass. |
+| HC_POWER_HW_ACTIVATION_ENABLED | main/core/state.h: 1 | 0/1; supervised bench activation | Historical only; do not inherit unsafe permission. |
+| HC_POWER_SUPERVISED_BENCH_TEST | same: 1 | Historical temporary build marker | Not valid authorization for V1.5. |
+| HC_SAFETY_RESTART_WAIT_FOR_ALARM | main/hw/safety_config.h: 0 | 0/1; require alarm stopped/deadline when 1 | Approved default 0; both variants tested, no bypass of recovery. |
+| HC_SAFETY_ALARM_MS | same: 5000 | Approved absolute duration ms | Retain, duplicate does not extend. |
+| HC_SAFETY_ALARM_A_HZ / HC_SAFETY_ALARM_A_MS | same: 800 / 200 | Hz / ms | Retain. |
+| HC_SAFETY_ALARM_B_HZ / HC_SAFETY_ALARM_B_MS | same: 1600 / 200 | Hz / ms | Retain. |
+| HC_SAFETY_ALARM_SILENCE_MS | same: 100 | ms | Retain. |
+| VC02_LOG_INTERVAL_US | main/comm/vc02.c: 1000000 | Positive interval µs, error/log throttle | Retain bounded logging; Input chapter. |
+
+Animation availability switches in main/animations/animation_config.h: HC_ENABLE_NIGHT_SKY, HC_ENABLE_FLAME, HC_ENABLE_RED_ALERT, HC_ENABLE_THREE_BODIES, HC_ENABLE_WATERFALL, HC_ENABLE_LAVA_LAMP, HC_ENABLE_CHAOS, HC_ENABLE_AURORA, HC_ENABLE_RIPPLE, HC_ENABLE_HEX_PULSE, HC_ENABLE_METEOR, HC_ENABLE_MATRIX all default 1; HC_ENABLE_ECLIPSE=0; all 0/1. Availability changes affect catalogue and selection order, never power authorization; detailed migration in Animation Engine. White Light and Rainbow Wave remain baseline effects.
+
+Source links: [current config](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/hw/current_sensor_config.h), [temperature](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/hw/temperature.h), [encoder](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/hw/encoder.h), [animation config](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/animations/animation_config.h), [state](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/core/state.h), [safety config](https://github.com/AnyDr/honeycomb_lamp/blob/beb333f09c252f18a8eab771542b85a9036ffee6/main/hw/safety_config.h). Verification: TEL-O01/02/03/04/07, SAF-O04/05, CTL-O03/08/09, LED-O05.
+
+## 4. Approved diagnostic groups and planned controls
+
+Eleven logical views: System, Control, Commands, Power, Presentation, Render & Transport, Telemetry, Safety, Input & Audio, Communication, IPC. Independently accessible through UART, remote and server; group-specific analysis and optional profiling. Do not duplicate underlying data or require one network packet per group. See [chapter 06](../en/06_Command_and_State_Management.md). Exact packet IDs, subscription policy and group selection interfaces belong to Communication. Unsupported/unavailable values are N/A with validity/age. Do not invent C symbols until implementation is designed.
+
+| Capability | Default / activation | Purpose / restrictions | Status / verification |
+|---|---|---|---|
+| Operational diagnostics | On for active subsystems; independent of periodic log | Owner data, state/results/errors; Safety/functional watchdog independent | Approved, extend; CTL-O09 |
+| Selectable thematic views | Interface TBD | Independent group access; no data duplication | Approved, planned; CTL-O09 |
+| Standby Input diagnostics | Off; explicit isolated debug profile | Test UI without LED activation; no implicit power ON | Planned; CTL-O03/08 |
+| Headless render diagnostics | Off; explicit isolated profile | Prepare/test frames without DATA TX | Planned; LED-O04/05 |
+| Animation layer colors / single layer | NORMAL; off by default, per-effect optional | Visual debugging; no universal heavy Debug Engine; preserve brightness/TX/Safety | Approved, planned; Animation Engine |
+| ADC calibration and temperature diagnostics | Off detailed logs; channels on | Independent reference, native units, timing/quality, no unsafe loads | Approved, planned; TEL-O01/02/07 |
+| Control / Render / Encode / DMA profiling | Off detailed profiling | Measure bounded latency/overhead; basic metrics independent | Planned; CTL-O04/07/09, LED-O05 |
+| Communication diagnostics | Basic when active; detailed off | Link status, loss, catalogue sync, no credentials logged | Planned; Communication |
+| Fault injection | Off; controlled test build or host | Isolate load; no Safety bypass, separately approved hardware tests | Planned; MCU-O03, SAF-O01–07, CTL-O01–09 |
+| Watchdog / Core Dump diagnostics | Protective mechanisms active | Verify reset/retention with matching artifacts; no auto ON or erase | Approved target; MCU-O03/05 |
+
+This register is extended as Input, Animation Engine and Communication contracts are finalized. Exact new symbols, source files, ranges, build/runtime activation and dependencies are added when known; no empty placeholders or implied implementation. CTL-O09 closes only after final source/configuration audit and qualification.

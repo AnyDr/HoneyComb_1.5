@@ -9,6 +9,7 @@
 - [03 — LED System & Data Transport](03_LED_System_and_Data_Transport.md)
 - [04 — Telemetry & Sensors](04_Telemetry_and_Sensors.md)
 - [05 — Safety System](05_Safety_System.md)
+- [06 — Command & State Management](06_Command_and_State_Management.md)
 
 ## Общие ресурсы
 

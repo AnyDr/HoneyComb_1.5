@@ -129,7 +129,7 @@ Retain existing duty and ordinary sounds; detailed LEDC config belongs to Input.
 
 ## 6. Recovery and restart admission
 
-Recovery eligibility is diagnostic; RED remains until a new explicit user POWER ON/appropriate toggle is authorized. No separate RESET SAFETY, auto start, queued denied retry or automation-based release. EC11, VC-02, remote and authenticated user action via home server use the same ordinary command path; schedules, reconnects and replay are not manual recovery. Exact trusted user-intent representation belongs to Communication.
+Recovery eligibility is diagnostic; RED remains until a new explicit user POWER ON/appropriate toggle is authorized. No separate RESET SAFETY, auto start, queued denied retry or automation-based release. EC11, VC-02, remote and authenticated user action via home server use the same ordinary command path; schedules, reconnects and replay are not manual recovery. Exact trusted user-intent representation belongs to Communication. Admission order, results and bounded recovery IPC: [06 — Command & State Management](06_Command_and_State_Management.md).
 
 | Guard | Requirement |
 | --- | --- |

@@ -21,7 +21,7 @@
 
 V1.0 сохранить как эталон поведения и резервную рабочую версию. Аппаратное устранение обратной подпитки, проверка reset-state и дальнейшая переработка PCB — отдельная работа; отсутствие перепайки при переносе ПО не является разрешением на небезопасные испытания силовой части.
 
-Сохранить функциональность V1.0: эффекты, яркость, настройки эффектов, пользовательские режимы, переходы питания, EC11, звуковую обратную связь, VC-02, измерение тока/температуры, защиту и диагностику. ESP-NOW — новая подсистема. Не добавлять OTA, файловую систему, Bluetooth или подключение к маршрутизатору без отдельного согласования.
+Сохранить функциональность V1.0: эффекты, яркость, настройки эффектов, пользовательские режимы, переходы питания, EC11, звуковую обратную связь, VC-02, измерение тока/температуры, защиту и диагностику. ESP-NOW — новая подсистема. OTA_START распознаётся без активного backend (см. главу 06); OTA update, файловая система, Bluetooth или подключение к маршрутизатору не реализуются без отдельного согласования.
 
 ## 2. M00 — Baseline & Resource Audit
 
@@ -59,19 +59,7 @@ V1.0 сохранить как эталон поведения и резервн
 
 ## 4. M01.B — Ownership & Communication (APPROVED)
 
-### 4.1 Единственные владельцы
-
-См. главы [01](ru/01_Main_Controller.md), [02](ru/02_Power_Supply_and_Management.md), [03](ru/03_LED_System_and_Data_Transport.md) и Task Map. Control владеет режимом UI, выбором эффекта, пользовательской яркостью и параметрами; контракты локального ввода и прикладного управления сохраняются до профильных глав.
-
-### 4.2 Команды и обмен
-
-Обычные команды EC11, VC-02, ESP-NOW равноправны, поступают в общий FIFO на 16 элементов. Команда содержит источник, идентификатор, операцию, значение и временную метку. Неблокирующее отклонение новых команд при переполнении; не перезаписывать ранее принятые команды. Результаты ACCEPTED, EXECUTED, BUSY, REJECTED, SAFETY_BLOCKED, UNSUPPORTED. Для ESP-NOW отличать получение/принятие от фактического исполнения; сохранять семантику локального звукового подтверждения. Точные структуры и кодирование результата определяются при реализации.
-
-Пять основных snapshots: Control State, Render State, Telemetry, Safety, System. Публикация целостной копии с синхронизацией, без гонок и частично обновлённых значений. Render mailbox ёмкостью 1, обновление последним состоянием (например xQueueOverwrite). Промежуточные кадры допускается пропускать; не выдавать принятую команду за отображённую. Фактически применённое состояние подтверждается по соответствующему завершению TX; если промежуточный кадр заменён, не обещать его отображение. Точная модель ACK при coalescing — OPEN.
-
-Emergency channel не зависит от заполнения FIFO: защёлкнутое аварийное состояние + уведомление Control. Новые несовместимые команды отклоняются. Control отзывает TX permission, выполняет отключение без ожидания DMA, Render прекращает новые передачи, удерживает занятый буфер до подтверждения завершения. Проверить гонку между отзывом разрешения и SPI submission, а также запрет повторного разрешения до quiescence. Не удерживать блокировки при длительном I/O, логировании или ожидании SPI.
-
-Очереди и snapshots фиксированного размера, создаются на init. Размеры дополнительных сетевых/звуковых очередей и механизмов ACK определяются на профильных этапах.
+Актуальный контракт: [06 — Command & State Management](ru/06_Command_and_State_Management.md), [05 — Safety System](ru/05_Safety_System.md), [Command Catalogue](registers/Command_Catalogue.csv) и [Resource Map](registers/Resource_Map.csv). Конкретные сетевые структуры, session/replay, pairing и ACK transport остаются предметом Communication.
 
 ## 5. M01.C — Peripheral Management (APPROVED)
 
@@ -130,11 +118,7 @@ Stack diagnostics: warning at remaining ≤25%, critical at ≤512 B; most sever
 
 ### 7.1 Boot and readiness
 
-BOOT_SAFE → SYSTEM_INIT → RESOURCE_INIT → PERIPHERAL_INIT → SELF_CHECK → SYSTEM_READY → STANDBY. Drive safe commanded output states at earliest application opportunity, prohibit LED TX, capture reset cause, inspect flash/core dump, initialize shared infrastructure and tasks, owner tasks initialize their own peripherals, check readiness and sensor data. Concrete ordering/barriers must prevent any task using an uninitialized resource. System stays STANDBY after power restoration or reset, no automatic LED enable/test flash.
-
-Required functional subsystems: Control, Safety, Telemetry, Render, SPI/DMA. Sensor channels normally enabled; individual/both sensor faults are degraded protection, not an independent ordinary start blocker or trip without retained emergency, per chapter 04. Auxiliary: EC11, VC-02, Buzzer, ESP-NOW; diagnostic: Monitor, Core Dump. Optional component failure can degrade functionality without blocking safe remaining operation. Required failures prohibit LED enable. If no usable control path, remain off. Distinguish DISABLED, NOT_INITIALIZED, INITIALIZING, READY, DEGRADED, FAILED, TIMEOUT. Store reason code, first/last occurrence and count; no unbounded history. No infinite retries.
-
-All POWER ON requests use same readiness checks: mandatory tasks, SPI/DMA, Safety authorization, previous DMA quiescent, no active trip. Exact denial reason logged and communicated to command source. See chapter 04 for the owner-approved sensor fault/startup and retained-emergency recovery policy; require valid current and temperature for supervised normal powered qualification tests. Diagnostic configuration must not bypass protection or power a real load unsafely.
+См. [06 — Command & State Management](ru/06_Command_and_State_Management.md). Обязательные Safety/Control/Telemetry/Render; Input/Monitor optional. Стендовые условия глав 01/02/04/05 сохраняются: валидные current/temperature для supervised normal powered qualification, независимая аппаратная защита и отдельное разрешение испытаний.
 
 ### 7.2 Safety, errors and watchdogs
 

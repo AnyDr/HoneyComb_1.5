@@ -55,7 +55,8 @@ flowchart TD
     C --> D["100 ms"]
     D --> E["/OE LOW; 1 ms"]
     E --> F["Authorize TX / ON transition"]
-    F --> G["ACTIVE"]
+    F --> U["First user frame TX complete"]
+    U --> G["ACTIVE"]
     G --> H["OFF: stop ordinary frames"]
     H --> I["OFF transition / black frame / TX complete"]
     I --> J["Revoke TX; /OE HIGH"]
@@ -73,7 +74,7 @@ flowchart TD
     F --> G["Retain in-flight DMA until completion"]
 ```
 
-ON/OFF execute mandatory system visual transitions tied to power events. They reside in the common animations module but are excluded from user selection. OFF completes the current authorized frame before transition and waits for black-frame completion before disabling /OE. ACTIVE is confirmed after transition TX completion; TX completion does not prove physical light output.
+ON/OFF execute mandatory system visual transitions tied to power events. They reside in the common animations module but are excluded from user selection. OFF completes the current authorized frame before transition and waits for black-frame completion before disabling /OE. ACTIVE is confirmed by matching successful TX of the first user frame after ON blend; TX completion does not prove physical light output. OFF blend uses the last confirmed user frame.
 
 | Parameter | ON | OFF |
 | --- | --- | --- |
@@ -86,7 +87,7 @@ ON/OFF execute mandatory system visual transitions tied to power events. They re
 | Edge width | 50 mm | 50 mm |
 | Flash multiplier | 2/1 | 2/1 |
 
-ON: circle → flash → blend; OFF: blend → flash → contraction to darkness. Repeated ON/OFF in the corresponding state or current transition is idempotent; an opposite ordinary command during a transition returns BUSY. EC11, VC-02 and ESP-NOW have equal rank; link loss does not change power automatically. Safety preempts any transition, prohibits new transfers independently of FIFO and does not wait for visual transition, black frame, DMA or sound. On /OE failure, attempt Gate OFF without waiting for the normal guard; GPIO/SPI failures enter FAULT with best-effort shutdown. Render retains in-flight DMA until completion; permission check and SPI submission are synchronized; reauthorization requires quiescence. Recovery after a trip is manual, without automatic activation after reset or network restoration.
+ON: circle → flash → blend; OFF: blend → flash → contraction to darkness. Repeated ON/OFF in the corresponding state or current transition is idempotent (NO_CHANGE with actual state, not completion of an unfinished transition); an opposite ordinary command during a transition returns BUSY. POWER_TOGGLE is EC11-only. EC11, VC-02 and ESP-NOW have equal rank; link loss does not change power automatically. Safety preempts any transition, prohibits new transfers independently of FIFO and does not wait for visual transition, black frame, DMA or sound. On /OE failure, attempt Gate OFF without waiting for the normal guard; GPIO/SPI failures enter FAULT with best-effort shutdown. Render retains in-flight DMA until completion; permission check and SPI submission are synchronized; reauthorization requires quiescence. Recovery after a trip is manual, without automatic activation after reset or network restoration. Command and completion contract: [06 — Command & State Management](06_Command_and_State_Management.md).
 
 ## 5. Protection
 

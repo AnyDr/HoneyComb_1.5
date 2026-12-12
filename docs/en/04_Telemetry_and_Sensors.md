@@ -179,6 +179,8 @@ Use existing Monitor (5000 ms), independent of periodic UART logging. Publish op
 
 The HoneyComb remote screen displays YELLOW for unavailable channels, RED for retained emergency and distinct stale/offline communication status. Operational Telemetry and Detailed Diagnostics are logical message groups, not native C structs transmitted over radio. Wire schema, version, cadence and addressing belong to Communication. Unknown measurements are N/A, not zero. Retain current 4096 B Telemetry stack and existing task layout; verify sizeof(snapshot), static RAM, copy duration, stack margins, CPU and runtime allocation.
 
+Power Context Revision captures transition start and changes, including changes within one batch; confirmed presentation revision belongs to matching TX completion. Bounded IPC and thematic groups: [06 — Command & State Management](06_Command_and_State_Management.md).
+
 ## 9. Registers and sources
 
 [BOM](../registers/BOM.csv) · [Resource Map](../registers/Resource_Map.csv) · [Task Map](../registers/Task_Map.csv) · [Power Budget](../registers/Power_Budget.csv) · [Verification Matrix](../registers/Verification_Matrix.csv) · [Open Issues](../registers/Open_Issues.csv) · [V2 Hardware Review](../registers/V2_Hardware_Review.md).

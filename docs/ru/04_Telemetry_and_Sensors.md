@@ -179,6 +179,8 @@ Estimated AC Power = оценка DC + расчётные потери БП; п�
 
 Экран HoneyComb пульта показывает YELLOW при недоступности каналов, RED при удерживаемой аварии и отдельное состояние stale/offline связи. Operational Telemetry и Detailed Diagnostics — логические группы сообщений, не передача нативных C-структур по радио. Wire schema, версия, период и адресация относятся к Communication. Недоступные данные — N/A, не ноль. Сохраняются стек Telemetry 4096 B и существующие задачи; проверяются sizeof(snapshot), static RAM, длительность копирования, запас стека, CPU и runtime allocation.
 
+Power Context Revision учитывает начало и изменение переходов, включая изменения внутри одного batch; confirmed presentation revision относится к совпадающему завершению TX. Ограниченный IPC и тематические группы — [06 — Command & State Management](06_Command_and_State_Management.md).
+
 ## 9. Реестры и источники
 
 [BOM](../registers/BOM.csv) · [Resource Map](../registers/Resource_Map.csv) · [Task Map](../registers/Task_Map.csv) · [Power Budget](../registers/Power_Budget.csv) · [Verification Matrix](../registers/Verification_Matrix.csv) · [Open Issues](../registers/Open_Issues.csv) · [V2 Hardware Review](../registers/V2_Hardware_Review.md).

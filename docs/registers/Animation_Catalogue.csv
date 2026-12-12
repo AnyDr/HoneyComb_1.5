@@ -1,3 +1,8 @@
 "ID","Chapter","Category","Name","Selectable","Trigger","Sequence","Target duration_ms","Target FPS","RGB","Edge width_mm","Flash multiplier","Notes","Status"
 "ANIM-SYS-ON","02","System Transitions","Power ON","NO","Accepted Power ON","Circle expansion 1000 ms; flash 200 ms; blend 200 ms","1400","30","255,205,120","50","2/1","Circle 10% to 100% working brightness; smoothing enabled; Safety preempts","DESIGN_APPROVED"
 "ANIM-SYS-OFF","02","System Transitions","Power OFF","NO","Accepted Power OFF","Blend 200 ms; flash 120 ms; circle contraction 1000 ms","1320","30","255,205,120","50","2/1","Circle 100% to 0% flash brightness; smoothing enabled; final black TX; Safety preempts","DESIGN_APPROVED"
+"ANIM-CAND-FIRE-SIM","06","User Effect Candidate","Fire Simulation","NO","N/A","","","","","","","Approved separate effect for adaptation and comparison with retained Flame; stateful heat field; final ID/parameter/contract and RAM qualification in Animation Engine","DESIGN_APPROVED_CANDIDATE"
+"ANIM-CAND-SNOW","06","User Effect Candidate","Snow Fall","NO","N/A","","","","","","","Concept for Animation Engine review; no runtime ID assigned or enabled","CANDIDATE"
+"ANIM-CAND-CONFETTI","06","User Effect Candidate","Confetti","NO","N/A","","","","","","","Concept for Animation Engine review; no runtime ID assigned or enabled","CANDIDATE"
+"ANIM-CAND-HEX-WAVES","06","User Effect Candidate","Hexagonal Waves","NO","N/A","","","","","","","Concept for Animation Engine review; no runtime ID assigned or enabled","CANDIDATE"
+"ANIM-CAND-GLITTER","06","User Effect Candidate","Glitter Rainbow","NO","N/A","","","","","","","Concept for Animation Engine review; no runtime ID assigned or enabled","CANDIDATE"
