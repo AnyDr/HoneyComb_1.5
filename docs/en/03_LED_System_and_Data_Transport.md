@@ -18,7 +18,7 @@ Xnbada, WS2815B-V1 (revision owner-confirmed), 12 V, SMD5050, IP30, 96 LED/m; 74
 
 GPIO19 (3.3 V) → SN74HCT125N (5 V, non-inverting tri-state) → 330 Ω → WS2815 DIN. /OE GPIO26, 10 kΩ pull-up to 3.3 V, 1 µF local capacitance. HCT125: VCC 4.5–5.5 V, VIH ≥2.0 V, VIL ≤0.8 V; WS2815B-V1 at VDD=12 V/25 °C: VIH ≥2.7 V, VIL ≤1.5 V. Unused HCT inputs require defined levels. /OE HIGH does not guarantee LOW or galvanic isolation; disable is not assured on 3.3 V failure. Backfeed/reset-state: MCU-O01/02. No second DATA GPIO. 24 bit/pixel, datasheet GRB, MSB first; physical R/G swap separate. No per-pixel color feedback.
 
-SPI encodes 0 as 1000, 1 as 1100. Both profiles nominally satisfy the table; A is on the minimum bit-period boundary. Authorized DATA is LOW before first frame and between frames. Mode 0 alone does not establish MOSI idle; verify waveform before TX authorization.
+SPI encodes 0 as 1000, 1 as 1100. Profile A nominally satisfies the table and is on the minimum bit-period boundary. Authorized DATA is LOW before first frame and between frames. Mode 0 alone does not establish MOSI idle; verify waveform before TX authorization.
 
 | Parameter | WS2815B-V1 | V1.0 RMT |
 | --- | --- | --- |
@@ -31,7 +31,7 @@ SPI encodes 0 as 1000, 1 as 1100. Both profiles nominally satisfy the table; A i
 
 ## 4. SPI transport
 
-Profile B is preferred for tests; A is the comparison. Compile-time selection, no runtime switching. Identical 128 zero reset bytes (minimum formula at B yields 124 B; agreed 128 B retained). APB 80 MHz, divisors supported by spi_ll_master_cal_clock(); spi_device_get_actual_freq() reports calculated kHz, not scope measurement. Initialize SPI/DMA once; check spi_bus_get_max_transaction_len(); retain resources in STANDBY. SPI Master Driver: spi_device_queue_trans(), spi_device_get_trans_result(); no polling or RMT. Init failure blocks activation. MCU-O07 determines final profile.
+V1.5 uses Profile A at 3.2 MHz with 128 zero reset bytes. No alternate profile selection or runtime switching. A slower alternative is considered only if electrical qualification or integration reveals a timing problem. APB 80 MHz, divisors supported by spi_ll_master_cal_clock(); spi_device_get_actual_freq() reports calculated kHz, not scope measurement. Initialize SPI/DMA once; check spi_bus_get_max_transaction_len(); retain resources in STANDBY. SPI Master Driver: spi_device_queue_trans(), spi_device_get_trans_result(); no polling or RMT. Init failure blocks activation. MCU-O07 verifies electrical suitability of the selected profile.
 
 | Parameter | Configuration |
 | --- | --- |
@@ -48,19 +48,19 @@ Profile B is preferred for tests; A is the comparison. Compile-time selection, n
 | Buffer / max transfer | 10784 B / 86272 bits |
 | DMA count | 2 default; 1 explicit |
 
-| Parameter | Profile A | Profile B |
-| --- | --- | --- |
-| Requested SPI (Hz) | 3200000 | 3076923 |
-| APB divider (80 MHz) | 25 | 26 |
-| SPI bit (ns) | 312.5 | 325 |
-| T0H / T0L (ns) | 312.5 / 937.5 | 325 / 975 |
-| T1H / T1L (ns) | 625 / 625 | 650 / 650 |
-| LED bit (ns) | 1250 | 1300 |
-| Reset (µs) | 320 | 332.8 |
-| Data TX (ms) | 26.640 | 27.7056 |
-| Total TX (ms) | 26.960 | 28.0384 |
-| Nominal ceiling (FPS) | 37.09 | 35.67 |
-| SPI reserve at 30 FPS (ms) | 6.373 | 5.295 |
+| Parameter | Profile A |
+| --- | --- |
+| Requested SPI (Hz) | 3200000 |
+| APB divider (80 MHz) | 25 |
+| SPI bit (ns) | 312.5 |
+| T0H / T0L (ns) | 312.5 / 937.5 |
+| T1H / T1L (ns) | 625 / 625 |
+| LED bit (ns) | 1250 |
+| Reset (µs) | 320 |
+| Data TX (ms) | 26.640 |
+| Total TX (ms) | 26.960 |
+| Nominal ceiling (FPS) | 37.09 |
+| SPI reserve at 30 FPS (ms) | 6.373 |
 
 ## 5. Frame encoding
 
@@ -168,7 +168,7 @@ Render Mailbox and Render Snapshot are separate: Control does not overwrite Rend
 
 ## 11. Open issues and verification
 
-Accept unchanged hardware against V1.0. Verify changed transport/software, not general strip/buffer requalification. A/B: SPI frequency with identical 128 B, Monitor logging ON/OFF; one factor per experiment. Safety and Current Monitoring remain active under powered load. Satisfy MCU-O01/02 and chapter 02 before full-load testing; fault injection with physically isolated LED power/DATA. Evidence in Verification Matrix (LED-01–LED-07); related MCU-O01/02/03/07 and PWR-O01/02/03 not duplicated. Agree closure before removal from both chapters and Open Issues.
+Accept unchanged hardware against V1.0. Verify changed transport/software, not general strip/buffer requalification. Verify the selected SPI waveform and Monitor logging ON/OFF; one factor per comparative experiment. Safety and Current Monitoring remain active under powered load. Satisfy MCU-O01/02 and chapter 02 before full-load testing; fault injection with physically isolated LED power/DATA. Evidence in Verification Matrix (LED-01–LED-07); related MCU-O01/02/03/07 and PWR-O01/02/03 not duplicated. Agree closure before removal from both chapters and Open Issues.
 
 - [ ] **LED-O01 — Geometry Migration.** 876 address/coordinate pairs equal the pinned V1.0 table; 12 pairs of segment 68 match the reversed reference order; the generator reproduces the V1.5 table; invalid lookup leaves output unchanged. Verify spatial direction during an authorized LED test.
 - [ ] **LED-O02 — Frame Encoding.** Exhaustive 256 LUT and 65536 brightness combinations, R/G swap, byte order, address bounds, reset padding, V1.0 physical-byte equivalence and color regression.
@@ -178,4 +178,4 @@ Accept unchanged hardware against V1.0. Verify changed transport/software, not g
 - [ ] **LED-O06 — Fault Handling.** Inject init, encoding, SPI submission/result, wrong descriptor, timeout and progress faults; local TX inhibit, independent retained fault to Safety, protective shutdown, quarantine, reboot without automatic activation.
 - [ ] **LED-O07 — Render Diagnostics.** Verify Render Snapshot single writer distinct from Control mailbox, validity/age, actual completion-based FPS, counters/aggregates, log ON/OFF independence and ESP-NOW publication.
 
-**MCU-O07 — linked SPI verification:** measure both profiles before/after HCT125 in safe setup, pulses, Reset, Idle, no gaps, chain integrity, profile selection and color/flicker regression. Close in chapter 01.
+**MCU-O07 — linked SPI verification:** measure the selected 3.2 MHz profile before/after HCT125 in safe setup, pulses, Reset, Idle, no gaps, chain integrity and color/flicker regression. Close in chapter 01.

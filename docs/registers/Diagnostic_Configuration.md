@@ -27,7 +27,7 @@ Source: [resource_config.h](../../main/config/resource_config.h), [led_transport
 | Symbol | Tracked | Allowed / approved candidate | Purpose / side effects |
 |---|---:|---|---|
 | HC_LED_DMA_BUFFER_COUNT | 2 | 1 or 2, explicit | V1.5 uses two 10784 B buffers. Single mode retained in code for possible future resource constraints, not a required target test; no silent fallback. |
-| HC_LED_SPI_CLOCK_HZ | 3200000 | Current provisional; compare achievable 3076923 Hz | Timing profile A/B, B preferred for qualification; scope actual symbols. Do not silently change clock or enable TX. |
+| HC_LED_SPI_CLOCK_HZ | 3200000 | Selected Profile A; electrical qualification pending | Scope actual symbols; no mandatory alternate profile. Do not silently change clock or enable TX. |
 | HC_LED_TX_TIMEOUT_US | 100000 | Initial qualification deadline | From successful SDK submission; nonblocking empty result before deadline is normal; timeout retains quarantine. Not a physical TX duration measurement. |
 | HC_RENDER_30FPS_PERIOD_US | 33333 | Exact 30 FPS sentinel | Absolute rational cadence; 0 static dirty-only, longer integer descriptor period. See render/hc_render_schedule.h. |
 | HC_RENDER_PREPARE_LEAD_US | 9000 | Initial candidate | Prepare at most one future slot while a free buffer and an outstanding transaction coexist; never submit before due. |
@@ -36,9 +36,9 @@ Source: [resource_config.h](../../main/config/resource_config.h), [led_transport
 | HC_LED_SPI_SYMBOL_ZERO | 0x8 | 0x8 | 1000, MSB first. |
 | HC_LED_SPI_SYMBOL_ONE | 0xC | 0xC | 1100, MSB first. |
 | HC_LED_SWAP_RG | 1 | 0 or 1, explicit | Preserve V1.0 physical color mapping; 0 is a test option, no runtime switch. Encoder applies it without modifying normalized GRB. |
-| HC_LED_RESET_INTERVAL_US | 320 | current profile 320 | Derived 128 zero bytes in current Profile A; fixed identical 128-byte padding is required for the planned A/B comparison. Current formula would yield 124 B at Profile B and must be reconciled with the static assertions before that test. |
+| HC_LED_RESET_INTERVAL_US | 320 | Selected profile 320 | Derived 128 zero bytes at 3.2 MHz; verify physical reset duration. |
 
-Existing static assertions restrict the current configuration; alternative profile requires reviewed implementation/configuration and actual clock verification. MCU-O07, LED-O02/03/04/05, MCU-O01/02.
+Existing static assertions restrict the selected configuration; reconsider an alternative only if an actual timing issue is identified. MCU-O07, LED-O02/03/04/05, MCU-O01/02.
 
 ### Monitor collection contract
 
