@@ -82,7 +82,7 @@ Local input and audio: [07 — Input & Audio Feedback](ru/07_Input_and_Audio_Fee
 
 ### 5.5 Animation compatibility
 
-Source registry and effect implementations govern active inventory and names. Preserve all enabled effects (14 user effects reported by V1.0) and all their existing defaults/parameters, mapping and visuals. Eclipse remains disabled; progressive-fill diagnostic remains independently disabled unless explicitly enabled. Matrix and other enabled effects must not disappear during migration. Exact inventory, geometry, animations, config flags and behavior audited from source in migration, not reconstructed from names alone. Preserve 888 pixel addressing and 35-level brightness mapping. No unrelated animation optimization until separately justified/approved.
+See [08 — Animation Engine](ru/08_Animation_Engine.md) and [Animation Catalogue](registers/Animation_Catalogue.csv); 14 baseline enabled effects retained, five approved additions, Eclipse and diagnostic fill disabled normally. Preserve 888 pixel addressing and 35-level brightness mapping.
 
 ## 6. M01.D — Memory & Resource Management (APPROVED)
 
