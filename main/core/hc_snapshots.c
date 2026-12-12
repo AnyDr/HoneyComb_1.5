@@ -92,7 +92,7 @@ bool hc_snapshots_publish_render(const hc_render_state_t *snapshot)
     if (snapshot == NULL || s_render_mailbox == NULL) {
         return false;
     }
-    /* M02.C.1 has no transport and must never grant TX permission. */
+    /* Foundation mailbox is observational, never an authoritative TX grant. */
     hc_render_state_t safe = *snapshot;
     safe.tx_permission = false;
     if (xQueueOverwrite(s_render_mailbox, &safe) != pdPASS) {

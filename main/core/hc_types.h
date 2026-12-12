@@ -48,6 +48,9 @@ typedef enum {
 #define HC_NOTIFY_CONTROL_COMMAND (1U << 0)
 #define HC_NOTIFY_CONTROL_EMERGENCY (1U << 1)
 #define HC_NOTIFY_RENDER_STATE    (1U << 2)
+#define HC_NOTIFY_RENDER_TX_DONE  (1U << 3)
+#define HC_NOTIFY_RENDER_REVOKE   (1U << 4)
+#define HC_NOTIFY_SAFETY_RENDER_FAULT (1U << 5)
 
 typedef enum {
     HC_COMMAND_SOURCE_EC11 = 0,
@@ -72,7 +75,8 @@ typedef enum {
 
 typedef enum {
     HC_EMERGENCY_NONE = 0,
-    HC_EMERGENCY_UNIMPLEMENTED
+    HC_EMERGENCY_UNIMPLEMENTED,
+    HC_EMERGENCY_RENDER_FAULT
 } hc_emergency_reason_t;
 
 typedef struct {

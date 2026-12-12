@@ -79,16 +79,16 @@ void app_main(void)
         oe_preload == ESP_OK && oe_config == ESP_OK && oe_retain == ESP_OK;
 
     ESP_LOGI(TAG, "HoneyComb V%s", esp_app_get_description()->version);
-    ESP_LOGI(TAG, "M03.C FOUNDATION / SPI INIT ONLY | Reset reason=%d", (int)esp_reset_reason());
+    ESP_LOGI(TAG, "M03.D.1 FOUNDATION / TX LOCKED | Reset reason=%d", (int)esp_reset_reason());
     report_inactive_command("Gate", HC_GPIO_MOSFET_GATE, "LOW",
                             gate_preload, gate_config, gate_retain);
     report_inactive_command("/OE", HC_GPIO_LEVEL_SHIFTER_OE, "HIGH",
                             oe_preload, oe_config, oe_retain);
     ESP_LOGW(TAG, "Functional subsystems not implemented: Control, Safety, Telemetry, "
                   "Render scheduling/TX, Input, ESP-NOW");
-    ESP_LOGW(TAG, "LED activation prohibited; SPI/DMA PREPARE only, no TX");
+    ESP_LOGW(TAG, "LED activation prohibited; SPI/DMA initialized; TX admission locked");
     if (gpio_commands_ok) {
-        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting M03.C foundation");
+        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting M03.D.1 foundation");
     } else {
         ESP_LOGE(TAG, "FOUNDATION_ONLY / GPIO_INIT_FAILED; electrical state unknown");
     }

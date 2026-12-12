@@ -1,7 +1,7 @@
-"""M03.C host test of real SPI/DMA resource management with SDK mocks.
+"""M03.D.1 host tests of actual transport and admission with SDK mocks.
 
 Run: python -B verification/test_transport.py --cc gcc
-No physical SPI or TX; no submission API exists in the fixture.
+No physical SPI/TX. Positive permission is injected only in the C fixture.
 """
 import argparse
 from pathlib import Path
@@ -19,6 +19,7 @@ typedef int esp_err_t;
 #define ESP_ERR_INVALID_STATE 0x103
 #define ESP_ERR_INVALID_SIZE 0x104
 #define ESP_ERR_NOT_FOUND 0x105
+#define ESP_ERR_TIMEOUT 0x107
 const char *esp_err_to_name(esp_err_t err);
 """,
     "sdkconfig.h": "#pragma once\n#define CONFIG_IDF_TARGET_ESP32 1\n",
@@ -50,24 +51,29 @@ void *spi_bus_dma_memory_alloc(int host, size_t size, uint32_t caps);
 """,
     "driver/spi_master.h": """#pragma once
 #include "spi_common.h"
+#include "freertos/FreeRTOS.h"
 #define SPI_CLK_SRC_APB 1
 #define SPI_TRANS_DMA_BUFFER_ALIGN_MANUAL (1U << 11)
 typedef void *spi_device_handle_t;
+typedef struct spi_transaction_t spi_transaction_t;
 typedef struct {
     uint8_t command_bits, address_bits, dummy_bits, mode;
     int clock_source, clock_speed_hz, spics_io_num, queue_size;
     uint32_t flags;
+    void (*post_cb)(spi_transaction_t *);
 } spi_device_interface_config_t;
-typedef struct {
+struct spi_transaction_t {
     uint32_t flags;
     size_t length, rxlength;
     const void *tx_buffer;
     void *rx_buffer;
-} spi_transaction_t;
+};
 esp_err_t spi_bus_add_device(int host, const spi_device_interface_config_t *cfg, spi_device_handle_t *out);
 esp_err_t spi_bus_remove_device(spi_device_handle_t device);
 esp_err_t spi_bus_get_max_transaction_len(int host, size_t *out);
 esp_err_t spi_device_get_actual_freq(spi_device_handle_t device, int *out);
+esp_err_t spi_device_queue_trans(spi_device_handle_t device, spi_transaction_t *trans, TickType_t wait);
+esp_err_t spi_device_get_trans_result(spi_device_handle_t device, spi_transaction_t **trans, TickType_t wait);
 """,
     "esp_heap_caps.h": """#pragma once
 #include <stddef.h>
@@ -89,8 +95,32 @@ void mock_log(const char *tag, const char *fmt, ...) __attribute__((format(print
 #define ESP_LOGE(...) mock_log(__VA_ARGS__)
 #define ESP_LOGI(...) mock_log(__VA_ARGS__)
 """,
-    "freertos/FreeRTOS.h": "#pragma once\nint xPortGetCoreID(void);\n",
-    "freertos/task.h": "#pragma once\ntypedef void *TaskHandle_t;\nTaskHandle_t xTaskGetCurrentTaskHandle(void);\n",
+    "esp_timer.h": "#pragma once\n#include <stdint.h>\nint64_t esp_timer_get_time(void);\n",
+    "freertos/FreeRTOS.h": """#pragma once
+#include <stdint.h>
+typedef int BaseType_t;
+typedef unsigned UBaseType_t;
+typedef uint32_t TickType_t;
+typedef int portMUX_TYPE;
+#define portMUX_INITIALIZER_UNLOCKED 0
+#define pdFALSE 0
+#define pdTRUE 1
+int xPortGetCoreID(void);
+void mock_enter(portMUX_TYPE *lock);
+void mock_exit(portMUX_TYPE *lock);
+#define portENTER_CRITICAL(lock) mock_enter(lock)
+#define portEXIT_CRITICAL(lock) mock_exit(lock)
+#define portYIELD_FROM_ISR() ((void)0)
+""",
+    "freertos/task.h": """#pragma once
+#include "FreeRTOS.h"
+typedef void *TaskHandle_t;
+typedef enum { eRunning } eTaskState;
+typedef enum { eSetBits } eNotifyAction;
+TaskHandle_t xTaskGetCurrentTaskHandle(void);
+BaseType_t xTaskNotifyIndexed(TaskHandle_t task, UBaseType_t index, uint32_t bits, eNotifyAction action);
+BaseType_t xTaskNotifyIndexedFromISR(TaskHandle_t task, UBaseType_t index, uint32_t bits, eNotifyAction action, BaseType_t *woken);
+""",
 }
 
 
@@ -107,7 +137,7 @@ def main():
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
         command = [args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
-        for path in (fixture, main_dir / "config", main_dir / "render", main_dir / "transport"):
+        for path in (fixture, main_dir / "config", main_dir / "render", main_dir / "transport", main_dir / "core"):
             command.extend(["-I", str(path)])
         sources = [main_dir / "transport/hc_led_transport.c", main_dir / "render/hc_led_render.c",
                    main_dir / "transport/hc_led_encoder.c", main_dir / "render/hc_led_frame.c",
@@ -116,9 +146,9 @@ def main():
             binary = fixture / f"transport_{count}.exe"
             subprocess.run(command + [f"-DHC_LED_DMA_BUFFER_COUNT={count}"] +
                            [str(p) for p in sources] + ["-o", str(binary)], check=True)
-            for scenario in range(15):
+            for scenario in range(39):
                 subprocess.run([str(binary), str(scenario)], check=True)
-        print("PASS: 30 host scenarios; no SPI submission symbols in the mock")
+        print("PASS: 78 host scenarios (30 initialization regressions + 48 admission/transaction scenarios)")
 
 
 if __name__ == "__main__":

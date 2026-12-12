@@ -35,13 +35,18 @@ static bool acknowledge_release(hc_task_id_t id)
            hc_bootstrap_mark_operation(id);
 }
 
-static void wait_notification(void)
+static void wait_notification_for(TickType_t ticks)
 {
     uint32_t notification = 0;
     /* Do not clear bits on entry. An event arriving before this wait is
      * pending. Clear observed bits on exit; authoritative state is rechecked. */
     (void)xTaskNotifyWaitIndexed(HC_NOTIFY_INDEX, 0U, UINT32_MAX,
-                                 &notification, portMAX_DELAY);
+                                 &notification, ticks);
+}
+
+static void wait_notification(void)
+{
+    wait_notification_for(portMAX_DELAY);
 }
 
 static void idle_foundation(hc_task_id_t id)
@@ -57,7 +62,19 @@ static void idle_foundation(hc_task_id_t id)
 void hc_task_safety_entry(void *parameters)
 {
     (void)parameters;
-    idle_foundation(HC_TASK_SAFETY);
+    if (!acknowledge_release(HC_TASK_SAFETY)) {
+        park_aborted(HC_TASK_SAFETY);
+    }
+    bool reported = false;
+    for (;;) {
+        /* Retained Render fault is authoritative even if notification coalesces.
+         * This is only the fault-to-latch path, not functional Safety (M05). */
+        hc_render_fault_t fault;
+        if (!reported && hc_render_fault_get(&fault) && fault.count != 0U) {
+            reported = hc_emergency_publish(HC_EMERGENCY_RENDER_FAULT);
+        }
+        wait_notification();
+    }
 }
 
 static bool observe_emergency(uint32_t *handled_generation)
@@ -82,6 +99,8 @@ void hc_task_control_entry(void *parameters)
     if (!acknowledge_release(HC_TASK_CONTROL)) {
         park_aborted(HC_TASK_CONTROL);
     }
+    /* Foundation remains fail-closed; there is no grant path in M03.D.1. */
+    (void)hc_tx_admission_revoke();
     uint32_t handled_emergency_generation = 0;
     for (;;) {
         /* Initial check also handles an emergency published before startup. */
@@ -161,6 +180,10 @@ void hc_task_render_entry(void *parameters)
             last_revision = state.revision;
             hc_tasks_record_render_revision(last_revision);
         }
-        wait_notification();
+        /* Completion IRQ/revoke wake immediately. While ownership is retained,
+         * one tick is a bounded fallback even if no result arrives. The final
+         * microsecond deadline timer and frame scheduler belong to M03.D.2. */
+        const bool outstanding = hc_led_render_service();
+        wait_notification_for(outstanding ? 1U : portMAX_DELAY);
     }
 }

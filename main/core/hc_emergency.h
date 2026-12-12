@@ -19,4 +19,34 @@ bool hc_emergency_init(void);
 bool hc_emergency_publish(hc_emergency_reason_t reason);
 bool hc_emergency_get(hc_emergency_state_t *copy);
 
+/* The admission reservation, permission, latch and fault inhibit share one lock.
+ * M03.D.1 deliberately has no grant API. Control can revoke only; Render
+ * reserves/releases one outstanding operation. None of these calls performs I/O.
+ */
+bool hc_tx_admission_revoke(void);
+bool hc_tx_admission_allowed(void);
+bool hc_tx_admission_reserve(void);
+bool hc_tx_admission_release(void);
+
+typedef enum {
+    HC_RENDER_FAULT_NONE = 0,
+    HC_RENDER_FAULT_ENCODE,
+    HC_RENDER_FAULT_SUBMISSION,
+    HC_RENDER_FAULT_RESULT,
+    HC_RENDER_FAULT_DESCRIPTOR,
+    HC_RENDER_FAULT_TIMEOUT,
+    HC_RENDER_FAULT_ADMISSION
+} hc_render_fault_reason_t;
+
+typedef struct {
+    hc_render_fault_reason_t first_reason, last_reason;
+    int32_t first_error, last_error;
+    int64_t first_timestamp_us, last_timestamp_us;
+    uint32_t count;
+} hc_render_fault_t;
+
+/* Render writes; Safety consumes. Store/inhibit before notification; no mutex. */
+bool hc_render_fault_publish(hc_render_fault_reason_t reason, int32_t error);
+bool hc_render_fault_get(hc_render_fault_t *copy);
+
 #endif

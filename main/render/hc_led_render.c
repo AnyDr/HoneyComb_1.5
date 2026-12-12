@@ -37,3 +37,11 @@ failed:
     hc_led_render_abort();
     return err;
 }
+
+bool hc_led_render_service(void)
+{
+    hc_led_transport_observe_permission();
+    hc_led_tx_result_t result;
+    (void)hc_led_transport_service(&result);
+    return hc_led_transport_has_outstanding();
+}

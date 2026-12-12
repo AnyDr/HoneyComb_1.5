@@ -14,7 +14,7 @@
 - Never build without the current milestone's authorization. Never flash or erase hardware without explicit operator authorization; observe architecture backup/isolation prerequisites.
 - Do not commit, tag, add remotes or push without authorization. Preserve effective build metadata for qualified builds.
 - Report all modified files and verification results. Distinguish facts from assumptions; never claim an unperformed build, test or electrical check passed.
-- Stop at the approved milestone boundary in PROJECT_STATUS. M02.E extended qualification is deferred by the operator; M03.A/B/C development and the segment 68 geometry correction are approved. Further implementation and every hardware test require their respective authorization.
+- Stop at the approved milestone boundary in PROJECT_STATUS. M02.E extended qualification is deferred by the operator; M03.A/B/C, M03.D.1/D.2/D.3 decomposition and the segment 68 geometry correction are approved; current APPLY is M03.D.1 only. Further implementation and every hardware test require their respective authorization.
 
 M02.D implementation boundary:
 - Six application tasks by default. Only HC_Monitor performs functional diagnostics; the other five are foundation placeholders.
@@ -51,7 +51,7 @@ The table describes module responsibilities; unimplemented directories are not k
 | `verification` | Future host tests and verification resources |
 | `docs` | Approved architecture and project status |
 
-A single `main` component is used. Configuration headers are included in `main.c`, so their compile-time checks participate in subsequent builds. M03.C initializes SPI/DMA only from HC_Render PREPARE; there is no TX API or functional lamp activation.
+A single `main` component is used. Configuration headers are included in `main.c`, so their compile-time checks participate in subsequent builds. HC_Render initializes SPI/DMA during PREPARE. M03.D.1 adds guarded transaction APIs, shared reservation/revoke and retained Render faults; no production TX grant, frame scheduler, test mode or functional lamp activation. Further patches retain their approved boundaries.
 
 ## Standard build and artifact retention
 

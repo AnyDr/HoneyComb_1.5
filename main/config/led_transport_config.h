@@ -8,7 +8,7 @@
 #include "resource_config.h"
 
 /* APPROVED transport selection. These definitions do not initialize SPI or
- * allocate DMA; HC_Render owns resource initialization and no TX in M03.C.
+ * allocate DMA; HC_Render owns initialization and transaction management.
  */
 #define HC_LED_SPI_HOST                    SPI2_HOST
 #define HC_LED_SPI_MOSI_GPIO               HC_GPIO_LED_MOSI
@@ -30,6 +30,8 @@
 #define HC_LED_SPI_SYMBOL_ZERO       0x8U /* 1000 */
 #define HC_LED_SPI_SYMBOL_ONE        0xCU /* 1100 */
 #define HC_LED_RESET_INTERVAL_US     320U
+#define HC_LED_TX_TIMEOUT_US         100000LL
+_Static_assert(HC_LED_TX_TIMEOUT_US > 0, "TX timeout must be positive");
 
 /* Preserve the physical color mapping of V1.0; 0 is an explicit test option. */
 #ifndef HC_LED_SWAP_RG

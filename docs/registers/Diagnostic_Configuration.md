@@ -21,12 +21,13 @@ Development defaults: enabled=1, log=1, task details/profiling as needed, init m
 
 ### Transport qualification controls
 
-Source: [resource_config.h](../../main/config/resource_config.h), [led_transport_config.h](../../main/config/led_transport_config.h). M03.C implements resource initialization and RAM-only frame preparation. Boot reports requested/driver-calculated SPI frequency, max transaction size, buffer count/size/alignment and overlapping internal/DMA heap snapshots. Physical waveform, submission and periodic Render diagnostics remain unqualified.
+Source: [resource_config.h](../../main/config/resource_config.h), [led_transport_config.h](../../main/config/led_transport_config.h). M03.C resource initialization and RAM-only frame preparation are verified on ESP32. M03.D.1 adds guarded transaction APIs, shared reservation/revoke and retained fault record; positive permission exists only in host tests. Boot reports requested/driver-calculated SPI frequency, max transaction size, buffer count/size/alignment and overlapping internal/DMA heap snapshots. Physical waveform, target submission and periodic Render diagnostics remain unqualified.
 
 | Symbol | Tracked | Allowed / approved candidate | Purpose / side effects |
 |---|---:|---|---|
 | HC_LED_DMA_BUFFER_COUNT | 2 | 1 or 2, explicit | Single/double mode; 10784 B each, no silent fallback. Single mode changes overlap/throughput. |
 | HC_LED_SPI_CLOCK_HZ | 3200000 | Current provisional; compare achievable 3076923 Hz | Timing profile A/B, B preferred for qualification; scope actual symbols. Do not silently change clock or enable TX. |
+| HC_LED_TX_TIMEOUT_US | 100000 | Initial qualification deadline | From successful SDK submission; nonblocking empty result before deadline is normal; timeout retains quarantine. Not a physical TX duration measurement. |
 | HC_LED_SPI_BITS_PER_DATA_BIT | 4 | 4 | Symbol width, fixed profile. |
 | HC_LED_SPI_SYMBOL_ZERO | 0x8 | 0x8 | 1000, MSB first. |
 | HC_LED_SPI_SYMBOL_ONE | 0xC | 0xC | 1100, MSB first. |
