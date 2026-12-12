@@ -13,9 +13,9 @@
 #include "hc_led_render.h"
 #include "hc_render_schedule.h"
 #include "system_monitor_config.h"
-#if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY || HC_DIAG_TEST_DYNAMIC_30FPS
+#include "task_config.h"
+#include "hc_current_sensor.h"
 #include "esp_timer.h"
-#endif
 
 static const char *const TAG = "HC_FOUNDATION";
 
@@ -267,7 +267,32 @@ void hc_task_control_entry(void *parameters)
 void hc_task_telemetry_entry(void *parameters)
 {
     (void)parameters;
-    idle_foundation(HC_TASK_TELEMETRY);
+    if (!hc_tasks_mark_entry_started(HC_TASK_TELEMETRY) ||
+        !hc_bootstrap_acknowledge_task(HC_TASK_TELEMETRY) ||
+        !hc_bootstrap_wait_prepare(HC_TASK_TELEMETRY)) {
+        park_aborted(HC_TASK_TELEMETRY);
+    }
+    hc_telemetry_snapshot_t snapshot = {.telemetry_status = HC_SUBSYSTEM_DEGRADED};
+    /* Sensor init failure is a degraded channel, not a mandatory task failure.
+     * PREPARE does not acquire measurements or authorize power. */
+    hc_current_sensor_init(&snapshot.current);
+    if (!hc_bootstrap_mark_prepared(HC_TASK_TELEMETRY) ||
+        !hc_bootstrap_wait_task_release(HC_TASK_TELEMETRY) ||
+        !hc_bootstrap_mark_operation(HC_TASK_TELEMETRY)) {
+        park_aborted(HC_TASK_TELEMETRY);
+    }
+    bool dirty = true;
+    for (;;) {
+        if (hc_current_sensor_service(&snapshot.current)) dirty = true;
+        if (dirty) {
+            snapshot.timestamp_us = esp_timer_get_time();
+            /* Overall Telemetry remains degraded until temperature is implemented. */
+            if (snapshot.revision != UINT64_MAX) ++snapshot.revision;
+            if (hc_snapshots_publish_telemetry(&snapshot)) dirty = false;
+            else if (snapshot.publication_errors != UINT32_MAX) ++snapshot.publication_errors;
+        }
+        wait_notification_for(pdMS_TO_TICKS(HC_TELEMETRY_SERVICE_INTERVAL_MS));
+    }
 }
 
 void hc_task_input_entry(void *parameters)

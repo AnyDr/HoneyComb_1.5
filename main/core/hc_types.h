@@ -108,13 +108,34 @@ typedef struct {
     bool standby;
 } hc_control_state_t;
 
+/* Native completed current batch. Availability, validity and historical
+ * success remain distinct; zero is a possible measured value. */
 typedef struct {
+    uint64_t sequence;
+    int64_t started_us, completed_us;
+    int64_t current_ua, power_uw;
+    int32_t latest_raw, latest_mv, mean_mv, min_mv, max_mv;
+    int32_t error;
+    uint16_t valid_samples, failed_samples;
+    bool available, valid, raw_valid, voltage_valid, statistics_valid;
+    bool calibration_available, saturated, negative, extrapolated;
+} hc_current_measurement_t;
+
+typedef struct {
+    bool enabled, initialized, calibration_available, acquiring;
+    hc_subsystem_status_t status;
+    int32_t initialization_error, calibration_error;
+    hc_current_measurement_t latest_attempt, last_success;
+} hc_current_channel_t;
+
+typedef struct {
+    uint64_t revision;
     int64_t timestamp_us;
-    int64_t current_timestamp_us;
+    hc_current_channel_t current;
+    uint32_t publication_errors;
+    /* Temperature remains unavailable until M04.B. */
     int64_t temperature_timestamp_us;
-    bool current_valid;
     bool temperature_valid;
-    float current_a;
     float temperature_c;
     hc_subsystem_status_t telemetry_status;
 } hc_telemetry_snapshot_t;
@@ -233,7 +254,10 @@ typedef struct {
     bool standby, render_tx_permission, emergency_latched;
     bool current_valid, temperature_valid;
     uint64_t current_age_us, temperature_age_us;
-    float current_a, temperature_c;
+    bool current_fresh;
+    uint32_t telemetry_publication_errors;
+    hc_current_channel_t current;
+    float temperature_c;
     hc_emergency_reason_t emergency_reason;
     hc_subsystem_status_t control_status, power_status, renderer_status, transport_status;
     hc_subsystem_status_t telemetry_status, safety_status, communication_status;

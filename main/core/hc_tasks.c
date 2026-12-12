@@ -138,9 +138,10 @@ bool hc_tasks_mark_operational(hc_task_id_t id)
         entry->operational = true;
         entry->operation_timestamp_us = now;
         entry->startup_status = HC_STARTUP_OPERATIONAL;
-        /* Monitor is implemented, but not READY until a sample is published.
-         * All lamp-functional subsystems remain unimplemented. */
+        /* Task operational status is not functional readiness. Telemetry
+         * has current acquisition only; its own snapshot describes channels. */
         if (id == HC_TASK_MONITOR) entry->subsystem_status = HC_SUBSYSTEM_INITIALIZING;
+        if (id == HC_TASK_TELEMETRY) entry->subsystem_status = HC_SUBSYSTEM_DEGRADED;
     }
     portEXIT_CRITICAL(&s_registry_lock);
     return ok;

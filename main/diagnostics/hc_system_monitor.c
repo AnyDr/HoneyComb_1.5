@@ -15,6 +15,7 @@
 #include "hc_tasks.h"
 #include "resource_config.h"
 #include "hc_render_schedule.h"
+#include "current_sensor_config.h"
 
 _Static_assert(sizeof(configRUN_TIME_COUNTER_TYPE) == 8U, "Monitor needs 64-bit runtime counters");
 _Static_assert(sizeof(StackType_t) == 1U, "Stack HWM units must be bytes on ESP32");
@@ -181,17 +182,22 @@ static void collect_subsystems(hc_monitor_metrics_t *m)
     hc_telemetry_snapshot_t telemetry;
     m->telemetry_valid = hc_snapshots_get_telemetry(&telemetry);
     m->current_valid = false;
+    m->current_fresh = false;
     m->temperature_valid = false;
     if (m->telemetry_valid) {
         const int64_t now = esp_timer_get_time();
         m->telemetry_status = telemetry.telemetry_status;
-        m->current_valid = telemetry.current_valid && telemetry.current_timestamp_us >= 0 &&
-                           now >= telemetry.current_timestamp_us;
+        m->current = telemetry.current;
+        m->telemetry_publication_errors = telemetry.publication_errors;
+        const hc_current_measurement_t *current = &telemetry.current.latest_attempt;
+        m->current_valid = current->available && current->valid &&
+            current->started_us >= 0 && current->completed_us >= current->started_us &&
+            now >= current->completed_us;
         m->temperature_valid = telemetry.temperature_valid && telemetry.temperature_timestamp_us >= 0 &&
                                now >= telemetry.temperature_timestamp_us;
         if (m->current_valid) {
-            m->current_a = telemetry.current_a;
-            m->current_age_us = (uint64_t)(now - telemetry.current_timestamp_us);
+            m->current_age_us = (uint64_t)(now - current->completed_us);
+            m->current_fresh = m->current_age_us < HC_CURRENT_CACHE_MAX_AGE_US;
         }
         if (m->temperature_valid) {
             m->temperature_c = telemetry.temperature_c;
@@ -455,6 +461,28 @@ static void report(const hc_system_snapshot_t *system)
     ESP_LOGI(TAG, "TELEMETRY Status=%s Current=%s Temp=%s",
              m->telemetry_valid ? status_name(m->telemetry_status) : "N/A",
              m->current_valid ? "VALID" : "N/A", m->temperature_valid ? "VALID" : "N/A");
+    if (m->telemetry_valid && m->telemetry_status != HC_SUBSYSTEM_UNIMPLEMENTED) {
+        const hc_current_channel_t *c = &m->current;
+        const hc_current_measurement_t *a = &c->latest_attempt;
+        ESP_LOGI(TAG, "TELEMETRY ADC Status=%s Enabled=%u Init=%u Cal=%u Acquiring=%u InitErr=%" PRId32 " CalErr=%" PRId32 " PublishErrors=%" PRIu32,
+                 status_name(c->status), (unsigned)c->enabled, (unsigned)c->initialized,
+                 (unsigned)c->calibration_available, (unsigned)c->acquiring,
+                 c->initialization_error, c->calibration_error, m->telemetry_publication_errors);
+        if (a->available) {
+            ESP_LOGI(TAG, "TELEMETRY Current attempt=%" PRIu64 " LastSuccess=%" PRIu64 " Samples=%u valid/%u failed Error=%" PRId32 " Saturated=%u",
+                     a->sequence, c->last_success.sequence, (unsigned)a->valid_samples,
+                     (unsigned)a->failed_samples, a->error, (unsigned)a->saturated);
+            if (a->raw_valid) ESP_LOGI(TAG, "TELEMETRY ADC raw=%" PRId32, a->latest_raw);
+            if (a->voltage_valid) ESP_LOGI(TAG, "TELEMETRY ADC latest=%" PRId32 "mV", a->latest_mv);
+            if (a->statistics_valid)
+                ESP_LOGI(TAG, "TELEMETRY ADC mean/min/max=%" PRId32 "/%" PRId32 "/%" PRId32 "mV",
+                         a->mean_mv, a->min_mv, a->max_mv);
+            if (m->current_valid)
+                ESP_LOGI(TAG, "TELEMETRY I=%" PRId64 "uA DC=%" PRId64 "uW Age=%" PRIu64 "ms Fresh=%u Extrapolated=%u Negative=%u",
+                         a->current_ua, a->power_uw, m->current_age_us / 1000U,
+                         (unsigned)m->current_fresh, (unsigned)a->extrapolated, (unsigned)a->negative);
+        }
+    }
 #endif
 #if HC_DIAG_SAFETY_ENABLED
     ESP_LOGI(TAG, "SAFETY Status=%s Latch=%s",

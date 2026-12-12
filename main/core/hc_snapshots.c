@@ -34,14 +34,8 @@ bool hc_snapshots_init(void)
     s_control.power_status = HC_SUBSYSTEM_NOT_INITIALIZED;
     s_control.standby = true;
 
-    s_telemetry.timestamp_us = now;
-    s_telemetry.current_timestamp_us = 0;
-    s_telemetry.temperature_timestamp_us = 0;
-    s_telemetry.current_valid = false;
-    s_telemetry.temperature_valid = false;
-    s_telemetry.current_a = 0.0f;
-    s_telemetry.temperature_c = 0.0f;
-    s_telemetry.telemetry_status = HC_SUBSYSTEM_UNIMPLEMENTED;
+    s_telemetry = (hc_telemetry_snapshot_t){.timestamp_us = now,
+        .telemetry_status = HC_SUBSYSTEM_UNIMPLEMENTED};
 
     s_safety.timestamp_us = now;
     s_safety.revision = 0;
@@ -120,7 +114,7 @@ bool hc_snapshots_peek_render(hc_render_state_t *copy)
     return xQueuePeek(s_render_mailbox, copy, 0) == pdPASS;
 }
 
-static bool render_snapshot_owner(hc_task_id_t id)
+static bool snapshot_owner(hc_task_id_t id)
 {
     const TaskHandle_t owner = hc_tasks_get_notification_handle(id);
     return owner != NULL && xTaskGetCurrentTaskHandle() == owner;
@@ -128,7 +122,7 @@ static bool render_snapshot_owner(hc_task_id_t id)
 
 bool hc_snapshots_publish_render_metrics(const hc_render_snapshot_t *snapshot)
 {
-    if (!snapshot || !render_snapshot_owner(HC_TASK_RENDER) || !s_snapshot_mutex ||
+    if (!snapshot || !snapshot_owner(HC_TASK_RENDER) || !s_snapshot_mutex ||
         xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) return false;
     /* Retain an unacknowledged endpoint even if a newer ordinary record exists. */
     const hc_render_completion_t held = s_render_metrics.mandatory_completion;
@@ -163,7 +157,7 @@ bool hc_snapshots_get_render_metrics(hc_render_snapshot_t *copy)
 
 bool hc_snapshots_ack_render_completion(uint64_t frame_id)
 {
-    if (!frame_id || !render_snapshot_owner(HC_TASK_CONTROL) || !s_snapshot_mutex ||
+    if (!frame_id || !snapshot_owner(HC_TASK_CONTROL) || !s_snapshot_mutex ||
         xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) return false;
     const bool matches = s_render_metrics.mandatory_completion.valid &&
                          s_render_metrics.mandatory_completion.frame_id == frame_id;
@@ -179,7 +173,7 @@ bool hc_snapshots_ack_render_completion(uint64_t frame_id)
 
 bool hc_snapshots_get_render_ack(uint64_t *frame_id)
 {
-    if (!frame_id || !render_snapshot_owner(HC_TASK_RENDER) || !s_snapshot_mutex ||
+    if (!frame_id || !snapshot_owner(HC_TASK_RENDER) || !s_snapshot_mutex ||
         xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) return false;
     *frame_id = s_render_ack;
     xSemaphoreGive(s_snapshot_mutex);
@@ -188,8 +182,8 @@ bool hc_snapshots_get_render_ack(uint64_t *frame_id)
 
 bool hc_snapshots_publish_telemetry(const hc_telemetry_snapshot_t *snapshot)
 {
-    if (snapshot == NULL || s_snapshot_mutex == NULL ||
-        xSemaphoreTake(s_snapshot_mutex, portMAX_DELAY) != pdTRUE) {
+    if (!snapshot || !snapshot_owner(HC_TASK_TELEMETRY) || !s_snapshot_mutex ||
+        xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) {
         return false;
     }
     s_telemetry = *snapshot;
@@ -200,7 +194,7 @@ bool hc_snapshots_publish_telemetry(const hc_telemetry_snapshot_t *snapshot)
 bool hc_snapshots_get_telemetry(hc_telemetry_snapshot_t *copy)
 {
     if (copy == NULL || s_snapshot_mutex == NULL ||
-        xSemaphoreTake(s_snapshot_mutex, portMAX_DELAY) != pdTRUE) {
+        xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) {
         return false;
     }
     *copy = s_telemetry;

@@ -22,7 +22,7 @@ typedef int esp_err_t;
 #define ESP_ERR_TIMEOUT 0x107
 const char *esp_err_to_name(esp_err_t err);
 """,
-    "sdkconfig.h": "#pragma once\n#define CONFIG_IDF_TARGET_ESP32 1\n",
+    "sdkconfig.h": "#pragma once\n#define CONFIG_IDF_TARGET_ESP32 1\n#define CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ 160\n",
     "driver/gpio.h": """#pragma once
 #include <stdint.h>
 #define SOC_GPIO_VALID_GPIO_MASK UINT64_MAX
@@ -110,6 +110,11 @@ esp_err_t esp_timer_delete(esp_timer_handle_t timer);
 """,
     "freertos/FreeRTOS.h": """#pragma once
 #include <stdint.h>
+#include "sdkconfig.h"
+#define configNUMBER_OF_CORES 2
+#define configTICK_RATE_HZ 100
+#define configMAX_PRIORITIES 25
+typedef uint32_t StackType_t;
 typedef int BaseType_t;
 typedef unsigned UBaseType_t;
 typedef uint32_t TickType_t;
@@ -170,7 +175,7 @@ def main():
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
         command = [args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
-        for path in (fixture, main_dir / "config", main_dir / "render", main_dir / "transport", main_dir / "core"):
+        for path in (fixture, main_dir / "config", main_dir / "render", main_dir / "transport", main_dir / "core", main_dir / "telemetry"):
             command.extend(["-I", str(path)])
         sources = [main_dir / "transport/hc_led_transport.c", main_dir / "render/hc_led_render.c",
                    main_dir / "transport/hc_led_encoder.c", main_dir / "render/hc_led_frame.c", main_dir / "render/hc_render_schedule.c",

@@ -19,6 +19,7 @@ bool hc_snapshots_get_render_metrics(hc_render_snapshot_t *copy);
 bool hc_snapshots_ack_render_completion(uint64_t frame_id);
 bool hc_snapshots_get_render_ack(uint64_t *frame_id);
 
+/* Telemetry owner only; bounded copy, retry publication on contention. */
 bool hc_snapshots_publish_telemetry(const hc_telemetry_snapshot_t *snapshot);
 bool hc_snapshots_get_telemetry(hc_telemetry_snapshot_t *copy);
 

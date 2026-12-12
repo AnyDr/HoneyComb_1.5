@@ -5,7 +5,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 
-static int render, control, other, mutex, queue;
+static int render, control, telemetry, other, mutex, queue;
 static TaskHandle_t task = &render;
 static bool busy, locked;
 static uint32_t render_notifications, control_notifications;
@@ -17,6 +17,7 @@ TaskHandle_t hc_tasks_get_notification_handle(hc_task_id_t id)
     assert(!locked);
     if (id == HC_TASK_RENDER) return &render;
     if (id == HC_TASK_CONTROL) return &control;
+    if (id == HC_TASK_TELEMETRY) return &telemetry;
     return NULL;
 }
 BaseType_t xTaskNotifyIndexed(TaskHandle_t t, UBaseType_t index, uint32_t bits, eNotifyAction action)
@@ -88,6 +89,17 @@ int main(void)
     s.mandatory_completion.valid = false;
     assert(hc_snapshots_publish_render_metrics(&s));
     assert(hc_snapshots_get_render_metrics(&copy) && !copy.mandatory_completion.valid);
+    hc_telemetry_snapshot_t sensor = {.revision = 1,
+        .current.latest_attempt = {.available = true, .valid = true, .current_ua = -15200}}, read = {0};
+    assert(!hc_snapshots_publish_telemetry(&sensor)); /* Render cannot publish Telemetry. */
+    task = &telemetry;
+    busy = true;
+    assert(!hc_snapshots_publish_telemetry(&sensor) && !hc_snapshots_get_telemetry(&read));
+    busy = false;
+    assert(hc_snapshots_publish_telemetry(&sensor));
+    task = &other;
+    assert(hc_snapshots_get_telemetry(&read) && read.revision == 1 &&
+           read.current.latest_attempt.current_ua == -15200);
     printf("PASS: actual snapshot mutex, owner, held completion/ack and mailbox separation; native sizeof Render=%zu System=%zu B\n", sizeof(hc_render_snapshot_t), sizeof(hc_system_snapshot_t));
     return 0;
 }
