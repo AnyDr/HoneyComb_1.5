@@ -10,6 +10,7 @@
 #include "hc_led_transport.h"
 #include "hc_led_render.h"
 #include "hc_render_schedule.h"
+#include "diagnostic_config.h"
 /* Include the actual arbiter in this host translation unit to inject permission
  * privately. Production firmware has no grant API or test-enabled build flag. */
 #include "hc_emergency.c"
@@ -593,13 +594,111 @@ static void render_scenario(void)
     hc_led_render_abort(); assert(!timer_created && !bus && allocated == freed);
 }
 
+#if HC_DIAG_TEST_HEADLESS_RENDER
+static void check_headless_frame(unsigned phase)
+{
+    const uint8_t *p = visible[0];
+    for (size_t i = 0; i < HC_LED_PIXEL_COUNT; ++i) {
+        const uint8_t value = (uint8_t)(i + phase);
+        const uint8_t g = value, r = (uint8_t)(value ^ 0x55U), b = (uint8_t)~value;
+        const uint8_t colors[] = {HC_LED_SWAP_RG ? r : g, HC_LED_SWAP_RG ? g : r, b};
+        for (size_t c = 0; c < 3; ++c) {
+            const unsigned v = (unsigned)colors[c] * 128U / 255U;
+            for (int bit = 7; bit >= 1; bit -= 2) {
+                const unsigned expected = ((v & (1U << bit)) ? 0xC0U : 0x80U) |
+                    ((v & (1U << (bit - 1))) ? 0x0CU : 0x08U);
+                assert(*p++ == expected);
+            }
+        }
+    }
+    for (size_t i = 0; i < HC_LED_RESET_PADDING_BYTES; ++i) assert(*p++ == 0U);
+}
+
+static void check_headless_idle(void)
+{
+    assert(!queue_calls && !pending && !hc_led_transport_has_outstanding());
+    assert(!render_snapshot.submitted && !render_snapshot.completed && !render_snapshot.returned);
+    assert(!render_snapshot.tx_permission && !render_snapshot.requested_valid &&
+           !render_snapshot.prepared_valid && !render_snapshot.completed_valid);
+    assert(!render_snapshot.latest_completion.valid && !render_snapshot.mandatory_completion.valid);
+    assert(render_snapshot.free_count == HC_LED_DMA_BUFFER_COUNT && !render_snapshot.ready_count &&
+           !render_snapshot.quarantine_count && calls == HC_LED_DMA_BUFFER_COUNT);
+}
+
+static void headless_scenario(void)
+{
+    assert(hc_led_render_prepare() == ESP_OK);
+    hc_render_job_t j = job(1, 0, false);
+    const uint64_t epoch = now_us;
+    if (scenario == 57) emergency_fixture();
+    if (scenario == 59) grant_fixture();
+    service();
+    assert(hc_led_render_request(&j) == ESP_ERR_INVALID_STATE);
+    check_headless_idle();
+    if (scenario == 57 || scenario == 59) {
+        assert(!render_snapshot.prepared);
+        if (scenario == 59) assert(render_snapshot.first_fault == HC_RENDER_FAULT_ADMISSION);
+    } else {
+        assert(render_snapshot.prepared == 1);
+        check_headless_frame(0);
+        if (scenario == 55) {
+            for (unsigned n = 1; n < 300; ++n) {
+                const uint64_t due = epoch + (uint64_t)n * 1000000U / 30U;
+                assert(hc_led_render_arm_wake() && timer_due == due);
+                wake_at(due);
+                assert(render_snapshot.prepared == n + 1U && !render_snapshot.missed);
+                check_headless_frame(n);
+                check_headless_idle();
+            }
+            assert(hc_led_render_arm_wake() && timer_due == epoch + 10000000);
+            wake_at(timer_due);
+            assert(render_snapshot.prepared == 300 && !render_snapshot.missed);
+        } else if (scenario == 56) {
+            wake_at(epoch + 1000000);
+            assert(render_snapshot.prepared == 2 && render_snapshot.missed == 29);
+            check_headless_frame(30);
+            service(); assert(render_snapshot.prepared == 2);
+            wake_at(epoch + 10000000);
+            assert(render_snapshot.prepared == 2 && render_snapshot.missed == 298);
+        } else if (scenario == 58) {
+            emergency_fixture();
+            wake_at(epoch + 33333);
+            assert(render_snapshot.prepared == 1);
+        } else if (scenario == 60) {
+            timer_start_error = true;
+            assert(!hc_led_render_arm_wake());
+            service();
+            assert(render_snapshot.prepared == 1 && render_snapshot.first_fault == HC_RENDER_FAULT_TIMER);
+        } else if (scenario == 61) {
+            grant_fixture();
+            assert(hc_led_render_request(&j) == ESP_ERR_INVALID_STATE);
+            wake_at(epoch + 33333);
+            assert(render_snapshot.prepared == 1 && render_snapshot.first_fault == HC_RENDER_FAULT_ADMISSION);
+        } else assert(false);
+    }
+    const uint64_t prepared = render_snapshot.prepared;
+    wake_at(epoch + 20000000);
+    assert(render_snapshot.prepared == prepared);
+    check_headless_idle();
+    hc_led_render_abort();
+    assert(!timer_created && !bus && allocated == freed);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
     scenario = atoi(argv[1]);
-    assert(scenario >= 0 && scenario < 55);
     assert(hc_emergency_init());
     assert(!hc_emergency_init());
+#if HC_DIAG_TEST_HEADLESS_RENDER
+    if (scenario >= 55 && scenario <= 61) {
+        headless_scenario();
+        printf("PASS count=%u headless scenario=%d\n", (unsigned)HC_LED_DMA_BUFFER_COUNT, scenario);
+        return 0;
+    }
+#endif
+    assert(scenario >= 0 && scenario < 55);
     if (scenario >= 39) {
         render_scenario();
         printf("PASS count=%u render scenario=%d\n", (unsigned)HC_LED_DMA_BUFFER_COUNT, scenario);

@@ -55,6 +55,13 @@
 #define HC_DIAG_IPC_ENABLED 1
 #endif
 
+/* Render & Transport: active RAM-only benchmark, once after RELEASE.
+ * Enable only for an isolated, separately authorized hardware test.
+ * No TX grant, no LED power activation; disabled test code is excluded. */
+#ifndef HC_DIAG_TEST_HEADLESS_RENDER
+#define HC_DIAG_TEST_HEADLESS_RENDER 0
+#endif
+
 #define HC_CHECK_DIAG_BOOL(value) \
     _Static_assert((value) == 0 || (value) == 1, #value " must be 0 or 1")
 HC_CHECK_DIAG_BOOL(HC_SYS_MONITOR_ENABLED);
@@ -73,6 +80,7 @@ HC_CHECK_DIAG_BOOL(HC_DIAG_SAFETY_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_INPUT_AUDIO_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_COMMUNICATION_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_IPC_ENABLED);
+HC_CHECK_DIAG_BOOL(HC_DIAG_TEST_HEADLESS_RENDER);
 #undef HC_CHECK_DIAG_BOOL
 
 /* Derived condition, not an operator setting. No empty periodic report. */

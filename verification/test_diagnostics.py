@@ -81,7 +81,7 @@ int main(void)
 '''
 
 GROUP_FLAGS = ['HC_DIAG_SYSTEM_ENABLED', 'HC_DIAG_CONTROL_ENABLED', 'HC_DIAG_COMMANDS_ENABLED', 'HC_DIAG_POWER_ENABLED', 'HC_DIAG_PRESENTATION_ENABLED', 'HC_DIAG_RENDER_TRANSPORT_ENABLED', 'HC_DIAG_TELEMETRY_ENABLED', 'HC_DIAG_SAFETY_ENABLED', 'HC_DIAG_INPUT_AUDIO_ENABLED', 'HC_DIAG_COMMUNICATION_ENABLED', 'HC_DIAG_IPC_ENABLED']
-MASTER_FLAGS = ['HC_SYS_MONITOR_ENABLED', 'HC_SYS_MONITOR_LOG_ENABLED', 'HC_SYS_MONITOR_INIT_MEMORY', 'HC_SYS_MONITOR_TASK_DETAILS', 'HC_SYS_MONITOR_PROFILING']
+MASTER_FLAGS = ['HC_SYS_MONITOR_ENABLED', 'HC_SYS_MONITOR_LOG_ENABLED', 'HC_SYS_MONITOR_INIT_MEMORY', 'HC_SYS_MONITOR_TASK_DETAILS', 'HC_SYS_MONITOR_PROFILING', 'HC_DIAG_TEST_HEADLESS_RENDER']
 
 PREFIXES = (
     ("Uptime=", "HEAP ", "STACK ", "MON ", "TASK ", "PROFILE "),
@@ -164,7 +164,7 @@ def main():
         for invalid in [name + "=2" for name in GROUP_FLAGS + MASTER_FLAGS]:
             result = subprocess.run(command + ["-D" + invalid], capture_output=True, text=True)
             assert result.returncode != 0 and "static assertion failed" in result.stderr, invalid
-        print("PASS: 17 UART configurations, 34 valid/unavailable reports, 16 invalid configurations rejected")
+        print("PASS: 17 UART configurations, 34 valid/unavailable reports, 17 invalid configurations rejected")
 
 
 if __name__ == "__main__":

@@ -177,6 +177,14 @@ def main():
             for scenario in range(55):
                 subprocess.run([str(binary), str(scenario)], check=True)
         print("PASS: 110 host scenarios (78 regression + 32 scheduler/Render integration)")
+        for count in (1, 2):
+            binary = fixture / f"headless_{count}.exe"
+            subprocess.run(command + [f"-DHC_LED_DMA_BUFFER_COUNT={count}",
+                                      "-DHC_DIAG_TEST_HEADLESS_RENDER=1"] +
+                           [str(p) for p in sources] + ["-o", str(binary)], check=True)
+            for scenario in range(55, 62):
+                subprocess.run([str(binary), str(scenario)], check=True)
+        print("PASS: 14 headless scenarios, including 300-slot full payload verification per buffer mode")
         binary = fixture / "schedule.exe"
         subprocess.run(command + [str(main_dir / "render/hc_render_schedule.c"),
                                   str(root / "verification/schedule_test.c"), "-o", str(binary)], check=True)

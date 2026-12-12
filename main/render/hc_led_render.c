@@ -6,6 +6,10 @@
 #include "hc_emergency.h"
 #include "hc_snapshots.h"
 #include "freertos/task.h"
+#include "diagnostic_config.h"
+#if HC_DIAG_TEST_HEADLESS_RENDER
+#include <inttypes.h>
+#endif
 
 static const char *const TAG = "HC_RENDER";
 static hc_led_frame_t s_frame;
@@ -164,7 +168,8 @@ esp_err_t hc_led_render_request(const hc_render_job_t *job)
         (!job->source && job->metadata.kind != HC_FRAME_BLACK) ||
         (job->metadata.mandatory && job->period_us != 0U) ||
         (job->period_us && job->period_us < HC_RENDER_30FPS_PERIOD_US)) return ESP_ERR_INVALID_ARG;
-    if (!is_owner() || !s_operational || !hc_tx_admission_allowed() || s_timer_failed ||
+    if (HC_DIAG_TEST_HEADLESS_RENDER || !is_owner() || !s_operational ||
+        !hc_tx_admission_allowed() || s_timer_failed ||
         s_mandatory_pending || s_metrics.mandatory_completion.valid) return ESP_ERR_INVALID_STATE;
     hc_emergency_state_t emergency;
     if (!hc_emergency_get(&emergency) || emergency.latched ||
@@ -346,16 +351,113 @@ static void publish_metrics(void)
     s_snapshot_pending = !hc_snapshots_publish_render_metrics(&s_metrics);
 }
 
+#if HC_DIAG_TEST_HEADLESS_RENDER
+/* This benchmark owns no new task, buffer or timer. The ordinary frame-job
+ * path is disabled in this build. The existing cadence, encoder and slot
+ * ownership are exercised without ever calling submission or granting TX. */
+enum { HC_HEADLESS_SECONDS = 10, HC_HEADLESS_FRAMES = HC_HEADLESS_SECONDS * 30 };
+static hc_render_schedule_t s_headless_schedule;
+static bool s_headless_done;
+
+static void headless_finish(const char *result)
+{
+    s_headless_schedule.active = false;
+    s_headless_done = true;
+    ESP_LOGI(TAG, "HEADLESS %s RAM prepared=%" PRIu64 "/%u missed=%" PRIu64
+             " generateMax=%" PRIu64 "us encodeMax=%" PRIu64 "us submitted=%" PRIu64
+             " completed=%" PRIu64 "; no TX expected",
+             result, s_metrics.prepared, (unsigned)HC_HEADLESS_FRAMES, s_metrics.missed,
+             s_metrics.render_time.max_us, s_metrics.encode_time.max_us,
+             s_metrics.submitted, s_metrics.completed);
+}
+
+static void headless_service(void)
+{
+    /* Even an unexpected positive permission cannot enter the submission path. */
+    if (hc_tx_admission_allowed()) {
+        (void)hc_render_fault_publish(HC_RENDER_FAULT_ADMISSION, ESP_ERR_INVALID_STATE);
+        if (!s_headless_done) headless_finish("ABORT_PERMISSION");
+        return;
+    }
+    if (s_headless_done) return;
+    hc_emergency_state_t emergency;
+    hc_render_fault_t fault;
+    if (s_timer_failed || !hc_emergency_get(&emergency) || emergency.latched ||
+        !hc_render_fault_get(&fault) || fault.count) {
+        headless_finish("ABORT_INHIBITED");
+        return;
+    }
+    hc_led_transport_info_t info;
+    if (!hc_led_transport_get_info(&info) || !info.ready || info.faulted ||
+        info.free_count != HC_LED_DMA_BUFFER_COUNT || info.outstanding_count || info.quarantine_count) {
+        (void)hc_render_fault_publish(HC_RENDER_FAULT_ADMISSION, ESP_ERR_INVALID_STATE);
+        headless_finish("ABORT_OWNERSHIP");
+        return;
+    }
+    const uint64_t now = now_us();
+    if (!s_headless_schedule.active) {
+        if (now > INT64_MAX - HC_HEADLESS_SECONDS * UINT64_C(1000000) ||
+            !hc_render_schedule_set(&s_headless_schedule, HC_RENDER_30FPS_PERIOD_US, now, true)) {
+            headless_finish("ABORT_CLOCK");
+            return;
+        }
+        ESP_LOGI(TAG, "HEADLESS START: %u slots at 30 FPS, brightness=128, RAM only, TX locked",
+                 (unsigned)HC_HEADLESS_FRAMES);
+    }
+    const uint64_t end = s_headless_schedule.epoch_us + HC_HEADLESS_SECONDS * UINT64_C(1000000);
+    /* Re-read after the start log: elapsed time includes scheduling and logging. */
+    const uint64_t actual = now_us();
+    if (actual >= end) {
+        add(&s_metrics.missed, HC_HEADLESS_FRAMES - s_headless_schedule.next_slot);
+        headless_finish(s_metrics.prepared == HC_HEADLESS_FRAMES && !s_metrics.missed ?
+                        "COMPLETE" : "INCOMPLETE");
+        return;
+    }
+    uint64_t due, skipped;
+    if (!hc_render_schedule_take(&s_headless_schedule, actual, &due, &skipped)) return;
+    add(&s_metrics.missed, skipped);
+    /* Deterministic changing normalized GRB, full frame, fixed brightness.
+     * Synthetic work, not an actual animation or measured optical output. */
+    const uint64_t start = now_us();
+    const uint8_t phase = (uint8_t)(s_headless_schedule.next_slot - 1U);
+    for (size_t i = 0; i < HC_LED_PIXEL_COUNT; ++i) {
+        const uint8_t value = (uint8_t)(i + phase);
+        const size_t offset = i * HC_LED_COLOR_BYTES_PER_PIXEL;
+        s_frame.grb[offset] = value;
+        s_frame.grb[offset + 1U] = (uint8_t)(value ^ 0x55U);
+        s_frame.grb[offset + 2U] = (uint8_t)~value;
+    }
+    const uint64_t encoded_start = now_us();
+    timing(&s_metrics.render_time, encoded_start - start);
+    size_t slot;
+    esp_err_t err = hc_led_transport_prepare(&s_frame, 128U, &slot);
+    timing(&s_metrics.encode_time, now_us() - encoded_start);
+    if (err == ESP_OK) err = hc_led_transport_discard(slot);
+    if (err != ESP_OK) {
+        if (!hc_render_fault_get(&fault) || !fault.count)
+            (void)hc_render_fault_publish(HC_RENDER_FAULT_ENCODE, err);
+        headless_finish("ABORT_FRAME");
+        return;
+    }
+    /* A deliberate RAM-only discard is neither a dropped TX frame nor a
+     * confirmed presentation. Keep request/submission/completion invalid. */
+    add(&s_metrics.prepared, 1U);
+}
+#endif
+
 bool hc_led_render_service(void)
 {
     if (!is_owner() || !s_timer) return false;
     s_operational = true; /* called only after RELEASE */
     collect_result();
-    if (!hc_tx_admission_allowed()) {
+    if (HC_DIAG_TEST_HEADLESS_RENDER || !hc_tx_admission_allowed()) {
         hc_render_fault_t fault;
         const bool failed = hc_render_fault_get(&fault) && fault.count != 0U;
         cancel_job(failed ? HC_FRAME_FAILED : HC_FRAME_INTERRUPTED);
         hc_led_transport_observe_permission();
+#if HC_DIAG_TEST_HEADLESS_RENDER
+        headless_service();
+#endif
     } else {
         prepare_due();
         submit_ready();
@@ -381,6 +483,10 @@ bool hc_led_render_arm_wake(void)
         if (s_ready_frame.valid && !info.outstanding_count && s_ready_frame.due_us < deadline)
             deadline = s_ready_frame.due_us;
     }
+#if HC_DIAG_TEST_HEADLESS_RENDER
+    const uint64_t test_due = hc_render_schedule_next(&s_headless_schedule);
+    if (test_due < deadline) deadline = test_due;
+#endif
     esp_err_t err = esp_timer_stop(s_timer);
     if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) { timer_fault(err); return false; }
     const uint64_t after = now_us();

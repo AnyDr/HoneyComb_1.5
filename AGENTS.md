@@ -15,7 +15,7 @@
 - Never build without the current milestone's authorization. Never flash or erase hardware without explicit operator authorization; observe architecture backup/isolation prerequisites.
 - Do not commit, tag, add remotes or push without authorization. Preserve effective build metadata for qualified builds.
 - Report all modified files and verification results. Distinguish facts from assumptions; never claim an unperformed build, test or electrical check passed.
-- Stop at the approved milestone boundary in PROJECT_STATUS. M02.E extended qualification is deferred by the operator; M03.A/B/C, M03.D.1/D.2/D.3 decomposition and the segment 68 geometry correction are approved; current APPLY is M03.D.3 passive diagnostic views only; active tests will use compile-time 0/1 flags only; their finite execution and isolated admission contract require separate approval. Further implementation and every hardware test require their respective authorization.
+- Stop at the approved milestone boundary in PROJECT_STATUS. M02.E extended qualification is deferred by the operator; M03.A/B/C, M03.D.1/D.2/D.3 decomposition and the segment 68 geometry correction are approved; current APPLY is M03.D.3 headless RAM-only test only; positive TX admission and subsequent active TX tests require separate approval. Further implementation and every hardware test require their respective authorization.
 
 M02.D implementation boundary:
 - Six application tasks by default. Only HC_Monitor performs functional diagnostics; the other five are foundation placeholders.
@@ -52,7 +52,7 @@ The table describes module responsibilities; unimplemented directories are not k
 | `verification` | Future host tests and verification resources |
 | `docs` | Approved architecture and project status |
 
-A single `main` component is used. Configuration headers are included in `main.c`, so their compile-time checks participate in subsequent builds. HC_Render initializes SPI/DMA during PREPARE. M03.D.1 adds guarded transaction APIs, shared reservation/revoke and retained Render faults. M03.D.2 adds owner-only frame jobs, one-shot scheduler and separate Render diagnostics. M03.D.3 passive views add individual compile-time 0/1 UART view selection and centralized optional diagnostic controls; no production TX grant, frame-job producer, active test mode or functional lamp activation. Further patches retain their approved boundaries.
+A single `main` component is used. Configuration headers are included in `main.c`, so their compile-time checks participate in subsequent builds. HC_Render initializes SPI/DMA during PREPARE. M03.D.1 adds guarded transaction APIs, shared reservation/revoke and retained Render faults. M03.D.2 adds owner-only frame jobs, one-shot scheduler and separate Render diagnostics. M03.D.3 passive views add individual compile-time 0/1 UART view selection and centralized optional diagnostic controls; headless test default off, runs once for 10 s when explicitly compiled in, never grants or submits TX, no production frame-job producer or functional lamp activation. Further patches retain their approved boundaries.
 
 ## Standard build and artifact retention
 
