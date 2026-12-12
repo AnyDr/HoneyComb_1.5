@@ -59,7 +59,7 @@ V1.0 сохранить как эталон поведения и резервн
 
 ## 4. M01.B — Ownership & Communication (APPROVED)
 
-Актуальный контракт: [06 — Command & State Management](ru/06_Command_and_State_Management.md), [05 — Safety System](ru/05_Safety_System.md), [Command Catalogue](registers/Command_Catalogue.csv) и [Resource Map](registers/Resource_Map.csv). Конкретные сетевые структуры, session/replay, pairing и ACK transport остаются предметом Communication.
+Актуальный контракт: [06 — Command & State Management](ru/06_Command_and_State_Management.md), [05 — Safety System](ru/05_Safety_System.md), [Command Catalogue](registers/Command_Catalogue.csv) и [Resource Map](registers/Resource_Map.csv). Сетевой контракт: [09 — Communication System](ru/09_Communication_System.md); exact wire payloads до реализации.
 
 ## 5. M01.C — Peripheral Management (APPROVED)
 
@@ -93,13 +93,13 @@ Static storage for fixed state/configuration/constant data; allocate tasks, queu
 | Item | B |
 |---|---:|
 | Observed free heap baseline | 281380 |
-| Six task stacks | -24576 |
+| Seven target task stacks | -28672 |
 | Double DMA buffers | -21568 |
 | Estimated Wi-Fi reserve | -51200 |
 | Estimated queues / structures reserve | -10240 |
-| Estimated remainder | 173796 (~169.72 KiB) |
+| Estimated remainder before reconciling new communication records/queues | 169700 (~165.72 KiB) |
 
-Conservative planning model; old stacks/RMT release not credited; existing framebuffer already included in baseline. TCB, SPI driver, LUT placement, static state and actual Wi-Fi memory must be reconciled in real builds. Free heap and largest block must both be checked, not summed as independent memory pools.
+Conservative planning model; original six-task estimate 173796 B; seventh stack subtracts 4096 B. The 10240 B queue/structure reserve is not verified to cover the new 4000 B packet payload queues, 32 result records and peer/session/subscription state. Do not treat 169700 B as measured free memory. old stacks/RMT release not credited; existing framebuffer already included in baseline. TCB, SPI driver, LUT placement, static state and actual Wi-Fi memory must be reconciled in real builds. Free heap and largest block must both be checked, not summed as independent memory pools.
 
 Stack diagnostics: warning at remaining ≤25%, critical at ≤512 B; most severe condition wins. Diagnostic thresholds, not new independent safety trips. Stack overflow or memory corruption is fatal. CPU load alone is not a shutdown condition. Measure deadlines and resource trends.
 
@@ -163,7 +163,7 @@ Exact task stubs/readiness, file tree, source reuse and test boundaries to agree
 | O01 | Exact original source/config, effect registry, safety and calibration behavior | M02 inventory and respective migrations |
 | O02 | Owner-confirmed WS2815B-V1; SPI profiles/reset/idle qualification (MCU-O07) | M03 datasheet and oscilloscope |
 | O03 | DMA driver timeout/ownership and race-free shutdown / quiescence (LED-O03; PWR-O03) | M03/M05 |
-| O04 | Actual Wi-Fi resource cost, RF scheduling and ADC coexistence | M04/M08 |
+| O04 | Migrated to COM-O02 and TEL-O03 | M04/M08 |
 | O05 | Task stacks, scheduling, encoder latency, watchdog timeouts and safety latency | M02–M09 measured |
 | O06 | Ack semantics when intermediate render states coalesce | M05/M07/M08 |
 | O07 | Flash backup, 4 MiB boot, partition verification, core dump size and decode | M02/M09 |
@@ -171,7 +171,7 @@ Exact task stubs/readiness, file tree, source reuse and test boundaries to agree
 | O09 | Electrical backfeed, reset output levels, actual current range qualification | Hardware R&D / safe supervised qualification |
 | O10 | Cause of ~43.8 ms Power service and former RMT flicker | Investigation as needed; compare M03/M04 |
 | O11 | Sensor loss / recovery / RAM-only reset limitation: TEL-O04; SAF-O01–04 | M05/M09 |
-| O12 | ESP-NOW channel, power save, security, pairing and common multi-node protocol including home server and wired ESP32 gateway | M08 |
+| O12 | Migrated to COM-O01/03/04/05/08 | M08 |
 
 ## 10. Decision boundary
 

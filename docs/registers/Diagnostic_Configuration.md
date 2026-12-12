@@ -101,7 +101,7 @@ Source links: [current config](https://github.com/AnyDr/honeycomb_lamp/blob/beb3
 
 ## 4. Approved diagnostic groups and planned controls
 
-Eleven logical views: System, Control, Commands, Power, Presentation, Render & Transport, Telemetry, Safety, Input & Audio, Communication, IPC. Independently accessible through UART, remote and server; group-specific analysis and optional profiling. Do not duplicate underlying data or require one network packet per group. See [chapter 06](../en/06_Command_and_State_Management.md). Exact packet IDs, subscription policy and group selection interfaces belong to Communication. Unsupported/unavailable values are N/A with validity/age. Do not invent C symbols until implementation is designed.
+Eleven logical views: System, Control, Commands, Power, Presentation, Render & Transport, Telemetry, Safety, Input & Audio, Communication, IPC. Independently accessible through UART, remote and server; group-specific analysis and optional profiling. Do not duplicate underlying data or require one network packet per group. See [chapter 06](../en/06_Command_and_State_Management.md). Packet types and subscription policy: [09](../en/09_Communication_System.md); exact metric IDs/payloads before implementation. Unsupported/unavailable values are N/A with validity/age. Do not invent C symbols until implementation is designed.
 
 | Capability | Default / activation | Purpose / restrictions | Status / verification |
 |---|---|---|---|
@@ -115,8 +115,12 @@ Eleven logical views: System, Control, Commands, Power, Presentation, Render & T
 | ADC calibration and temperature diagnostics | Off detailed logs; channels on | Independent reference, native units, timing/quality, no unsafe loads | Approved, planned; TEL-O01/02/07 |
 | Animation layer profiling | Off; explicit debug profile | Per-effect layer timing, bounded overhead, NORMAL default | Approved, planned; ANM-O05/08 |
 | Control / Render / Encode / DMA profiling | Off detailed profiling | Measure bounded latency/overhead; basic metrics independent | Planned; CTL-O04/07/09, LED-O05 |
-| Communication diagnostics | Basic when active; detailed off | Link status, loss, catalogue sync, no credentials logged | Planned; Communication |
+| Communication diagnostics | Basic when active; detailed off | Link status, loss, catalogue sync, no credentials logged | Approved, planned; COM-O09 |
 | Fault injection | Off; controlled test build or host | Isolate load; no Safety bypass, separately approved hardware tests | Planned; MCU-O03, SAF-O01–07, CTL-O01–09 |
 | Watchdog / Core Dump diagnostics | Protective mechanisms active | Verify reset/retention with matching artifacts; no auto ON or erase | Approved target; MCU-O03/05 |
 
-This register is extended as Input, Animation Engine and Communication contracts are finalized. Exact new symbols, source files, ranges, build/runtime activation and dependencies are added when known; no empty placeholders or implied implementation. CTL-O09 closes only after final source/configuration audit and qualification.
+The architecture chapters define the target controls; extend this register with exact symbols as implementation is approved. Exact new symbols, source files, ranges, build/runtime activation and dependencies are added when known; no empty placeholders or implied implementation. CTL-O09 closes only after final source/configuration audit and qualification.
+
+## 5. Communication configuration
+
+[Chapter 09](../en/09_Communication_System.md) defines target channel 6 (provisional), fixed 20 MHz, no power save, 250 B maximum packet, 6 encrypted radio peers, queue 8/8, heartbeat 2000 ms, stale/offline 6000/12000 ms, retry 250 ms × up to 2, result registry 32 and 30 s retention ceiling. Exact new application symbols are planned. ESP-IDF 5.5.1 `CONFIG_ESP_WIFI_ESPNOW_MAX_ENCRYPT_NUM` defaults to 7, must support at least 6, maximum 17 encrypted and 20 total peers; verify effective config, not assumed local setting. Basic diagnostics on, detailed profiling off; no keys in logs. Source: [ESP-NOW](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32/api-reference/network/esp_now.html). COM-O01/02/09.

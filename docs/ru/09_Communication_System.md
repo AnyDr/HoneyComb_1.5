@@ -1,0 +1,142 @@
+# 09 — Communication System
+
+[Архитектура](README.md) · [English](../en/09_Communication_System.md)
+
+## 1. Топология и транспорт
+
+ESP-NOW — независимый от маршрутизатора транспорт общей экосистемы. Universal Remote управляет устройствами непосредственно; Home Server использует проводной ESP32 Gateway. Сервер не обязательный посредник и не имеет приоритета над обычными источниками. Локальные EC11/VC-02, Control и Safety не зависят от связи. Потеря сети не изменяет питание лампы автоматически. Jinny Lamp сохраняет существующую прошивку; общий протокол требует её отдельной миграции.
+
+```mermaid
+flowchart TD
+    H["Home Server — Raspberry Pi 5"] <-->|USB / UART| G["ESP32 Gateway"]
+    G <-->|ESP-NOW| HC["HoneyComb"]
+    G <-->|ESP-NOW| J["Jinny Lamp"]
+    R["Universal Remote"] <-->|ESP-NOW| HC
+    R <-->|ESP-NOW| J
+    G <-->|ESP-NOW| X["Future Devices"]
+    R <-->|ESP-NOW| X
+```
+
+| Parameter | Value |
+|---|---|
+| Transport | ESP-NOW, 2.4 GHz, STA without AP association |
+| Channel | Fixed common channel; initial 6; qualify region/RF/coexistence |
+| Channel width / power save | 20 MHz / disabled |
+| Packet ceiling | 250 B including application header |
+| ESP-NOW v1 / v2 payload limit | 250 / 1470 B |
+| SDK peer limit | 20 total; encrypted ≤17; default 7 |
+| Application radio peer limit | 6 authorized encrypted unicast peers |
+| SDK encrypted peer setting | CONFIG_ESP_WIFI_ESPNOW_MAX_ENCRYPT_NUM; effective value ≥6 |
+| Encryption | CCMP; PMK 16 B; per-pair LMK 16 B |
+| Broadcast | Non-confidential service data only |
+| Bluetooth / Internet | Disabled / not required |
+| HC_Communication | Core 0, priority 6, stack 4096 B, optional |
+| Service / progress target | Event-driven, check ≤50 ms / 1000 ms |
+| Application TWDT | No |
+| RX / TX queue | 8 / 8 packets; 4000 B payload capacity combined |
+| TX in flight | 1 |
+
+Лимиты SDK относятся к одному радиоинтерфейсу/peer list, не ко всей экосистеме. Broadcast peer при использовании занимает место общего списка. Для encrypted RX обе стороны добавляют peer с одинаковым LMK. Не использовать default PMK или незашифрованный fallback. Выбор канала 6 предварительный, фактический country/channel/SDK config и Wi-Fi resource cost квалифицируются. Источник лимитов — документация ESP-IDF 5.5.1 ниже.
+
+## 2. Ownership и IPC
+
+HC_Communication — седьмая application task; суммарный stack budget 28672 B. Optional, отказ F2 без остановки исправного локального управления. Владеет Wi-Fi/ESP-NOW lifecycle, peer/session state, parser, TX scheduling и подписками. Wi-Fi callbacks только копируют bounded data/metadata или фиксируют результат передачи и уведомляют задачу; без parsing, Control, GPIO, logging или blocking. Проверять return codes, длину, очередь и lifetime callback data. Wi-Fi start до ESP-NOW init, deinit до Wi-Fi stop; callback teardown и in-flight ownership квалифицируются. Следующий TX после завершения предыдущего callback; timeout не разрешает повторное использование неподтверждённого TX context. RX full — reject/drop new с counter, TX telemetry может coalesce; результаты принятых команд и last emergency хранятся независимо от очередей, при освобождении TX доступны для доставки. Не обещать гарантированную немедленную доставку при RF loss. Control FIFO 16 и emergency path остаются независимыми. Bounded service и allocation при init, SDK heap monitored; без сетевых операций внутри Control/Safety.
+
+## 3. Идентификация и общий протокол
+
+Device ID uint64 постоянный, Boot Session ID uint64 новый при boot из надёжного источника случайности; Device Name/Type, hardware revision, firmware/protocol version, MAC и capabilities в Device Info. MAC — transport address, не identity/authorization. Persistent identity и pairing credentials в NVS; пользовательские settings RAM-only. Явная Little Endian serialization, без raw C structs, проверка длины/типа/flags/версии/адресов/session/permissions до действия. Major несовместим — не допускать управляющий обмен; Minor — только обратно совместимые расширения.
+
+| Field | Bytes |
+|---|---:|
+| Magic | 2 |
+| Protocol Major | 1 |
+| Protocol Minor | 1 |
+| Message Type | 1 |
+| Flags | 1 |
+| Payload Length | 2 |
+| Source Device ID | 8 |
+| Destination Device ID | 8 |
+| Source Boot Session ID | 8 |
+| Destination Boot Session ID | 8 |
+| Message Sequence | 4 |
+| Total header | 44 |
+| Maximum payload | 206 |
+| Maximum packet | 250 |
+
+| ID | Message Type |
+|---:|---|
+| 1 | HELLO |
+| 2 | HEARTBEAT |
+| 3 | REQUEST |
+| 4 | RESPONSE |
+| 5 | COMMAND |
+| 6 | COMMAND_RESULT |
+| 7 | STATE_UPDATE |
+| 8 | TELEMETRY |
+| 9 | DIAGNOSTICS |
+| 10 | SAFETY_EVENT |
+| 11 | SUBSCRIPTION |
+| 12 | PROTOCOL_ERROR |
+
+REQUEST/RESPONSE read-only относительно прикладного состояния; COMMAND изменяет его только через Control. Wire mappings независимы от внутренних enum. Request/response correlation, typed args, result codes и стабильные Metric IDs; точные payload layouts, magic, flags, version rules, widths, wrap policy и golden vectors фиксируются до реализации (COM-O03). Connection token/challenge и correlation fields входят в payload budget, не бесплатное расширение 206 B.
+
+## 4. Команды, сессии и безопасность
+
+Preconfigured trusted peers через контролируемую локальную настройку, без автоматического pairing и Pairing Wizard. PMK и отдельный LMK каждой пары, credentials не логируются/не публикуются, NVS encryption не подразумевается автоматически: физическая защита и provisioning/rotation проверяются. Broadcast не допускает команды, confidential data или авторизацию. READ, CONTROL, MANUAL_RECOVERY, CONFIGURATION — независимые разрешения; CONFIGURATION не разрешает менять Safety/прошивку или открывать pairing без согласованного локального доступа. Gateway доверен только для явно сопоставленных source Device IDs, не произвольных заявленных идентификаторов. Проверяется authenticated peer/ingress binding.
+
+Challenge-response на защищённом unicast подтверждает актуальность сессии: свежий receiver-issued connection token, source/destination identity и boot IDs. Старый token недействителен после reconnect/reset, обычный пакет не создаёт доверенную сессию. Точный handshake и replay tests до реализации. Reconnect в той же boot session не сбрасывает command dedup watermark; новый boot/session не разрешает replay прежних команд. COMMAND содержит Request ID, Operation ID, typed args; monotonic request IDs по source/destination/session, не message sequence. Повтор с тем же Request ID и аргументами возвращает pending/retained result; другой payload с тем же ID — protocol error. Старые IDs после eviction отклоняются; high-water mark хранится в bounded authorized source state до конца соответствующей boot session. Не вытеснять pending и не принимать без записи результата и FIFO slot; atomic reserve/enqueue per [06](06_Command_and_State_Management.md). Переполнение — BUSY. Повтор admission использует исходный ID; неизвестный результат после expiry/reset — запрос состояния, не новая автоматическая команда. MAC ACK не доказывает admission/execution. Admission ACCEPTED, затем terminal Completion; admission reject terminal. Уже принятая команда не отменяется автоматически при reconnect; session identity сохраняется для корреляции результата. Сетевой POWER_TOGGLE запрещён, OTA_START unsupported.
+
+Ручной recovery — новая явная команда POWER_ON с актуальными destination boot ID и Emergency Generation, от доверенного UI с MANUAL_RECOVERY. Automation не может сама заявить ручное действие; Home Server отделяет authenticated interactive path от автоматизации, Gateway сохраняет provenance. Один permission bit не доказывает намерение; протокол доверяет корректности авторизованного UI, точное binding/expiry/one-time authorization — COM-O04/05 и SAF-O04. Локальная Safety единолично авторизует recovery, ни сеть, ни Gateway не снимают latch. Emergency identity: Device ID + Boot Session ID + Generation, revision для обновлений. Неограниченная история не хранится на лампе; server архивирует полученное, reset до передачи может потерять данные.
+
+## 5. Каталоги и данные
+
+Логические каталоги: Device Info, Capabilities, Command, Animation, Parameter, Telemetry, Diagnostic. Не семь копий в RAM. При первом подключении идентификация и получение каталога, далее version + count + CRC32 канонической serialization; только изменившиеся каталоги скачиваются chunks ≤ payload ceiling. Chunk index/count/version/checksum проверяются, публикация cache только после полного подтверждения; ограниченный объём и отсутствие смешения версий. CRC32 не authentication. Cache per Device ID и совместимой версии; live state, Safety, last emergency и telemetry обновляются независимо. Не объявлять ONLINE до обязательной синхронизации, неподдерживаемые capabilities не активировать. Metric ID/name/type/unit/scale определяются каталогом, quality/time/age передаются с данными; нативные int64 µA, signed Q4 (1/16 °C), uint64 µWh, raw brightness и счётчики не округляются на передатчике. Недоступные данные N/A. Uptime и sequence относятся к boot session, не сравнивать clocks разных устройств. Energy cumulative per session, receiver deduplicates, reset may lose tail.
+
+## 6. Connection management и подписки
+
+UNKNOWN grey, SYNCHRONIZING blue, ONLINE green, STALE yellow, OFFLINE red; отдельно от power/Safety. Только валидный авторизованный прикладной обмен текущей сессии обновляет liveness, MAC ACK недостаточно. Reconnect устанавливает свежую session binding, проверяет каталог, state/Safety и последнюю аварийную запись; возобновляет подписки, не команды. Временные targets:
+
+| Parameter | Initial limit / trigger |
+|---|---|
+| Heartbeat | 2000 ms |
+| STALE | ≥6000 ms without authenticated application exchange |
+| OFFLINE | ≥12000 ms without authenticated application exchange |
+| Reconnect attempt | 5000 ms |
+| Admission timeout / retries | 250 ms / 2 retries |
+| Pending admission | 1 per logical source–destination pair |
+| Ordinary command rate | 10/s per source |
+| Command Result Registry | 32 records total |
+| Completed result retention | Up to 30 s, subject to capacity |
+| Operational telemetry | 5000 ms per subscription |
+| Diagnostic groups | 5000 ms per subscription |
+| Detailed profiling | On request |
+| State update | On change / reconnect |
+| Safety event | Immediate scheduling; retained record |
+| Command result | Admission / completion |
+| Catalogue | On version change / synchronization |
+
+Подписки ограничены по авторизованному получателю и session, независимо по 11 logical diagnostic groups из главы 06. Telemetry latest wins, события/результаты удерживаются в bounded records; приоритет доставки safety/result перед обычной диагностикой без вытеснения принятых команд. Точный лимит логических server identities/subscriptions, fairness, timeouts TX/handshake и rate limiter qualification — COM-O02/05/06/07. Не добавлять неограниченные структуры. При потере связи доступен локальный контроль.
+
+## 7. Gateway и диагностика
+
+Один и тот же application packet через ESP-NOW и USB/UART; wired framing COBS + CRC32 (параметры CRC/framing и serial config фиксируются до реализации). Gateway не владеет состоянием лампы, сохраняет origin identity и session correlation, bounded forwarding, reject unauthorized source, не подменяет ACK. Физически доверенный проводной интерфейс; framing CRC не authentication, server/gateway доверительная граница проверяется. Устройства могут взаимодействовать при явно разрешённых правах. Jinny legacy raw structs, immediate ACK, unencrypted static peer не копируются в новый протокол.
+
+Communication group: transport readiness, channel, authorized/online peers, RSSI dBm with age, RX/TX packets, failures, queues, invalid/unauthorized, duplicate/replay, retransmissions, application RTT min/avg/max/count, catalogue sync, measured heap cost, service time/progress. Counters/quality independent of logs, no credential logs. Monitor observes optional progress; disabled Monitor не нарушает связь или Safety. TX fail count ≠ application packet loss, RSSI не доказывает online. Basic diagnostics active, detailed off.
+
+## 8. Реестры и источники
+
+[ESP-IDF 5.5.1 ESP-NOW](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32/api-reference/network/esp_now.html) · [Jinny protocol](https://github.com/AnyDr/JinnyLamp/blob/ad53ed8aaf8ea93b30f78ad7e75988de90c6fc67/main/j_espnow_proto.h) · [Jinny link](https://github.com/AnyDr/JinnyLamp/blob/ad53ed8aaf8ea93b30f78ad7e75988de90c6fc67/main/j_espnow_link.c) · [Command Catalogue](../registers/Command_Catalogue.csv) · [Animation Catalogue](../registers/Animation_Catalogue.csv) · [Task Map](../registers/Task_Map.csv) · [Resource Map](../registers/Resource_Map.csv) · [Diagnostic Configuration](../registers/Diagnostic_Configuration.md) · [Verification Matrix](../registers/Verification_Matrix.csv) · [Open Issues](../registers/Open_Issues.csv).
+
+## 9. Открытые вопросы и проверки
+
+- [ ] **COM-O01 — ESP-NOW Transport.** Fixed channel/country, 20 MHz, power save, encrypted peers/SDK limits, RF stability и 250 B compatibility.
+- [ ] **COM-O02 — Communication Task.** Core/priority/stack, optional startup, bounded callbacks/queues/TX ownership, measured RAM/CPU/ADC coexistence и progress under mixed load.
+- [ ] **COM-O03 — Protocol.** До кодирования утвердить exact wire contract: payload layouts/IDs, version/length/flags, framing, integer/sequence bounds и golden vectors; malformed/unsupported packets не меняют состояние.
+- [ ] **COM-O04 — Identity & Security.** Provisioning, key storage, unique identity/boot entropy, authenticated ingress, unauthorized/broadcast rejection, trusted manual recovery provenance.
+- [ ] **COM-O05 — Results & Replay.** Challenge/token/session, retry/duplicate/eviction/reconnect/reset/wrap, bounded registry, admission atomicity, rate limit, lost results, stale recovery rejected.
+- [ ] **COM-O06 — Catalogue & Subscriptions.** Canonical CRC/version/cache, chunks/loss/mismatch, bounds, независимые группы и fresh state/Safety.
+- [ ] **COM-O07 — Connection.** Liveness/timeouts/reconnect, stale/offline accuracy, no auto replay/power change, subscription restoration.
+- [ ] **COM-O08 — Gateway & Integration.** USB/UART COBS/CRC, trusted forwarding, multi-node source identity, simultaneous sources, server/remote offline independence, emergency report dedup.
+- [ ] **COM-O09 — Diagnostics & Fault Handling.** RSSI/RTT validity, counters, queue overflow, bounded logs, transport failure isolation and memory/resource trends.
+
+Static/host protocol, concurrency/fault tests, ESP-IDF Full Clean Build, isolated runtime, separately approved RF/hardware integration and regression. Не изменять реальные ключи/прошивки/оборудование без разрешения. Ограничения глав 01–05 сохраняются.

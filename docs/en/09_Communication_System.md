@@ -1,0 +1,142 @@
+# 09 — Communication System
+
+[Architecture](README.md) · [Русский](../ru/09_Communication_System.md)
+
+## 1. Topology and transport
+
+ESP-NOW is the router-independent transport of the common ecosystem. Universal Remote controls devices directly; Home Server uses a wired ESP32 Gateway. Server is not a mandatory intermediary and has no priority over ordinary sources. Local EC11/VC-02, Control and Safety are independent of connectivity. Link loss does not automatically change lamp power. Jinny Lamp retains existing firmware; common protocol requires its separate migration.
+
+```mermaid
+flowchart TD
+    H["Home Server — Raspberry Pi 5"] <-->|USB / UART| G["ESP32 Gateway"]
+    G <-->|ESP-NOW| HC["HoneyComb"]
+    G <-->|ESP-NOW| J["Jinny Lamp"]
+    R["Universal Remote"] <-->|ESP-NOW| HC
+    R <-->|ESP-NOW| J
+    G <-->|ESP-NOW| X["Future Devices"]
+    R <-->|ESP-NOW| X
+```
+
+| Parameter | Value |
+|---|---|
+| Transport | ESP-NOW, 2.4 GHz, STA without AP association |
+| Channel | Fixed common channel; initial 6; qualify region/RF/coexistence |
+| Channel width / power save | 20 MHz / disabled |
+| Packet ceiling | 250 B including application header |
+| ESP-NOW v1 / v2 payload limit | 250 / 1470 B |
+| SDK peer limit | 20 total; encrypted ≤17; default 7 |
+| Application radio peer limit | 6 authorized encrypted unicast peers |
+| SDK encrypted peer setting | CONFIG_ESP_WIFI_ESPNOW_MAX_ENCRYPT_NUM; effective value ≥6 |
+| Encryption | CCMP; PMK 16 B; per-pair LMK 16 B |
+| Broadcast | Non-confidential service data only |
+| Bluetooth / Internet | Disabled / not required |
+| HC_Communication | Core 0, priority 6, stack 4096 B, optional |
+| Service / progress target | Event-driven, check ≤50 ms / 1000 ms |
+| Application TWDT | No |
+| RX / TX queue | 8 / 8 packets; 4000 B payload capacity combined |
+| TX in flight | 1 |
+
+SDK limits apply per radio interface/peer list, not the entire ecosystem. A broadcast peer, when used, occupies a total-list entry. Encrypted RX requires peers on both sides with matching LMK. No default PMK or unencrypted fallback. Channel 6 provisional; qualify actual country/channel/SDK config and Wi-Fi resource cost. Limits source: ESP-IDF 5.5.1 documentation below.
+
+## 2. Ownership and IPC
+
+HC_Communication is the seventh application task; total stack budget 28672 B. Optional, failure F2 without stopping working local control. Owns Wi-Fi/ESP-NOW lifecycle, peer/session state, parser, TX scheduling and subscriptions. Wi-Fi callbacks only copy bounded data/metadata or retain TX outcome and notify task; no parsing, Control, GPIO, logging or blocking. Check returns, length, queue and callback data lifetime. Start Wi-Fi before ESP-NOW init, deinit before Wi-Fi stop; qualify callback teardown and in-flight ownership. Next TX after preceding callback completes; timeout does not authorize reuse of unconfirmed TX context. RX full drops/rejects new with counter, TX telemetry may coalesce; accepted command results and last emergency retained independently of queues, available for delivery when TX resources free. No guaranteed immediate delivery under RF loss. Control FIFO 16 and emergency path independent. Bounded service and init allocation, SDK heap monitored; no network operations in Control/Safety.
+
+## 3. Identity and common protocol
+
+Persistent uint64 Device ID, new uint64 Boot Session ID each boot from reliable randomness; Device Name/Type, hardware revision, firmware/protocol version, MAC and capabilities in Device Info. MAC is transport address, not identity/authorization. Persistent identity and pairing credentials in NVS; user settings RAM-only. Explicit Little Endian serialization, no raw C structs; validate length/type/flags/version/address/session/permissions before action. Incompatible Major blocks control exchange; Minor only backwards-compatible extensions.
+
+| Field | Bytes |
+|---|---:|
+| Magic | 2 |
+| Protocol Major | 1 |
+| Protocol Minor | 1 |
+| Message Type | 1 |
+| Flags | 1 |
+| Payload Length | 2 |
+| Source Device ID | 8 |
+| Destination Device ID | 8 |
+| Source Boot Session ID | 8 |
+| Destination Boot Session ID | 8 |
+| Message Sequence | 4 |
+| Total header | 44 |
+| Maximum payload | 206 |
+| Maximum packet | 250 |
+
+| ID | Message Type |
+|---:|---|
+| 1 | HELLO |
+| 2 | HEARTBEAT |
+| 3 | REQUEST |
+| 4 | RESPONSE |
+| 5 | COMMAND |
+| 6 | COMMAND_RESULT |
+| 7 | STATE_UPDATE |
+| 8 | TELEMETRY |
+| 9 | DIAGNOSTICS |
+| 10 | SAFETY_EVENT |
+| 11 | SUBSCRIPTION |
+| 12 | PROTOCOL_ERROR |
+
+REQUEST/RESPONSE read-only with respect to application state; COMMAND mutates it only via Control. Wire mappings independent of internal enum. Request/response correlation, typed args, result codes and stable Metric IDs; exact payload layouts, magic, flags, version rules, widths, wrap policy and golden vectors fixed before implementation (COM-O03). Connection token/challenge and correlation fields consume payload budget, not free extensions of 206 B.
+
+## 4. Commands, sessions and security
+
+Preconfigured trusted peers via controlled local provisioning, no automatic pairing or Pairing Wizard. PMK and separate per-pair LMK; credentials not logged/published, NVS encryption not assumed automatically: verify physical protection and provisioning/rotation. Broadcast cannot carry commands, confidential data or authorization. READ, CONTROL, MANUAL_RECOVERY, CONFIGURATION are independent permissions; CONFIGURATION cannot change Safety/firmware or open pairing without agreed local access. Gateway trusted only for explicitly mapped source Device IDs, not arbitrary claimed identities. Verify authenticated peer/ingress binding.
+
+Challenge-response over encrypted unicast confirms session freshness: fresh receiver-issued connection token, source/destination identity and boot IDs. Old token invalid on reconnect/reset; ordinary packet cannot create trusted session. Exact handshake and replay tests before implementation. Reconnect within same boot session does not reset command dedup watermark; new boot/session does not permit replay of old commands. COMMAND contains Request ID, Operation ID, typed args; monotonic request IDs per source/destination/session, distinct from message sequence. Same ID and args return pending/retained result; different payload with same ID is protocol error. Old IDs after eviction rejected; high-water mark retained in bounded authorized source state until respective boot session ends. Never evict pending or accept without result record and FIFO slot; atomic reserve/enqueue per [06](06_Command_and_State_Management.md). Exhaustion BUSY. Admission retry uses original ID; unknown result after expiry/reset requires state query, not new automatic command. MAC ACK does not prove admission/execution. Admission ACCEPTED then terminal Completion; admission rejection terminal. Accepted command not automatically cancelled on reconnect; retain session identity for result correlation. Network POWER_TOGGLE prohibited, OTA_START unsupported.
+
+Manual recovery is new explicit POWER_ON tied to current destination boot ID and Emergency Generation, from trusted UI with MANUAL_RECOVERY. Automation cannot self-assert manual intent; Home Server separates authenticated interactive path from automation, Gateway retains provenance. Permission bit alone does not prove intent; protocol trusts correct authorized UI behavior, exact binding/expiry/one-time authorization in COM-O04/05 and SAF-O04. Local Safety solely authorizes recovery; network/Gateway never clear latch. Emergency identity: Device ID + Boot Session ID + Generation, revision for updates. No unbounded lamp history; server archives received data, reset before delivery may lose it.
+
+## 5. Catalogues and data
+
+Logical catalogues: Device Info, Capabilities, Command, Animation, Parameter, Telemetry, Diagnostic. Not seven RAM copies. First connection identifies and fetches catalogue, later version + count + canonical serialized CRC32; download only changed catalogues in chunks within payload ceiling. Validate chunk index/count/version/checksum, publish cache only after full confirmation; bounded size and no mixed versions. CRC32 not authentication. Cache per Device ID and compatible version; live state, Safety, last emergency and telemetry refreshed independently. No ONLINE before mandatory synchronization, do not enable unsupported capabilities. Metric ID/name/type/unit/scale defined in catalogue, quality/time/age travel with data; native int64 µA, signed Q4 (1/16 °C), uint64 µWh, raw brightness and counters not rounded by sender. Unavailable N/A. Uptime/sequence belong to boot session, do not compare device clocks directly. Cumulative energy per session, receiver deduplicates, reset may lose tail.
+
+## 6. Connection management and subscriptions
+
+UNKNOWN grey, SYNCHRONIZING blue, ONLINE green, STALE yellow, OFFLINE red; separate from power/Safety. Only valid authorized current-session application exchange refreshes liveness, not MAC ACK alone. Reconnect establishes fresh session binding, checks catalogue, state/Safety and last emergency; restores subscriptions, not commands. Initial timing targets:
+
+| Parameter | Initial limit / trigger |
+|---|---|
+| Heartbeat | 2000 ms |
+| STALE | ≥6000 ms without authenticated application exchange |
+| OFFLINE | ≥12000 ms without authenticated application exchange |
+| Reconnect attempt | 5000 ms |
+| Admission timeout / retries | 250 ms / 2 retries |
+| Pending admission | 1 per logical source–destination pair |
+| Ordinary command rate | 10/s per source |
+| Command Result Registry | 32 records total |
+| Completed result retention | Up to 30 s, subject to capacity |
+| Operational telemetry | 5000 ms per subscription |
+| Diagnostic groups | 5000 ms per subscription |
+| Detailed profiling | On request |
+| State update | On change / reconnect |
+| Safety event | Immediate scheduling; retained record |
+| Command result | Admission / completion |
+| Catalogue | On version change / synchronization |
+
+Subscriptions bounded per authorized recipient and session, independently for 11 logical diagnostic groups in chapter 06. Telemetry latest wins, events/results retained in bounded records; prioritize safety/result delivery over ordinary diagnostics without evicting accepted commands. Exact logical server identity/subscription limits, fairness, TX/handshake timeouts and rate limiter qualification in COM-O02/05/06/07. No unbounded structures. Local control remains available on link loss.
+
+## 7. Gateway and diagnostics
+
+Same application packet over ESP-NOW and USB/UART; wired COBS framing + CRC32 (CRC/framing parameters and serial config fixed before implementation). Gateway does not own lamp state, preserves origin identity and session correlation, bounded forwarding, rejects unauthorized sources, never substitutes ACK. Physically trusted wired interface; framing CRC not authentication, verify server/gateway trust boundary. Devices may interact with explicitly granted permissions. Jinny legacy raw structs, immediate ACK, unencrypted static peer not copied into new protocol.
+
+Communication group: transport readiness, channel, authorized/online peers, RSSI dBm with age, RX/TX packets, failures, queues, invalid/unauthorized, duplicate/replay, retransmissions, application RTT min/avg/max/count, catalogue sync, measured heap cost, service time/progress. Counters/quality independent of logs, no credential logs. Monitor observes optional progress; disabling Monitor does not impair network or Safety. TX fail count is not application packet loss, RSSI does not prove online. Basic diagnostics active, detailed off.
+
+## 8. Registers and sources
+
+[ESP-IDF 5.5.1 ESP-NOW](https://docs.espressif.com/projects/esp-idf/en/v5.5.1/esp32/api-reference/network/esp_now.html) · [Jinny protocol](https://github.com/AnyDr/JinnyLamp/blob/ad53ed8aaf8ea93b30f78ad7e75988de90c6fc67/main/j_espnow_proto.h) · [Jinny link](https://github.com/AnyDr/JinnyLamp/blob/ad53ed8aaf8ea93b30f78ad7e75988de90c6fc67/main/j_espnow_link.c) · [Command Catalogue](../registers/Command_Catalogue.csv) · [Animation Catalogue](../registers/Animation_Catalogue.csv) · [Task Map](../registers/Task_Map.csv) · [Resource Map](../registers/Resource_Map.csv) · [Diagnostic Configuration](../registers/Diagnostic_Configuration.md) · [Verification Matrix](../registers/Verification_Matrix.csv) · [Open Issues](../registers/Open_Issues.csv).
+
+## 9. Open issues and verification
+
+- [ ] **COM-O01 — ESP-NOW Transport.** Fixed channel/country, 20 MHz, power save, encrypted peers/SDK limits, RF stability and 250 B compatibility.
+- [ ] **COM-O02 — Communication Task.** Core/priority/stack, optional startup, bounded callbacks/queues/TX ownership, measured RAM/CPU/ADC coexistence and progress under mixed load.
+- [ ] **COM-O03 — Protocol.** Approve exact wire contract before coding: payload layouts/IDs, version/length/flags, framing, integer/sequence bounds and golden vectors; malformed/unsupported packets do not mutate state.
+- [ ] **COM-O04 — Identity & Security.** Provisioning, key storage, unique identity/boot entropy, authenticated ingress, unauthorized/broadcast rejection, trusted manual recovery provenance.
+- [ ] **COM-O05 — Results & Replay.** Challenge/token/session, retry/duplicate/eviction/reconnect/reset/wrap, bounded registry, admission atomicity, rate limit, lost results, stale recovery rejected.
+- [ ] **COM-O06 — Catalogue & Subscriptions.** Canonical CRC/version/cache, chunks/loss/mismatch, bounds, independent groups and fresh state/Safety.
+- [ ] **COM-O07 — Connection.** Liveness/timeouts/reconnect, stale/offline accuracy, no auto replay/power change, subscription restoration.
+- [ ] **COM-O08 — Gateway & Integration.** USB/UART COBS/CRC, trusted forwarding, multi-node source identity, simultaneous sources, server/remote offline independence, emergency report dedup.
+- [ ] **COM-O09 — Diagnostics & Fault Handling.** RSSI/RTT validity, counters, queue overflow, bounded logs, transport failure isolation and memory/resource trends.
+
+Static/host protocol, concurrency/fault tests, ESP-IDF Full Clean Build, isolated runtime, separately approved RF/hardware integration and regression. Do not change actual keys/firmware/hardware without authorization. Chapters 01–05 restrictions remain.

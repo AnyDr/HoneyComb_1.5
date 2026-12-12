@@ -54,12 +54,13 @@ SPI2 uses GPIO19 MOSI, automatic DMA and 3.2 / 3.077 MHz profiles (preferred can
 | HC_Control | 0 | 12 | 4096 |
 | HC_Telemetry | 0 | 10 | 4096 |
 | HC_Input | 0 | 8 | 3072 |
+| HC_Communication | 0 | 6 | 4096 |
 | HC_Monitor | 0 | 1 | 4096 |
 | HC_Render | 1 | 10 | 6144 |
 
 Core 0 also hosts SDK Wi-Fi tasks; SPI2 ISR runs on Core 1. Input and Telemetry service intervals are 10 ms; sensor sampling has separate intervals (see [04 — Telemetry & Sensors](04_Telemetry_and_Sensors.md)). Control is event-driven; Render uses high-resolution deadlines with a dynamic target of up to 30 FPS. Static effects update on change. Monitor runs every 5000 ms. Tasks block when idle.
 
-Application stack budget is 24 KiB (24576 B), excluding TCB and SDK resources. Commands use a 16-entry FIFO; the emergency latch and notification are independent. Render uses a one-entry latest-state mailbox, with five synchronized snapshots and designated owners. ESP-NOW does not have a separate application task. Fixed state and IPC are bounded; driver and DMA resources are allocated at initialization. DMA memory is internal and DMA-capable. Internal and DMA heap measurements overlap and are not added.
+Application stack budget is 28 KiB (28672 B), excluding TCB and SDK resources. Commands use a 16-entry FIFO; the emergency latch and notification are independent. Render uses a one-entry latest-state mailbox, with five synchronized snapshots and designated owners. HC_Communication owns ESP-NOW, see [09 — Communication System](09_Communication_System.md). Fixed state and IPC are bounded; driver and DMA resources are allocated at initialization. DMA memory is internal and DMA-capable. Internal and DMA heap measurements overlap and are not added.
 
 | Flash region | Offset | Size |
 | --- | --- | --- |
@@ -87,7 +88,7 @@ flowchart TD
     F -->|FAIL| I["Activation blocked"]
 ```
 
-At the earliest application opportunity, Gate LOW and /OE HIGH are commanded independently and LED TX is prohibited. A GPIO command failure leaves the electrical state unknown and blocks initialization and activation. Required functional subsystem failures block activation; auxiliary failures allow safe degraded operation. Unavailability of either or both sensor channels is the agreed exception: YELLOW and degraded corresponding protection, not an independent trip or ordinary start blocker without a retained emergency. Other safe-admission and independent hardware-protection conditions remain applicable; see [04 — Telemetry & Sensors](04_Telemetry_and_Sensors.md). All start requests share readiness and Safety checks. Safety, Control, Telemetry and Render are mandatory; Input and Monitor auxiliary. Eight stages, startup barriers and functional readiness: [06 — Command & State Management](06_Command_and_State_Management.md).
+At the earliest application opportunity, Gate LOW and /OE HIGH are commanded independently and LED TX is prohibited. A GPIO command failure leaves the electrical state unknown and blocks initialization and activation. Required functional subsystem failures block activation; auxiliary failures allow safe degraded operation. Unavailability of either or both sensor channels is the agreed exception: YELLOW and degraded corresponding protection, not an independent trip or ordinary start blocker without a retained emergency. Other safe-admission and independent hardware-protection conditions remain applicable; see [04 — Telemetry & Sensors](04_Telemetry_and_Sensors.md). All start requests share readiness and Safety checks. Safety, Control, Telemetry and Render are mandatory; Input, Communication and Monitor auxiliary. Eight stages, startup barriers and functional readiness: [06 — Command & State Management](06_Command_and_State_Management.md).
 
 | State | Controller | LED load / TX |
 |---|---|---|

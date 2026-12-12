@@ -12,6 +12,7 @@ English · [Русский](../ru/README.md) · [Project](../../README.md)
 - [06 — Command & State Management](06_Command_and_State_Management.md)
 - [07 — Input & Audio Feedback](07_Input_and_Audio_Feedback.md)
 - [08 — Animation Engine](08_Animation_Engine.md)
+- [09 — Communication System](09_Communication_System.md)
 
 ## Shared resources
 

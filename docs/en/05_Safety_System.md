@@ -129,7 +129,7 @@ Retain existing duty and ordinary sounds; detailed LEDC config belongs to Input.
 
 ## 6. Recovery and restart admission
 
-Recovery eligibility is diagnostic; RED remains until a new explicit user POWER ON/appropriate toggle is authorized. No separate RESET SAFETY, auto start, queued denied retry or automation-based release. EC11, VC-02, remote and authenticated user action via home server use the same ordinary command path; schedules, reconnects and replay are not manual recovery. Exact trusted user-intent representation belongs to Communication. Admission order, results and bounded recovery IPC: [06 — Command & State Management](06_Command_and_State_Management.md).
+Recovery eligibility is diagnostic; RED remains until a new explicit user POWER_ON (or local EC11-only POWER_TOGGLE) is authorized. No separate RESET SAFETY, auto start, queued denied retry or automation-based release. EC11, VC-02, remote and authenticated user action via home server use the same ordinary command path; schedules, reconnects and replay are not manual recovery. Trusted user-intent representation: [09 — Communication System](09_Communication_System.md). Admission order, results and bounded recovery IPC: [06 — Command & State Management](06_Command_and_State_Management.md).
 
 | Guard | Requirement |
 | --- | --- |
@@ -179,6 +179,7 @@ Explicit TWDT panic configuration and mandatory task registration are required; 
 | Telemetry | 10 ms | 250 ms | Yes | Safety |
 | Render | Events; check ≤50 ms | 250 ms | Yes | Safety |
 | Input | 10 ms | 250 ms | No | Monitor |
+| Communication | Events; check ≤50 ms | 1000 ms | No | Monitor |
 | Monitor | 5000 ms | 15000 ms | No | Safety |
 
 Initial targets require qualification; operation-specific deadlines (SPI 100 ms, UART transfer 30 ms, power sequencing) remain independent. Progress means completed protective checks, command/transition service, measurement state-machine advancement or legitimate wait verification, render/transport deadline checks, input service or diagnostic collection. No new frame in STANDBY/static mode is normal. Bounded waits replace indefinite waits for mandatory subscribed tasks. No false progress from a timer/ISR or unconditional heartbeat. A sensor failure handled by Telemetry is not task failure. Extend fixed Task Registry with owner-written progress timestamp/counters, validity and registration state; observers check independent deadlines. Disabled optional Monitor is not a failed task.
