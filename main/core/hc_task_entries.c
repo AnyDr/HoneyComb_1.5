@@ -10,6 +10,7 @@
 #include "hc_snapshots.h"
 #include "hc_tasks.h"
 #include "hc_system_monitor.h"
+#include "hc_led_render.h"
 #include "system_monitor_config.h"
 
 static const char *const TAG = "HC_FOUNDATION";
@@ -129,7 +130,23 @@ void hc_task_monitor_entry(void *parameters)
 void hc_task_render_entry(void *parameters)
 {
     (void)parameters;
-    if (!acknowledge_release(HC_TASK_RENDER)) {
+    if (!hc_tasks_mark_entry_started(HC_TASK_RENDER) ||
+        !hc_bootstrap_acknowledge_task(HC_TASK_RENDER) ||
+        !hc_bootstrap_wait_prepare(HC_TASK_RENDER)) {
+        park_aborted(HC_TASK_RENDER);
+    }
+    /* The pinned Render task exclusively initializes SPI/DMA before PREPARED.
+     * Failure cannot release the startup barrier or enable the LED outputs. */
+    const esp_err_t err = hc_led_render_prepare();
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Render PREPARE failed: %s", esp_err_to_name(err));
+        hc_bootstrap_report_render_prepare_failure();
+        park_aborted(HC_TASK_RENDER);
+    }
+    if (!hc_bootstrap_mark_prepared(HC_TASK_RENDER) ||
+        !hc_bootstrap_wait_task_release(HC_TASK_RENDER) ||
+        !hc_bootstrap_mark_operation(HC_TASK_RENDER)) {
+        hc_led_render_abort();
         park_aborted(HC_TASK_RENDER);
     }
     bool seen = false;

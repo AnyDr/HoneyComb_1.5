@@ -21,7 +21,7 @@ Development defaults: enabled=1, log=1, task details/profiling as needed, init m
 
 ### Transport qualification controls
 
-Source: [resource_config.h](../../main/config/resource_config.h), [led_transport_config.h](../../main/config/led_transport_config.h). Configured only; transport not implemented in foundation.
+Source: [resource_config.h](../../main/config/resource_config.h), [led_transport_config.h](../../main/config/led_transport_config.h). M03.C implements resource initialization and RAM-only frame preparation. Boot reports requested/driver-calculated SPI frequency, max transaction size, buffer count/size/alignment and overlapping internal/DMA heap snapshots. Physical waveform, submission and periodic Render diagnostics remain unqualified.
 
 | Symbol | Tracked | Allowed / approved candidate | Purpose / side effects |
 |---|---:|---|---|

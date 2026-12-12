@@ -1,0 +1,125 @@
+"""M03.C host test of real SPI/DMA resource management with SDK mocks.
+
+Run: python -B verification/test_transport.py --cc gcc
+No physical SPI or TX; no submission API exists in the fixture.
+"""
+import argparse
+from pathlib import Path
+import subprocess
+import tempfile
+
+HEADERS = {
+    "esp_err.h": """#pragma once
+#include <stdint.h>
+typedef int esp_err_t;
+#define ESP_OK 0
+#define ESP_FAIL (-1)
+#define ESP_ERR_NO_MEM 0x101
+#define ESP_ERR_INVALID_ARG 0x102
+#define ESP_ERR_INVALID_STATE 0x103
+#define ESP_ERR_INVALID_SIZE 0x104
+#define ESP_ERR_NOT_FOUND 0x105
+const char *esp_err_to_name(esp_err_t err);
+""",
+    "sdkconfig.h": "#pragma once\n#define CONFIG_IDF_TARGET_ESP32 1\n",
+    "driver/gpio.h": """#pragma once
+#include <stdint.h>
+#define SOC_GPIO_VALID_GPIO_MASK UINT64_MAX
+#define SOC_GPIO_VALID_OUTPUT_GPIO_MASK (~(UINT64_C(0x3f) << 34))
+#define GPIO_IS_VALID_OUTPUT_GPIO(p) ((SOC_GPIO_VALID_OUTPUT_GPIO_MASK & (UINT64_C(1) << (p))) != 0)
+""",
+    "driver/spi_common.h": """#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "esp_err.h"
+#define SPI2_HOST 1
+#define SPI_DMA_CH_AUTO 3
+#define ESP_INTR_CPU_AFFINITY_1 2
+typedef struct {
+    int mosi_io_num, miso_io_num, sclk_io_num, quadwp_io_num, quadhd_io_num;
+    int data4_io_num, data5_io_num, data6_io_num, data7_io_num;
+    bool data_io_default_level;
+    int max_transfer_sz;
+    uint32_t flags;
+    int isr_cpu_id, intr_flags;
+} spi_bus_config_t;
+esp_err_t spi_bus_initialize(int host, const spi_bus_config_t *bus, int dma);
+esp_err_t spi_bus_free(int host);
+void *spi_bus_dma_memory_alloc(int host, size_t size, uint32_t caps);
+""",
+    "driver/spi_master.h": """#pragma once
+#include "spi_common.h"
+#define SPI_CLK_SRC_APB 1
+#define SPI_TRANS_DMA_BUFFER_ALIGN_MANUAL (1U << 11)
+typedef void *spi_device_handle_t;
+typedef struct {
+    uint8_t command_bits, address_bits, dummy_bits, mode;
+    int clock_source, clock_speed_hz, spics_io_num, queue_size;
+    uint32_t flags;
+} spi_device_interface_config_t;
+typedef struct {
+    uint32_t flags;
+    size_t length, rxlength;
+    const void *tx_buffer;
+    void *rx_buffer;
+} spi_transaction_t;
+esp_err_t spi_bus_add_device(int host, const spi_device_interface_config_t *cfg, spi_device_handle_t *out);
+esp_err_t spi_bus_remove_device(spi_device_handle_t device);
+esp_err_t spi_bus_get_max_transaction_len(int host, size_t *out);
+esp_err_t spi_device_get_actual_freq(spi_device_handle_t device, int *out);
+""",
+    "esp_heap_caps.h": """#pragma once
+#include <stddef.h>
+#include <stdint.h>
+#define MALLOC_CAP_INTERNAL 1U
+#define MALLOC_CAP_8BIT 2U
+#define MALLOC_CAP_DMA 4U
+size_t heap_caps_get_free_size(uint32_t caps);
+void heap_caps_free(void *ptr);
+""",
+    "esp_memory_utils.h": """#pragma once
+#include <stdbool.h>
+bool esp_ptr_internal(const void *p);
+bool esp_ptr_dma_capable(const void *p);
+""",
+    "esp_log.h": """#pragma once
+#include "esp_err.h"
+void mock_log(const char *tag, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+#define ESP_LOGE(...) mock_log(__VA_ARGS__)
+#define ESP_LOGI(...) mock_log(__VA_ARGS__)
+""",
+    "freertos/FreeRTOS.h": "#pragma once\nint xPortGetCoreID(void);\n",
+    "freertos/task.h": "#pragma once\ntypedef void *TaskHandle_t;\nTaskHandle_t xTaskGetCurrentTaskHandle(void);\n",
+}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cc", default="gcc")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    main_dir = root / "main"
+    with tempfile.TemporaryDirectory() as directory:
+        fixture = Path(directory)
+        for path, content in HEADERS.items():
+            target = fixture / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+        command = [args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
+        for path in (fixture, main_dir / "config", main_dir / "render", main_dir / "transport"):
+            command.extend(["-I", str(path)])
+        sources = [main_dir / "transport/hc_led_transport.c", main_dir / "render/hc_led_render.c",
+                   main_dir / "transport/hc_led_encoder.c", main_dir / "render/hc_led_frame.c",
+                   root / "verification/transport_test.c"]
+        for count in (1, 2):
+            binary = fixture / f"transport_{count}.exe"
+            subprocess.run(command + [f"-DHC_LED_DMA_BUFFER_COUNT={count}"] +
+                           [str(p) for p in sources] + ["-o", str(binary)], check=True)
+            for scenario in range(15):
+                subprocess.run([str(binary), str(scenario)], check=True)
+        print("PASS: 30 host scenarios; no SPI submission symbols in the mock")
+
+
+if __name__ == "__main__":
+    main()

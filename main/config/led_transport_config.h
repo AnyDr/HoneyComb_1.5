@@ -7,8 +7,8 @@
 #include "board_config.h"
 #include "resource_config.h"
 
-/* APPROVED transport selection. SDK headers supply real types/constants only;
- * this foundation does not initialize SPI, allocate DMA or transmit LED data.
+/* APPROVED transport selection. These definitions do not initialize SPI or
+ * allocate DMA; HC_Render owns resource initialization and no TX in M03.C.
  */
 #define HC_LED_SPI_HOST                    SPI2_HOST
 #define HC_LED_SPI_MOSI_GPIO               HC_GPIO_LED_MOSI

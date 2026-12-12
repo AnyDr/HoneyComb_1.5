@@ -23,6 +23,7 @@
 #define HC_STARTUP_PREPARE_BIT (1U << 14)
 #define HC_MONITOR_PREPARE_BIT (1U << 15)
 #define HC_MONITOR_RELEASE_BIT (1U << 16)
+#define HC_STARTUP_RENDER_FAILED_BIT (1U << 17)
 #define HC_STARTUP_ACK_TIMEOUT_MS 1000U
 #define HC_STARTUP_PREPARE_TIMEOUT_MS 5000U
 
@@ -61,6 +62,13 @@ bool hc_bootstrap_mark_prepared(hc_task_id_t id)
     }
     xEventGroupSetBits(s_startup_events, HC_PREPARED_BIT(id));
     return true;
+}
+
+void hc_bootstrap_report_render_prepare_failure(void)
+{
+    if (s_startup_events != NULL) {
+        xEventGroupSetBits(s_startup_events, HC_STARTUP_RENDER_FAILED_BIT);
+    }
 }
 
 static EventBits_t wait_terminal_bits(void)
@@ -171,7 +179,7 @@ static bool abort_created_tasks(const char *reason, hc_subsystem_status_t monito
 
 bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
 {
-    ESP_LOGI(TAG, "M02.D FOUNDATION");
+    ESP_LOGI(TAG, "M03.C FOUNDATION / SPI INIT ONLY");
     if (!gpio_inactive_commands_ok) {
         ESP_LOGE(TAG, "FOUNDATION startup aborted: inactive GPIO initialization failed");
         return false;
@@ -262,6 +270,11 @@ bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
         hc_tasks_mark_optional_status(HC_TASK_MONITOR, monitor_status);
         ESP_LOGW(TAG, "HC_TASK: HC_Monitor PREPARE timeout; excluded");
     }
+    /* A failed Render never sets PREPARED. The existing bounded PREPARE wait
+     * expires; retain the explicit failure cause instead of reporting only a timeout. */
+    if ((prepared & HC_STARTUP_RENDER_FAILED_BIT) != 0) {
+        return abort_created_tasks("Render SPI/DMA PREPARE failed", monitor_status);
+    }
     if ((prepared & mandatory_prepared) != mandatory_prepared) {
         return abort_created_tasks("mandatory PREPARE timeout", monitor_status);
     }
@@ -275,7 +288,7 @@ bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
     xEventGroupSetBits(s_startup_events, HC_STARTUP_RELEASE_BIT |
         (monitor_allowed ? HC_MONITOR_RELEASE_BIT : 0U));
     ESP_LOGI(TAG, "Foundation startup barrier passed; RELEASE granted");
-    ESP_LOGW(TAG, "Lamp functional subsystems not implemented");
+    ESP_LOGW(TAG, "Functional lamp operation not implemented; SPI/DMA initialized without TX");
     ESP_LOGW(TAG, "LED activation prohibited");
     ESP_LOGI(TAG, "STANDBY / FOUNDATION_ONLY");
     return true;
