@@ -79,16 +79,19 @@ void app_main(void)
         oe_preload == ESP_OK && oe_config == ESP_OK && oe_retain == ESP_OK;
 
     ESP_LOGI(TAG, "HoneyComb V%s", esp_app_get_description()->version);
-    ESP_LOGI(TAG, "M03.D.2 FOUNDATION / TX LOCKED | Reset reason=%d", (int)esp_reset_reason());
+    ESP_LOGI(TAG, "M03.D.3 DIAGNOSTIC VIEWS / TX LOCKED | Reset reason=%d", (int)esp_reset_reason());
     report_inactive_command("Gate", HC_GPIO_MOSFET_GATE, "LOW",
                             gate_preload, gate_config, gate_retain);
     report_inactive_command("/OE", HC_GPIO_LEVEL_SHIFTER_OE, "HIGH",
                             oe_preload, oe_config, oe_retain);
+    ESP_LOGI(TAG, "DIAG Monitor=%d PeriodicLog=%d UARTGroups=0x%03X TaskDetails=%d ReportProfiling=%d; active tests unavailable",
+             HC_SYS_MONITOR_ENABLED, HC_SYS_MONITOR_LOG_ENABLED, (unsigned)HC_DIAG_UART_GROUP_MASK,
+             HC_SYS_MONITOR_TASK_DETAILS, HC_SYS_MONITOR_PROFILING);
     ESP_LOGW(TAG, "Functional subsystems not implemented: Control, Safety, Telemetry, "
-                  "Render scheduling/TX, Input, ESP-NOW");
+                  "animation sources/TX grant, Input, ESP-NOW");
     ESP_LOGW(TAG, "LED activation prohibited; SPI/DMA initialized; TX admission locked");
     if (gpio_commands_ok) {
-        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting M03.D.2 foundation");
+        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting M03.D.3 diagnostic foundation");
     } else {
         ESP_LOGE(TAG, "FOUNDATION_ONLY / GPIO_INIT_FAILED; electrical state unknown");
     }

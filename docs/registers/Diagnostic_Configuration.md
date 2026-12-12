@@ -4,14 +4,15 @@ Single shared developer reference for diagnostic and experimental configuration.
 
 ## 1. V1.5 foundation controls
 
-Source: [system_monitor_config.h](../../main/config/system_monitor_config.h), [implementation](../../main/diagnostics/hc_system_monitor.c). Implemented in source; target runtime qualification pending.
+Source: [system_monitor_config.h](../../main/config/system_monitor_config.h), [diagnostic_config.h](../../main/config/diagnostic_config.h), [implementation](../../main/diagnostics/hc_system_monitor.c). Implemented in source; target runtime qualification pending.
 
 | Symbol | Tracked default | Allowed | Purpose / effects / dependencies |
 |---|---:|---|---|
 | HC_SYS_MONITOR_ENABLED | 1 | 0/1 | 0 excludes Monitor task and its collection; working subsystem data/results and Safety remain independent in target architecture. |
 | HC_SYS_MONITOR_LOG_ENABLED | 1 | 0/1 | Periodic UART formatting/output; operational profile 0; collection/publication remain enabled when Monitor enabled. Boot and meaningful warnings/errors independent. |
-| HC_SYS_MONITOR_TASK_DETAILS | 0 | 0/1 | Additional periodic task/heap details; requires periodic report. |
-| HC_SYS_MONITOR_PROFILING | 0 | 0/1 | Previous/max periodic report elapsed time, not global profiling; requires Monitor and periodic log. |
+| HC_DIAG_UART_GROUP_MASK | HC_DIAG_GROUP_ALL (0x7FF) | Any subset of the 11 defined bits, including 0 | Selects periodic UART formatting only; no effect on collection/publication, Safety or test admission. Local build-time mask, not a wire ID. |
+| HC_SYS_MONITOR_TASK_DETAILS | 0 | 0/1 | Additional periodic task/heap details; defined in diagnostic_config.h; requires System view and periodic report. |
+| HC_SYS_MONITOR_PROFILING | 0 | 0/1 | Previous/max periodic report elapsed time, not global profiling; defined in diagnostic_config.h; requires Monitor and periodic log for measurement, System view for display. |
 | HC_SYS_MONITOR_INIT_MEMORY | 1 | 0/1 | Boot memory before/after shared resource initialization and PREPARE; requires Monitor enabled. Not exact allocator attribution. |
 | HC_SYS_MONITOR_PERIOD_MS | 5000 | positive; 5000 approved | Absolute periodic schedule; skipped slots, no catch-up; changing period requires review of progress timeout. |
 | HC_SYS_MONITOR_STACK_WARN_PERCENT | 25 | 1..99; 25 approved | Historical remaining HWM warning; diagnostic only. |
@@ -21,7 +22,7 @@ Development defaults: enabled=1, log=1, task details/profiling as needed, init m
 
 ### Transport qualification controls
 
-Source: [resource_config.h](../../main/config/resource_config.h), [led_transport_config.h](../../main/config/led_transport_config.h). M03.C resource initialization and RAM-only frame preparation are verified on ESP32. M03.D.1 adds guarded transaction APIs, shared reservation/revoke and retained fault record; positive permission exists only in host tests. Boot reports requested/driver-calculated SPI frequency, max transaction size, buffer count/size/alignment and overlapping internal/DMA heap snapshots. M03.D.2 adds a Render-owned one-shot timer and independent Render Snapshot; Monitor aggregates successful completion FPS from snapshot count/timestamp delta. Frame scheduling and snapshot semantics are host verified, target Build/runtime pending. Physical waveform, target submission and periodic Render diagnostics remain unqualified.
+Source: [resource_config.h](../../main/config/resource_config.h), [led_transport_config.h](../../main/config/led_transport_config.h). M03.C resource initialization and RAM-only frame preparation are verified on ESP32. M03.D.1 adds guarded transaction APIs, shared reservation/revoke and retained fault record; positive permission exists only in host tests. Boot reports requested/driver-calculated SPI frequency, max transaction size, buffer count/size/alignment and overlapping internal/DMA heap snapshots. M03.D.2 adds a Render-owned one-shot timer and independent Render Snapshot; Monitor aggregates successful completion FPS from snapshot count/timestamp delta. Frame scheduling and snapshot semantics are host verified, operator target Build PASS, runtime pending. Physical waveform, target submission and periodic Render diagnostics remain unqualified.
 
 | Symbol | Tracked | Allowed / approved candidate | Purpose / side effects |
 |---|---:|---|---|
@@ -115,7 +116,7 @@ Eleven logical views: System, Control, Commands, Power, Presentation, Render & T
 | Capability | Default / activation | Purpose / restrictions | Status / verification |
 |---|---|---|---|
 | Operational diagnostics | On for active subsystems; independent of periodic log | Owner data, state/results/errors; Safety/functional watchdog independent | Approved, extend; CTL-O09 |
-| Selectable thematic views | Interface TBD | Independent group access; no data duplication | Approved, planned; CTL-O09 |
+| Selectable thematic views | UART build-time HC_DIAG_UART_GROUP_MASK; remote/runtime interface TBD | Independent group access; no data duplication | UART formatting implemented, host verified; target Build/runtime and remote interface pending; CTL-O09 |
 | Standby Input diagnostics | Off; explicit isolated debug profile | Test UI without LED activation; no implicit power ON | Approved, planned; INP-O01, CTL-O03/08 |
 | UART frame debug | Off; explicit debug profile | Inspect VC-02 frame/parser behavior; rate-limited output, no command bypass | Approved, planned; INP-O02 |
 | Buzzer diagnostics | Off; explicit debug profile | Test ordinary patterns/driver; emergency priority retained | Approved, planned; INP-O03 |
@@ -127,6 +128,8 @@ Eleven logical views: System, Control, Commands, Power, Presentation, Render & T
 | Communication diagnostics | Basic when active; detailed off | Link status, loss, catalogue sync, no credentials logged | Approved, planned; COM-O09 |
 | Fault injection | Off; controlled test build or host | Isolate load; no Safety bypass, separately approved hardware tests | Planned; MCU-O03, SAF-O01–07, CTL-O01–09 |
 | Watchdog / Core Dump diagnostics | Protective mechanisms active | Verify reset/retention with matching artifacts; no auto ON or erase | Approved target; MCU-O03/05 |
+
+Local mask definitions in `main/config/diagnostic_config.h`, bits 0–10 in approved group order: `HC_DIAG_GROUP_SYSTEM`, `HC_DIAG_GROUP_CONTROL`, `HC_DIAG_GROUP_COMMANDS`, `HC_DIAG_GROUP_POWER`, `HC_DIAG_GROUP_PRESENTATION`, `HC_DIAG_GROUP_RENDER_TRANSPORT`, `HC_DIAG_GROUP_TELEMETRY`, `HC_DIAG_GROUP_SAFETY`, `HC_DIAG_GROUP_INPUT_AUDIO`, `HC_DIAG_GROUP_COMMUNICATION`, `HC_DIAG_GROUP_IPC`. Combine with bitwise OR. Zero suppresses periodic views only; boot messages and meaningful warnings/errors remain independent. Unavailable peripheral/function data stay N/A; task operational state is not physical presence. No active test can be enabled by selecting a view or profiling flag. Active test identifiers, explicit launch/stop and admission contract remain to be agreed.
 
 The architecture chapters define the target controls; extend this register with exact symbols as implementation is approved. Exact new symbols, source files, ranges, build/runtime activation and dependencies are added when known; no empty placeholders or implied implementation. CTL-O09 closes only after final source/configuration audit and qualification.
 

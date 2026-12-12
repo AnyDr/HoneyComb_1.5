@@ -322,21 +322,29 @@ static void report_render(const hc_monitor_metrics_t *m)
     format_timing(a, &r->jitter);
     ESP_LOGI(TAG, "RENDER us avg/min/max submissionLateness=%s; errors encode/TX/timeout=%" PRIu64 "/%" PRIu64 "/%" PRIu64 " faultRecords=%" PRIu32,
         a, r->encode_errors, r->tx_errors, r->timeouts, r->fault_count);
-    char req[24], prep[24], sub[24], done[24];
-    format_revision(req, r->requested_valid, r->requested_revision);
-    format_revision(prep, r->prepared_valid, r->prepared_revision);
-    format_revision(sub, r->submitted_valid, r->submitted_revision);
-    format_revision(done, r->completed_valid, r->completed_revision);
-    ESP_LOGI(TAG, "RENDER revisions requested/prepared/submitted/completed=%s/%s/%s/%s mandatoryHeld=%u",
-        req, prep, sub, done, (unsigned)r->mandatory_completion.valid);
     if (r->fault_count)
         ESP_LOGI(TAG, "RENDER fault first=%" PRIu32 "/%" PRId32 "@%" PRId64 "us last=%" PRIu32 "/%" PRId32 "@%" PRId64 "us",
             r->first_fault, r->first_error, r->first_fault_us, r->last_fault, r->last_error, r->last_fault_us);
 }
 
-static void report(const hc_system_snapshot_t *system)
+static void report_presentation(const hc_monitor_metrics_t *m)
 {
-    const hc_monitor_metrics_t *m = &system->monitor;
+    if (!m->render_metrics_valid) {
+        ESP_LOGI(TAG, "PRESENTATION N/A");
+        return;
+    }
+    const hc_render_snapshot_t *r = &m->render_metrics;
+    char req[24], prep[24], sub[24], done[24];
+    format_revision(req, r->requested_valid, r->requested_revision);
+    format_revision(prep, r->prepared_valid, r->prepared_revision);
+    format_revision(sub, r->submitted_valid, r->submitted_revision);
+    format_revision(done, r->completed_valid, r->completed_revision);
+    ESP_LOGI(TAG, "PRESENTATION revisions requested/prepared/submitted/completed=%s/%s/%s/%s mandatoryHeld=%u",
+        req, prep, sub, done, (unsigned)r->mandatory_completion.valid);
+}
+
+static void report_system(const hc_monitor_metrics_t *m)
+{
     char cpu0[12], cpu1[12], stack[HC_TASK_COUNT][12];
     format_cpu(cpu0, &m->cpu[0]);
     format_cpu(cpu1, &m->cpu[1]);
@@ -353,19 +361,6 @@ static void report(const hc_system_snapshot_t *system)
     ESP_LOGI(TAG, "STACK HWM B: Safety=%s Control=%s Telemetry=%s Input=%s Monitor=%s Render=%s",
              stack[HC_TASK_SAFETY], stack[HC_TASK_CONTROL], stack[HC_TASK_TELEMETRY],
              stack[HC_TASK_INPUT], stack[HC_TASK_MONITOR], stack[HC_TASK_RENDER]);
-    if (m->commands_valid) {
-        ESP_LOGI(TAG, "CMD Queue=%" PRIu32 "/%u Peak~=%" PRIu32 " Accepted=%" PRIu32 " Busy=%" PRIu32 " Rejected=%" PRIu32 " Unsupported=%" PRIu32 " SafetyBlocked=%" PRIu32,
-                 m->queue_occupancy, (unsigned)HC_COMMAND_FIFO_LENGTH, m->queue_high_water,
-                 m->commands_accepted, m->commands_busy, m->commands_rejected,
-                 m->completed_unsupported, m->completed_safety_blocked);
-    } else ESP_LOGI(TAG, "CMD N/A");
-    ESP_LOGI(TAG, "Animation=%s | Safety=%s Latch=%s | Current=%s Temp=%s | ESP-NOW=%s | FOUNDATION_ONLY",
-             m->render_valid ? status_name(m->renderer_status) : "N/A",
-             m->safety_valid ? status_name(m->safety_status) : "N/A",
-             m->emergency_valid ? (m->emergency_latched ? "SET" : "CLEAR") : "N/A",
-             m->current_valid ? "VALID" : "N/A", m->temperature_valid ? "VALID" : "N/A",
-             status_name(m->communication_status));
-    report_render(m);
     ESP_LOGI(TAG, "MON Collect=%" PRIu64 "us Max=%" PRIu64 "us Missed=%" PRIu64 " PublishErrors=%" PRIu64,
              m->collection_us, m->max_collection_us, m->missed_samples, m->publication_errors);
 #if HC_SYS_MONITOR_TASK_DETAILS
@@ -389,6 +384,64 @@ static void report(const hc_system_snapshot_t *system)
         ESP_LOGI(TAG, "PROFILE previous report=%" PRIu64 "us max=%" PRIu64 "us", m->previous_report_us, m->max_report_us);
     }
 #endif
+}
+
+static void report_commands(const hc_monitor_metrics_t *m)
+{
+    if (m->commands_valid) {
+        ESP_LOGI(TAG, "CMD Queue=%" PRIu32 "/%u Peak~=%" PRIu32 " Accepted=%" PRIu32 " Busy=%" PRIu32 " Rejected=%" PRIu32 " Unsupported=%" PRIu32 " SafetyBlocked=%" PRIu32,
+                 m->queue_occupancy, (unsigned)HC_COMMAND_FIFO_LENGTH, m->queue_high_water,
+                 m->commands_accepted, m->commands_busy, m->commands_rejected,
+                 m->completed_unsupported, m->completed_safety_blocked);
+    } else ESP_LOGI(TAG, "CMD N/A");
+}
+
+static void report(const hc_system_snapshot_t *system)
+{
+    const hc_monitor_metrics_t *m = &system->monitor;
+    /* These switches select output only. Collection, owner snapshots,
+     * emergency notifications and retained faults do not consult the mask. */
+    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_SYSTEM)) report_system(m);
+    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_CONTROL)) {
+        ESP_LOGI(TAG, "CONTROL Status=%s",
+                 m->control_valid ? status_name(m->control_status) : "N/A");
+    }
+    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_COMMANDS)) report_commands(m);
+    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_POWER)) {
+        ESP_LOGI(TAG, "POWER Status=%s Standby=%s InactiveCommandsAccepted=%s LEDActivationAllowed=%s | FOUNDATION_ONLY",
+                 m->control_valid ? status_name(m->power_status) : "N/A",
+                 m->control_valid ? (m->standby ? "YES" : "NO") : "N/A",
+                 system->gpio_inactive_commands_confirmed ? "YES" : "NO",
+                 system->led_activation_allowed ? "YES" : "NO");
+    }
+    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_PRESENTATION)) report_presentation(m);
+    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_RENDER_TRANSPORT)) {
+        ESP_LOGI(TAG, "RENDER Animation=%s", m->render_valid ? status_name(m->renderer_status) : "N/A");
+        report_render(m);
+    }
+    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_TELEMETRY)) {
+        ESP_LOGI(TAG, "TELEMETRY Status=%s Current=%s Temp=%s",
+                 m->telemetry_valid ? status_name(m->telemetry_status) : "N/A",
+                 m->current_valid ? "VALID" : "N/A", m->temperature_valid ? "VALID" : "N/A");
+    }
+    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_SAFETY)) {
+        ESP_LOGI(TAG, "SAFETY Status=%s Latch=%s",
+                 m->safety_valid ? status_name(m->safety_status) : "N/A",
+                 m->emergency_valid ? (m->emergency_latched ? "SET" : "CLEAR") : "N/A");
+    }
+    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_INPUT_AUDIO)) {
+        const hc_monitor_task_t *input = &m->tasks[HC_TASK_INPUT];
+        ESP_LOGI(TAG, "INPUT TaskOperational=%s EC11/VC-02/Buzzer=N/A",
+                 input->registry_valid ? (input->operational ? "YES" : "NO") : "N/A");
+    }
+    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_COMMUNICATION)) {
+        ESP_LOGI(TAG, "COMM ESP-NOW=%s Metrics=%s", status_name(m->communication_status),
+                 m->communication_metrics_valid ? "VALID" : "N/A");
+    }
+    if (HC_DIAG_UART_GROUP_ENABLED(HC_DIAG_GROUP_IPC)) {
+        ESP_LOGI(TAG, "IPC RenderMailbox=%s RenderSnapshot=%s",
+                 m->render_valid ? "VALID" : "N/A", m->render_metrics_valid ? "VALID" : "N/A");
+    }
 }
 #endif
 
