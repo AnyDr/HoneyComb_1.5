@@ -1,6 +1,6 @@
 # 03 — LED System & Data Transport
 
-[Архитектура](README.md) · [English](../en/03_LED_System_and_Data_Transport.md)
+[Архитектура](../../README.ru.md) · [English](../en/03_LED_System_and_Data_Transport.md)
 
 ## 1. Назначение
 
@@ -99,6 +99,8 @@ flowchart LR
     E -->|Matching result| A
 ```
 
+Синхронизированная точка допуска резервирует descriptor/buffer и учитывает его как outstanding до выхода из короткой critical section для вызова SDK. После отзыва/latch новые допуски запрещены; уже допущенная операция может вызвать submission после отзыва, поэтому логический запрет не равен немедленному электрическому прекращению передачи. Различаются резервирование, однозначный отказ (освободить ownership), принятый submission и неопределённый результат (quarantine). По возможности повторно проверяется отмена, но защита не зависит от неё; Control независимо задаёт /OE и Gate. Гонки квалифицируются до испытаний под нагрузкой.
+
 ## 7. Планирование и производительность
 
 Render событийный, на Core 1, 160 MHz; один one-shot esp_timer создаётся при init, callback лишь пробуждает Render. События: Control mailbox, timer, SPI completion notification, revoke/emergency. Уведомления — подсказки; authoritative state/result проверяются до ожидания, callbacks не вычисляют кадр. Timer ограничивает также ожидание TX deadline; нет busy-spin. Таймерная точность не гарантирует точность планировщика.
@@ -131,7 +133,7 @@ flowchart TD
 
 ## 9. Диагностика
 
-Render Mailbox и Render Snapshot разделены: Control не перезаписывает метрики Render, Render не выдаёт себе TX permission. Используется существующая инфраструктура snapshots с одним владельцем, без новой задачи. Requested/Prepared/Submitted/Completed Revision различаются; completion подтверждает передачу, не цвет LED. Boot config и ошибки сообщаются независимо от периодического UART. Счётчики ограничены, с корректной обработкой переполнения; без истории каждого кадра. Метрики имеют timestamp, validity/age; N/A не равно 0. HC_Monitor агрегирует каждые 5000 ms, logging ON/OFF не влияет на сбор. Метрики доступны ESP-NOW по согласованному позже протоколу. Actual TX FPS = Δcompleted / фактический интервал секунд. В static 0 FPS между изменениями нормально. Длительности программные, включают возможное вытеснение; не физические измерения и не WCET. Не логировать каждый кадр. Обязательные завершения системных переходов и BLACK удерживаются до потребления Control; обычная latest-запись не может их вытеснить. Контракт IPC и frozen presentation — [06 — Command & State Management](06_Command_and_State_Management.md).
+Render Mailbox и Render Snapshot разделены: Control не перезаписывает метрики Render, Render не выдаёт себе TX permission. Используется существующая инфраструктура snapshots с одним владельцем, без новой задачи. Requested/Prepared/Submitted/Completed Revision различаются; completion подтверждает передачу, не цвет LED. Boot config и ошибки сообщаются независимо от периодического UART. Счётчики ограничены, с корректной обработкой переполнения; без истории каждого кадра. Метрики имеют timestamp, validity/age; N/A не равно 0. HC_Monitor агрегирует каждые 5000 ms, logging ON/OFF не влияет на сбор. Метрики доступны ESP-NOW по главе 09; точные wire payloads фиксируются до реализации. Actual TX FPS = Δcompleted / фактический интервал секунд. В static 0 FPS между изменениями нормально. Длительности программные, включают возможное вытеснение; не физические измерения и не WCET. Не логировать каждый кадр. Обязательные завершения системных переходов и BLACK удерживаются до потребления Control; обычная latest-запись не может их вытеснить. Контракт IPC и frozen presentation — [06 — Command & State Management](06_Command_and_State_Management.md).
 
 | Object | Publisher | Consumer |
 | --- | --- | --- |

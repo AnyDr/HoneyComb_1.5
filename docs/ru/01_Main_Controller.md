@@ -1,6 +1,6 @@
 # 01 — Main Controller
 
-[Архитектура](README.md) · [English](../en/01_Main_Controller.md)
+[Архитектура](../../README.ru.md) · [English](../en/01_Main_Controller.md)
 
 ## 1. Назначение
 
@@ -73,6 +73,8 @@ SPI2 использует GPIO19 MOSI, автоматический DMA и пр�
 
 Таблица разделов занимает ровно 4 MiB (конец 0x400000). Начальные адреса app и NVS фиксированы. Телеметрия не записывается периодически во Flash. Резервная копия Flash и соответствующие артефакты сборки сохраняются для обслуживания; Flash/Erase требуют отдельного разрешения.
 
+Учёт ресурсов ведётся в [Resource Map](../registers/Resource_Map.csv): отдельно configured capacities, calculated storage, provisional estimates и measured allocations. Учитываются TCB, расходы драйверов, snapshots/IPC, сохранённые кадры, состояние эффектов, радиоочереди, записи результатов/сессий/подписок и память SDK Wi-Fi. Пересекающиеся пулы heap не суммируются; расчётный остаток не гарантируется. Фиксированная память приложения по возможности статическая; аллокации SDK контролируются. 160 MHz сохраняется до обоснованного измерениями изменения.
+
 ## 5. Логика работы и защита
 
 ```mermaid
@@ -118,6 +120,8 @@ System Monitor работает в ACTIVE и STANDBY. Отчёт каждые 5 
 
 Тематические группы диагностики, независимость рабочих данных от Monitor и управление диагностическими профилями — [06 — Command & State Management](06_Command_and_State_Management.md); [Diagnostic Configuration](../registers/Diagnostic_Configuration.md).
 
+При отключённом Monitor системные метрики и независимое наблюдение progress Input/Communication недоступны; рабочая диагностика владельцев остаётся доступной. См. главу 06.
+
 ## 7. Реестры и источники
 
 [BOM](../registers/BOM.csv) · [Power Budget](../registers/Power_Budget.csv) · [Resource Map](../registers/Resource_Map.csv) · [Task Map](../registers/Task_Map.csv) · [Verification Matrix](../registers/Verification_Matrix.csv) · [Open Issues](../registers/Open_Issues.csv)
@@ -134,5 +138,5 @@ System Monitor работает в ACTIVE и STANDBY. Отчёт каждые 5 
 - [ ] **MCU-O03 — Watchdog policy и дедлайны.** Проверить effective IWDT/TWDT, panic, регистрацию, обе idle tasks, progress timeouts 100/250/15000 ms, взаимный контроль Safety/Control и измеренные задержки при штатном ожидании/нагрузке и изолированных отказах без маскировки отладчиком; см. [05 — Safety System](05_Safety_System.md).
 - [ ] **MCU-O04 — Квалификация контроллера.** Full Clean Build, эффективная U64-конфигурация, разделы, runtime CPU/heap/stack diagnostics, logging ON/OFF и стабильность; backup и отдельное разрешение Flash.
 - [ ] **MCU-O05 — Core Dump и квалификация Flash.** Проверить загрузку с 4 MiB, ёмкость, запись и декодирование ELF dump с соответствующими артефактами; без автоматического удаления.
-- [ ] **MCU-O06 — Аппаратная документация и идентификация платы.** Идентифицировать плату/модуль и модель Flash; загрузить схему, Gerber/drill и CAD; проверить питание, ток контроллера с пиками Wi-Fi, уровни ADC и UART/OneWire, землю, развязку питания и подтяжки.
+- [ ] **MCU-O06 — Аппаратная документация и идентификация платы.** Идентифицировать плату/модуль и модель Flash; сопоставить имеющиеся схему и Gerber/drill с фактической сборкой; отметить отсутствующие CAD по применимости; проверить питание, ток контроллера с пиками Wi-Fi, уровни ADC и UART/OneWire, землю, развязку питания и подтяжки.
 - [ ] **MCU-O07 — Профиль SPI transport.** Сравнить 3,2 и 3,077 MHz на подтверждённой WS2815B-V1 при одинаковых 128 B Reset; waveform до/после HCT125, reset/idle, цепь и цвета; выбрать квалифицированный профиль. DMA и планирование — [глава 03](03_LED_System_and_Data_Transport.md).

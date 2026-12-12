@@ -1,10 +1,10 @@
 # 08 — Animation Engine
 
-[Architecture](README.md) · [Русский](../ru/08_Animation_Engine.md)
+[Architecture](../../README.md) · [Русский](../ru/08_Animation_Engine.md)
 
 ## 1. Purpose and contract
 
-HC_Render (Core 1, priority 10, stack 6144 B) solely owns Animation Engine, effect runtime, framebuffer, frozen presentation and LED transport. Registry contains immutable descriptors: ID, name, parameters/primary ID, frame interval (0 = dirty-only), render, activate/capture/render_frozen and snapshot size. Validate entire Registry once at init before readiness; unique IDs, callbacks, ranges/steps/default grid and capacity. Cache active descriptor in Render; no full revalidation per frame. Control stores settings, authorizes commands and passes values through mailbox. Synchronous render callbacks retain no borrowed pointers, mutate no settings, call no GPIO/SPI/Safety and allocate no per-frame resources. Successful render defines all 888 GRB pixels, normalized 0–255. Global brightness and physical R/G swap applied only in encoder per [03](03_LED_System_and_Data_Transport.md). Brightness 0 always black. No additional tasks.
+HC_Render (Core 1, priority 10, stack 6144 B) solely owns Animation Engine, effect runtime, framebuffer, frozen presentation and LED transport. Registry contains immutable descriptors: ID, name, parameters/primary ID, frame interval (0 = dirty-only), render, activate/capture/render_frozen and snapshot size. Validate entire Registry once at init before readiness; unique IDs, callbacks, ranges/steps/default grid and capacity. Cache active descriptor in Render; no full revalidation per frame. Control stores settings, authorizes commands and passes values through mailbox. Synchronous render callbacks retain no borrowed pointers, mutate no settings, call no GPIO/SPI/Safety and allocate no per-frame resources. Successful render defines all 888 GRB pixels, normalized 0–255. Global brightness and physical R/G swap applied only in encoder per [03](03_LED_System_and_Data_Transport.md). User brightness 0 always produces a black user frame; system transitions use their own working brightness (chapter 02). No additional tasks.
 
 ```mermaid
 flowchart LR
@@ -22,6 +22,8 @@ flowchart LR
 Static: dirty-only on change or mandatory endpoint. Dynamic: absolute monotonic deadlines, target 30 FPS, 33333/33333/33334 µs; no missed-frame queue. Elapsed time from activation, not TX count. Procedural effect computes current pose; stateful simulation uses bounded catch-up, no unlimited recovery of missed steps. New activation/ON restarts runtime, reselect/brightness do not, parameter retarget ramps from current state. Rainbow Wave: 300 ms, wavelength/velocity and integrated phase; other existing dynamic effects 500 ms, internal rates/activity per effect. No unification without visual reason.
 
 Retain compact deterministic poses (V1.0 limit 64 B), move Rainbow Wave into common lifecycle instead of special-case ID. Capture after successful preparation; distinguish prepared/in-flight/confirmed metadata and poses. Only matching successful TX confirms pose. Frozen render does not mutate runtime or generate new random values. OFF blend uses last confirmed user frame; mandatory system transitions and first user/BLACK completion per [02](02_Power_Supply_and_Management.md), [06](06_Command_and_State_Management.md). For stateful effects when needed retain full normalized frame 2664 B plus metadata, ensure separate ownership of unfinished and confirmed data; exact scheme/copy count qualified before implementation. Do not reserve unnecessary framebuffer in advance.
+
+Confirmed presentation retains the exact brightness/settings metadata for the matching completed user TX. Use a deterministic pose or normalized frame copy as appropriate; frozen output applies the captured brightness exactly once. Prepared/in-flight storage cannot overwrite confirmed data. The copy count and ABI budget are reviewed before stateful-effect implementation.
 
 ## 3. Catalogue and parameters
 

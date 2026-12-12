@@ -1,10 +1,10 @@
 # 08 — Animation Engine
 
-[Архитектура](README.md) · [English](../en/08_Animation_Engine.md)
+[Архитектура](../../README.ru.md) · [English](../en/08_Animation_Engine.md)
 
 ## 1. Назначение и контракт
 
-HC_Render (Core 1, priority 10, stack 6144 B) единолично владеет Animation Engine, effect runtime, framebuffer, frozen presentation и LED transport. Registry — неизменяемые descriptors: ID, name, parameters/primary ID, frame interval (0 = dirty-only), render, activate/capture/render_frozen и snapshot size. Полная проверка Registry один раз при init до readiness; проверять уникальные IDs, callbacks, ranges/steps/default grid и capacity. Активный descriptor кешируется Render, поиск не повторяет полную валидацию при каждом кадре. Control хранит settings, разрешает команды и передаёт значения через mailbox. Render callbacks синхронные, не сохраняют borrowed pointers, не изменяют settings, не вызывают GPIO/SPI/Safety, без per-frame allocation. Успешный render определяет все 888 GRB pixels; значения normalized 0–255. Общая яркость и физический R/G swap применяются только в encoder согласно [03](03_LED_System_and_Data_Transport.md). Brightness 0 всегда даёт black. Дополнительных задач нет.
+HC_Render (Core 1, priority 10, stack 6144 B) единолично владеет Animation Engine, effect runtime, framebuffer, frozen presentation и LED transport. Registry — неизменяемые descriptors: ID, name, parameters/primary ID, frame interval (0 = dirty-only), render, activate/capture/render_frozen и snapshot size. Полная проверка Registry один раз при init до readiness; проверять уникальные IDs, callbacks, ranges/steps/default grid и capacity. Активный descriptor кешируется Render, поиск не повторяет полную валидацию при каждом кадре. Control хранит settings, разрешает команды и передаёт значения через mailbox. Render callbacks синхронные, не сохраняют borrowed pointers, не изменяют settings, не вызывают GPIO/SPI/Safety, без per-frame allocation. Успешный render определяет все 888 GRB pixels; значения normalized 0–255. Общая яркость и физический R/G swap применяются только в encoder согласно [03](03_LED_System_and_Data_Transport.md). Нулевая пользовательская яркость всегда даёт чёрный пользовательский кадр; системные переходы используют собственную рабочую яркость (глава 02). Дополнительных задач нет.
 
 ```mermaid
 flowchart LR
@@ -22,6 +22,8 @@ flowchart LR
 Static: dirty-only при изменении или обязательном endpoint. Dynamic: абсолютные monotonic deadlines, target 30 FPS, 33333/33333/33334 µs; не ставить пропущенные кадры в очередь. Elapsed time от активации, не от количества TX. Процедурный эффект вычисляет текущую pose; stateful simulation использует bounded catch-up, без бесконечной компенсации пропусков. Новая активация/ON перезапускает runtime, повторный выбор/brightness не перезапускает, parameter retarget плавный от текущего состояния. Rainbow Wave: 300 ms, wavelength/velocity и интегрируемая фаза; остальные существующие dynamic effects 500 ms, внутренние rates/activity согласно эффекту. Не унифицировать без визуальной причины.
 
 Сохранить компактные deterministic poses (лимит V1.0 64 B), включить Rainbow Wave в общий lifecycle вместо special-case ID. Capture после успешной подготовки; prepared/in-flight/confirmed metadata и poses не смешивать. Только matching successful TX делает pose подтверждённой. Frozen render не изменяет runtime и не генерирует новые случайные значения. OFF blend от последнего подтверждённого user frame; обязательные системные переходы и первый user/BLACK completion по [02](02_Power_Supply_and_Management.md), [06](06_Command_and_State_Management.md). Для stateful эффектов при необходимости сохранять полный normalized frame 2664 B плюс metadata, обеспечить отдельное владение незавершёнными и подтверждёнными данными; точная схема/количество копий квалифицируются до реализации. Не резервировать лишний framebuffer заранее.
+
+Подтверждённая presentation хранит точные brightness/settings metadata соответствующего завершённого user TX. Используется deterministic pose или копия normalized frame по необходимости; frozen output применяет сохранённую яркость ровно один раз. Prepared/in-flight storage не перезаписывает confirmed data. Число копий и бюджет ABI рассматриваются до реализации stateful effects.
 
 ## 3. Каталог и параметры
 

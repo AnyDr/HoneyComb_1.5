@@ -1,6 +1,6 @@
 # 09 — Communication System
 
-[Архитектура](README.md) · [English](../en/09_Communication_System.md)
+[Архитектура](../../README.ru.md) · [English](../en/09_Communication_System.md)
 
 ## 1. Топология и транспорт
 
@@ -37,6 +37,8 @@ flowchart TD
 | TX in flight | 1 |
 
 Лимиты SDK относятся к одному радиоинтерфейсу/peer list, не ко всей экосистеме. Broadcast peer при использовании занимает место общего списка. Для encrypted RX обе стороны добавляют peer с одинаковым LMK. Не использовать default PMK или незашифрованный fallback. Выбор канала 6 предварительный, фактический country/channel/SDK config и Wi-Fi resource cost квалифицируются. Источник лимитов — документация ESP-IDF 5.5.1 ниже.
+
+Радиотопология из шести устройств включает два командных устройства (Universal Remote и Home Server через ESP32 Gateway) и четыре конечных исполнителя. Это роли экосистемы, а не шесть источников команд и не требование заполнить все SDK peer slots. Только два авторизованных командных устройства инициируют обычное сетевое управление; исполнительные peer обмениваются разрешёнными state/telemetry/results и служебными данными, не обычными командами управления. Локальные EC11/VC-02 независимы и равноправны при обычном арбитраже.
 
 ## 2. Ownership и IPC
 
@@ -88,6 +90,8 @@ Challenge-response на защищённом unicast подтверждает а
 
 Ручной recovery — новая явная команда POWER_ON с актуальными destination boot ID и Emergency Generation, от доверенного UI с MANUAL_RECOVERY. Automation не может сама заявить ручное действие; Home Server отделяет authenticated interactive path от автоматизации, Gateway сохраняет provenance. Один permission bit не доказывает намерение; протокол доверяет корректности авторизованного UI, точное binding/expiry/one-time authorization — COM-O04/05 и SAF-O04. Локальная Safety единолично авторизует recovery, ни сеть, ни Gateway не снимают latch. Emergency identity: Device ID + Boot Session ID + Generation, revision для обновлений. Неограниченная история не хранится на лампе; server архивирует полученное, reset до передачи может потерять данные.
 
+Разрешения CONTROL и MANUAL_RECOVERY ограничены двумя командными устройствами; произвольные дополнительные командные identities за Gateway не допускаются. Интерактивное или автоматическое происхождение связывается с аутентифицированными provisioned identities/roles; автоматизация не снимает latch. Точный бюджет логических identities и wire binding фиксируются в COM-O03/04/05 до реализации.
+
 ## 5. Каталоги и данные
 
 Логические каталоги: Device Info, Capabilities, Command, Animation, Parameter, Telemetry, Diagnostic. Не семь копий в RAM. При первом подключении идентификация и получение каталога, далее version + count + CRC32 канонической serialization; только изменившиеся каталоги скачиваются chunks ≤ payload ceiling. Chunk index/count/version/checksum проверяются, публикация cache только после полного подтверждения; ограниченный объём и отсутствие смешения версий. CRC32 не authentication. Cache per Device ID и совместимой версии; live state, Safety, last emergency и telemetry обновляются независимо. Не объявлять ONLINE до обязательной синхронизации, неподдерживаемые capabilities не активировать. Metric ID/name/type/unit/scale определяются каталогом, quality/time/age передаются с данными; нативные int64 µA, signed Q4 (1/16 °C), uint64 µWh, raw brightness и счётчики не округляются на передатчике. Недоступные данные N/A. Uptime и sequence относятся к boot session, не сравнивать clocks разных устройств. Energy cumulative per session, receiver deduplicates, reset may lose tail.
@@ -116,6 +120,8 @@ UNKNOWN grey, SYNCHRONIZING blue, ONLINE green, STALE yellow, OFFLINE red; от�
 | Catalogue | On version change / synchronization |
 
 Подписки ограничены по авторизованному получателю и session, независимо по 11 logical diagnostic groups из главы 06. Telemetry latest wins, события/результаты удерживаются в bounded records; приоритет доставки safety/result перед обычной диагностикой без вытеснения принятых команд. Точный лимит логических server identities/subscriptions, fairness, timeouts TX/handshake и rate limiter qualification — COM-O02/05/06/07. Не добавлять неограниченные структуры. При потере связи доступен локальный контроль.
+
+Суммарная номинальная скорость обычных сетевых команд не более 20/s (2 × 10/s). Сохраняются 32 result records: pending не вытесняются; предпочтительно освобождать завершённые записи с подтверждённым получением, если wire contract предусматривает подтверждение. Определяются детерминированная политика ёмкости/истечения и явный ответ при неизвестном результате; dedup watermark сохраняется независимо от вытеснения. До 30 s — не гарантированный минимум. Если подходящей записи нет, возвращается BUSY; автоматического replay нет. Логические identities и подписки ограничиваются до реализации.
 
 ## 7. Gateway и диагностика
 

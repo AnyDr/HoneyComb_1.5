@@ -1,6 +1,6 @@
 # 06 — Command & State Management
 
-[Архитектура](README.md) · [English](../en/06_Command_and_State_Management.md)
+[Архитектура](../../README.ru.md) · [English](../en/06_Command_and_State_Management.md)
 
 ## 1. Назначение и ownership
 
@@ -59,6 +59,8 @@ flowchart TD
     F -->|Repair and reset| B
 ```
 
+Фазы питания имеют конечные deadlines по главе 02; авария их не ожидает. Рабочая яркость системных переходов независима от сохранённой пользовательской; точное поведение при нулевой яркости согласуется до реализации.
+
 ## 3. Boot и Initialization
 
 На раннем application boot app_main независимо предзагружает Gate LOW и /OE HIGH, конфигурирует каждый выход после успешной собственной предзагрузки и повторяет обе неактивные команды с проверкой результатов. GPIO19 не активируется до разрешённой работы транспорта. Это программные команды, не измерения уровней при ROM/reset. Bootstrap передаёт ownership выходов Control; не создаёт параллельного владельца.
@@ -77,6 +79,8 @@ flowchart TD
 Обязательные задачи: Safety, Control, Telemetry, Render (SPI/DMA обязательны). Input, Communication и Monitor вспомогательные; отказ Input не блокирует исправный альтернативный путь. Отдельно оцениваются EC11, VC-02, buzzer и Communication; отсутствие пригодного пути управления оставляет лампу выключенной. Не считать наличие физического энкодера/удалённого устройства доказанным без проверки. Задачи подтверждают OPERATIONAL после RELEASE, но это не SYSTEM_READY. Bootstrap исключает отказавшие optional задачи индивидуально, включая late start. До RELEASE обязательный отказ вызывает ABORT, задачи сами паркуются без удержания locks, ресурсы сохраняются до reboot. После RELEASE не переиспользовать ABORT: при обязательном отказе FAILED/FAULT, защитное действие через работающих владельцев, доступная диагностика сохраняется. Отдельные конечные init deadlines определяются при квалификации драйверов; TWDT обязательных задач после RELEASE, прогресс и startup deadlines проверяются отдельно.
 
 Safety инициализирует защиту; Control — power/settings; Telemetry — ADC1/calibration/UART2/DS18B20; Render — SPI/DMA/framebuffer/engine без физического тестового TX; Input — EC11/UART1/LEDC; Monitor — диагностику; Communication — Wi-Fi/ESP-NOW в согласованном контексте. Первый валидный сенсорный результат не является универсальным условием обычного ON: initial grace и DEGRADED по главам 04/05, независимые ограничения стендовой квалификации остаются. Очередь обычных команд открывается после функционального допуска, не просто после startup barrier. BOOT не накапливает команды для позднего replay.
+
+Layout Startup Event Group использует непересекающиеся диапазоны ACK/PREPARE для семи задач и индивидуальный допуск optional Input, Communication и Monitor с compile-time проверкой доступных битов. Прохождение RELEASE не означает функциональную готовность подсистемы. Различаются готовность драйвера/интерфейса, доступность функции и подтверждённое физическое присутствие; если присутствие не определяется, оно неизвестно. Для обычной активации остаются обязательными пригодный путь управления и mandatory readiness.
 
 ## 4. Command Catalogue
 
@@ -115,6 +119,8 @@ FIFO 16, zero-wait submit, reject new при заполнении (BUSY), без
 
 Дубликат определяется исходным device/session/request ID; одинаковый ID с другими аргументами — protocol error. Повтор ожидающего возвращает статус, завершённого — известный результат; устаревший запрос не исполняется даже после eviction/reboot. Локальный TTL не защищает от network replay. Ограниченная история и session/window policy относятся к Communication. Предаварийные записи завершаются SAFETY_BLOCKED, выполняемый прерванный переход — INTERRUPTED; не сбрасывать FIFO без регистрации результатов. Новые settings/automatic ON запрещены latch; только новая ручная команда допускается recovery. Проверить атомарность generation/admission и отсутствие исполнения старых команд после recovery. Mailbox latest wins только для представления, не для управляющих операций.
 
+При устойчивой нагрузке FIFO Control фактически блокируется на ограниченные интервалы, позволяющие выполняться нижеприоритетным задачам; service budget и emergency latency квалифицируются при смешанной RF/input/telemetry нагрузке. Только два авторизованных сетевых командных устройства инициируют обычные удалённые команды; четыре исполнительных peer не являются их источниками (глава 09).
+
 ## 6. Execution, acknowledgement и звук
 
 RECEIVED → VALIDATED → ACCEPTED → EXECUTING → COMPLETED. Для сети два прикладных подтверждения: Admission и terminal Completion для принятой команды; отказ при приёме терминален и не требует второго ответа. ACCEPTED не означает EXECUTED. Результаты: ACCEPTED, EXECUTED, NO_CHANGE, BUSY, NOT_READY, INVALID_ARGUMENT, INVALID_STATE, UNSUPPORTED, EXPIRED, SAFETY_BLOCKED, FAULT_BLOCKED, INTERRUPTED, FAILED. Settings EXECUTED после применения и публикации Render Request, power EXECUTED после завершения соответствующего перехода; ошибка публикации не выдаётся за успешный результат. Повторный ON/OFF во время однонаправленного перехода NO_CHANGE с явным текущим состоянием; первый запрос остаётся pending. Результат исходной команды и актуальный state публикуются независимо.
@@ -143,6 +149,8 @@ Control хранит desired brightness, selected ID, parameter values, settings
 
 OFF blend воспроизводит последний успешно переданный user frame. Render сохраняет соответствующую frozen pose отдельно от prepared/in-flight; callbacks детерминированы и не меняют runtime. V1.0 snapshot limit 64 B; stateful Fire Simulation требует оценки компактной копии либо отдельного normalized frame 2664 B. Сохраняется Flame, Fire Simulation — отдельный эффект для сравнения; окончательный контракт/память в Animation Engine. Fire Simulation, Snow Fall, Confetti, Hexagonal Waves, Glitter Rainbow — утверждённые дополнения целевого каталога; 19 user effects после реализации и квалификации. См. [08 — Animation Engine](08_Animation_Engine.md).
 
+Подтверждённая сохранённая pose/frame включает яркость и настройки фактически успешного TX, отдельно от prepared/in-flight. Frozen rendering применяет яркость один раз (глава 08).
+
 ## 8. IPC и SMP
 
 | Producer → Consumer | Data / mechanism |
@@ -165,6 +173,8 @@ Render Completion: frame ID, request/settings/power context revisions, emergency
 
 Notifications index 0: существующие bits 0 Control command, 1 Control emergency, 2 Render state; дополнительные logical events completion/recovery/deadlines, render emergency/DMA, safety telemetry/fault/recovery, Input feedback/alarm, Telemetry context, Communication state/result/emergency. Data stored before notify; bits могут coalesce, authoritative records проверяются до ожидания и после пробуждения. Не передавать изменяемые framebuffer/DMA pointers между владельцами. Фиксированные IPC records/resources создаются при init; без recurring application allocation, без дополнительной IPC task. SDK allocations отдельно контролируются.
 
+Фиксация recovery по главе 05; grant не снимает latch до согласованного финального допуска. В функциональной работе доступ к snapshots и ожидания задач ограничены; бесконечное ожидание foundation не является конечным контрактом. TWDT обязательных задач связан с реальным функциональным progress, а не активностью заглушек.
+
 ## 9. Диагностика
 
 Control публикует readiness, power state/phase/age, start blockers, active fault, emergency generation, desired/confirmed settings и revisions, last progress. Gate и /OE — commanded LOW/HIGH/UNKNOWN, не measured. TX Permission, elapsed/last ON/OFF/emergency shutdown durations (ms), transition success/interruption/failure, GPIO/timeouts. Counters по admission и terminal outcomes раздельно, FIFO occupancy/approximate peak, expired/duplicate, result occupancy/delivery errors, last source/result. Min/avg/max, count/validity для admission/queue/processing/total execution/presentation latency (µs); не смешивать elapsed wall time с WCET. Batch/service max, deadline misses, progress age, activation count, published/observed/consumed revisions, snapshot failures/contention, recovery grants/denials/invalidations, audio drops. Нет неограниченной истории.
@@ -186,6 +196,8 @@ Control публикует readiness, power state/phase/age, start blockers, act
 | IPC | Resource owners: synchronization and records |
 
 Группы независимо доступны для UART, пульта, сервера, анализа и опционального расширенного profiling. Это логические представления, не обязательно отдельные packets/snapshots или дубли RAM. Формат, периодичность, подписки в Communication. Operational diagnostics обязательна для активных подсистем, profiling и development debug по умолчанию off. Monitor 5000 ms, logging независимо от collection/publication; отключение Monitor не отключает рабочие snapshots, results, Safety/watchdogs. Service/progress targets главы 05 сохраняются: Safety 10/100 ms, Control ≤50/250 ms, Telemetry 10/250 ms, Render event/≤50/250 ms, Input 10/250 ms, Communication ≤50/1000 ms, Monitor 5000/15000 ms. Диагностический miss не автоматически F3; F0–F4 по главе 05. ERROR/WARN/INFO/DEBUG/VERBOSE по назначению, rate limit повторов без потери counters, никакого блокирующего логирования в critical path или периодической записи Flash. Изолированная standby-диагностика, отключаемые animation debug layers (NORMAL/LAYER_COLOR/SINGLE_LAYER по необходимости) не меняют обычный режим и не обходят Safety/TX/brightness. [Diagnostic Configuration](../registers/Diagnostic_Configuration.md) — единый справочник switches/defaults/activation/side effects/restrictions; точные имена только из исходников, planned отмечены отдельно.
+
+При отключении Monitor независимое наблюдение progress Input/Communication и System metrics имеют N/A; рабочие данные владельцев доступны без Monitor.
 
 ## 10. Реестры и источники
 

@@ -1,6 +1,6 @@
 # 07 — Input & Audio Feedback
 
-[Архитектура](README.md) · [English](../en/07_Input_and_Audio_Feedback.md)
+[Архитектура](../../README.ru.md) · [English](../en/07_Input_and_Audio_Feedback.md)
 
 ## 1. Назначение и конфигурация
 
@@ -55,6 +55,8 @@ Long press 1500 ms от debounced press — единственный POWER_TOGGL
 | 0x50–0x5E | SELECT_ANIMATION IDs 0x0001–0x000F |
 
 Parser сохраняет неполный frame между service calls, валидирует header/check/trailer, при повреждении ищет следующий A5 в накопленных байтах. Неизвестный ID не меняет состояние; недоступный эффект отклоняется Control. Неблокирующее чтение, bounded service. При FIFO overflow, RX buffer full, framing/parity/break или насыщении event queue — остановка RX interrupts, flush, reset только UART event queue, возобновление RX и сброс parser; ошибки проверяются. Ошибка init/recovery отключает голосовой канал, без автоматического бесконечного reinit. Повторные сообщения ограничены 1 s. UART ready не доказывает физическое наличие/работоспособность VC-02; heartbeat отсутствует. Питание 5 V не означает допустимость 5 V на ESP32 RX: подтвердить реальный TX уровень и допустимость интерфейса, отсутствие backfeed. При неподтверждённом уровне не подключать напрямую.
+
+При изменении Emergency Generation аннулируются pending local command events, очищаются частичный UART parser и устаревшие RX/event data перед повторным допуском голосового ввода. Кадр VC-02 не содержит timestamp распознавания; одной очистки недостаточно для доказательства новой фразы. До разрешения голосового recovery квалифицируется однозначный контракт нового ручного действия/rearm после trip; до квалификации recovery через VC-02 отклоняется, обычное голосовое управление сохраняется. EC11 recovery требует нового жеста после trip.
 
 ## 4. Звук
 

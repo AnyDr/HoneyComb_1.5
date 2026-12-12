@@ -1,6 +1,6 @@
 # 04 — Telemetry & Sensors
 
-[Architecture](README.md) · [Русский](../ru/04_Telemetry_and_Sensors.md)
+[Architecture](../../README.md) · [Русский](../ru/04_Telemetry_and_Sensors.md)
 
 ## 1. Purpose
 
@@ -128,6 +128,8 @@ Both channels are mandatory to implement and normally enabled, but sensor loss a
 
 Safety uses native signed values, not rounded display values or energy corrections. Warning/critical/recovery thresholds remain 13/15/12 A and 60/70/50 °C, with distinct critical samples spanning at least 5000 ms, maximum confirming gaps 2000/3000 ms. For manual recovery after a retained emergency, both latest results must be valid/fresh; current −0.25…12 A inclusive, stable STANDBY batch entirely after trip and completed shutdown; temperature ≤50 °C with Convert T after that boundary. Other Power Manager/Safety guards apply; no automatic restart. Detailed protective decisions, confirmation, fault classification and recovery authorization: [05 — Safety System](05_Safety_System.md).
 
+The normal ADC completion interval is at least 5300 ms, so the 5000 ms cache can be stale during normal acquisition. CACHE_STALE, ACQUIRING and SENSOR_UNAVAILABLE are independent conditions, not equivalent health failures. Safety overdue remains 7000 ms; a failed latest attempt or invalid data still invalidates availability. Refresh requests do not bypass acquisition/retry timing.
+
 ## 6. Power and energy meter
 
 Telemetry calculates signed DC power in µW as round(current_uA × nominal_mV / 1000). The nominal 12 V is a setpoint, not a measured voltage. The DC result is an estimate, not AC input power. The energy model uses only eligible consecutive completed current measurements and actual timestamps, not Monitor report cadence.
@@ -141,7 +143,7 @@ For nonnegative eligible endpoint powers P1/P2 (µW) and 0 < Δt < 7000000 µs, 
 | Standby DC Energy | STANDBY |
 | Unclassified DC Energy | Ambiguous / other state intervals |
 
-Use observed power-state history/revisions to identify whether the whole interval belongs to one category; when classification is uncertain, assign the entire interval to Unclassified. Session equals the sum of categories at internal precision including fractional remainders; published integer mWh can differ by rounding. No unbounded history. Store previous eligible endpoint and bounded context only.
+Use observed power-state history/revisions to identify whether the whole interval belongs to one category; when classification is uncertain, assign the entire interval to Unclassified. Session equals the sum of categories at internal precision including fractional remainders; displayed rounded mWh can differ by rounding. No unbounded history. Store previous eligible endpoint and bounded context only.
 
 The owner reports a 45 mA STANDBY baseline (0.54 W at nominal 12 V). In stable STANDBY only, a valid small negative reading within an experimentally qualified noise tolerance may use this baseline for energy estimation with STANDBY_ESTIMATED. Until tolerance is qualified, no substitution. A failed sensor, significant negative value, negative ACTIVE reading or ambiguous context is not replaced. Raw signed current/power and Safety are unchanged. Track measured-accounted, estimated-accounted and extrapolated time separately; intervals using a substituted endpoint count as estimated, not measured.
 
@@ -169,7 +171,7 @@ Expand the existing hc_telemetry_snapshot_t and adapt consumers, rather than int
 | Acquisition | Per-channel requested/effective mode, progress and retries |
 | Diagnostics | Fixed counters, errors, service timing and publication results |
 
-Each channel retains Latest Attempt and Last Success and a uint64_t sequence advanced on each completed attempt (including failure). Availability flags distinguish absent from zero. External units are signed mA/mW and 0.1 °C, energy mWh, age ms; round nearest/ties away from zero with range checks. Native Safety comparisons use no display rounding.
+Each channel retains Latest Attempt and Last Success and a uint64_t sequence advanced on each completed attempt (including failure). Availability flags distinguish absent from zero. Network data preserve native signed µA/µW, signed Q4 (1/16 °C), uint64 µWh and native timestamps/quality; serialization follows chapter 09. Display consumers convert to A/mA, W, °C, Wh/kWh and age ms with checked rounding. Native Safety comparisons use no display rounding.
 
 Reuse synchronized copy publication. The existing shared mutex protects only bounded copying, never I/O or logging. Protective reads must have bounded waits (timeout to qualify); read failure is not a sample and does not renew age. Emergency latch/notification is independent of the mutex. Publish changes at init, state/mode change and completed attempts; notify Safety after successful measurement publication. Safety independently checks deadlines; coalesced notifications, skipped attempt sequences or invalid timestamps cannot establish uninterrupted critical confirmation. Getters do not acquire, refresh, recalibrate or integrate. Distinct owners' snapshots are not one atomic system-wide instant.
 

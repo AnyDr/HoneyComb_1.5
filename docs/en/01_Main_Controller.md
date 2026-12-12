@@ -1,6 +1,6 @@
 # 01 — Main Controller
 
-[Architecture](README.md) · [Русский](../ru/01_Main_Controller.md)
+[Architecture](../../README.md) · [Русский](../ru/01_Main_Controller.md)
 
 ## 1. Purpose
 
@@ -73,6 +73,8 @@ Application stack budget is 28 KiB (28672 B), excluding TCB and SDK resources. C
 
 The partition layout occupies exactly 4 MiB (end 0x400000). App and NVS start addresses are fixed. Telemetry is not periodically written to Flash. Flash backup and matching build artifacts are retained for servicing; Flash/Erase require separate authorization.
 
+Resource accounting uses [Resource Map](../registers/Resource_Map.csv): distinguish configured capacities, calculated storage, provisional estimates and measured allocations. Count TCB, driver overhead, all snapshots/IPC, retained frames, effect state, radio queues, result/session/subscription records and SDK Wi-Fi memory; do not subtract overlapping heap pools or promise an estimated remainder. Fixed application storage is static where practical; SDK runtime allocation is monitored. Keep 160 MHz unless measurements justify a reviewed change.
+
 ## 5. Operating logic and protection
 
 ```mermaid
@@ -118,6 +120,8 @@ Saved dumps are reported, not automatically erased. Matching ELF/BIN/MAP, effect
 
 Thematic diagnostic groups, working data independence from Monitor and diagnostic profiles: [06 — Command & State Management](06_Command_and_State_Management.md); [Diagnostic Configuration](../registers/Diagnostic_Configuration.md).
 
+With Monitor disabled, System metrics and independent Input/Communication progress observation are unavailable; owner-provided operational diagnostics remain accessible. See chapter 06.
+
 ## 7. Registers and sources
 
 [BOM](../registers/BOM.csv) · [Power Budget](../registers/Power_Budget.csv) · [Resource Map](../registers/Resource_Map.csv) · [Task Map](../registers/Task_Map.csv) · [Verification Matrix](../registers/Verification_Matrix.csv) · [Open Issues](../registers/Open_Issues.csv)
@@ -134,5 +138,5 @@ Qualification evidence is recorded in Verification Matrix (MCU-01–MCU-15). The
 - [ ] **MCU-O03 — Watchdog policy and deadlines.** Verify effective IWDT/TWDT, panic, registration, both idle tasks, progress timeouts 100/250/15000 ms, Safety/Control cross-monitoring and measured latency under legitimate waits/load and isolated faults without debugger masking; see [05 — Safety System](05_Safety_System.md).
 - [ ] **MCU-O04 — Controller qualification.** Full Clean Build, effective U64 config, partitions, runtime CPU/heap/stack diagnostics, logging ON/OFF and stability tests; backup and separate flash authorization.
 - [ ] **MCU-O05 — Core Dump and flash qualification.** Verify 4 MiB boot, ELF dump capacity, capture and decode with matching artifacts; no automatic deletion.
-- [ ] **MCU-O06 — Hardware design files and board identification.** Identify actual board/module and Flash part; supply schematic, Gerber/drill and CAD; verify power rails, controller current including Wi-Fi peaks, ADC and UART/OneWire levels, grounding, decoupling and pull resistors.
+- [ ] **MCU-O06 — Hardware design files and board identification.** Identify actual board/module and Flash part; reconcile existing schematic and Gerber/drill with the actual assembly; identify missing CAD where applicable; verify power rails, controller current including Wi-Fi peaks, ADC and UART/OneWire levels, grounding, decoupling and pull resistors.
 - [ ] **MCU-O07 — SPI transport profile.** Compare 3.2 and 3.077 MHz on owner-confirmed WS2815B-V1 with identical 128 B reset; scope before/after HCT125, reset/idle, chain and colors; select qualified profile. DMA and scheduling: [chapter 03](03_LED_System_and_Data_Transport.md).

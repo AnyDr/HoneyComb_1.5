@@ -1,6 +1,6 @@
 # 09 — Communication System
 
-[Architecture](README.md) · [Русский](../ru/09_Communication_System.md)
+[Architecture](../../README.md) · [Русский](../ru/09_Communication_System.md)
 
 ## 1. Topology and transport
 
@@ -37,6 +37,8 @@ flowchart TD
 | TX in flight | 1 |
 
 SDK limits apply per radio interface/peer list, not the entire ecosystem. A broadcast peer, when used, occupies a total-list entry. Encrypted RX requires peers on both sides with matching LMK. No default PMK or unencrypted fallback. Channel 6 provisional; qualify actual country/channel/SDK config and Wi-Fi resource cost. Limits source: ESP-IDF 5.5.1 documentation below.
+
+The six-device radio topology consists of two command devices (Universal Remote and Home Server via its ESP32 Gateway) and four endpoint executors. These are ecosystem roles, not six command sources or a requirement to populate every SDK peer slot. Only the two authorized command devices originate ordinary network control; executor peers exchange authorized state/telemetry/results and service traffic, not ordinary control commands. Local EC11/VC-02 remain independent and equal in ordinary arbitration.
 
 ## 2. Ownership and IPC
 
@@ -88,6 +90,8 @@ Challenge-response over encrypted unicast confirms session freshness: fresh rece
 
 Manual recovery is new explicit POWER_ON tied to current destination boot ID and Emergency Generation, from trusted UI with MANUAL_RECOVERY. Automation cannot self-assert manual intent; Home Server separates authenticated interactive path from automation, Gateway retains provenance. Permission bit alone does not prove intent; protocol trusts correct authorized UI behavior, exact binding/expiry/one-time authorization in COM-O04/05 and SAF-O04. Local Safety solely authorizes recovery; network/Gateway never clear latch. Emergency identity: Device ID + Boot Session ID + Generation, revision for updates. No unbounded lamp history; server archives received data, reset before delivery may lose it.
 
+CONTROL and MANUAL_RECOVERY permissions are restricted to the two command devices; no arbitrary additional command identities behind the Gateway. Bind interactive versus automation provenance to authenticated, provisioned identities/roles; automated requests never clear a latch. Exact logical identity budget and wire binding are fixed in COM-O03/04/05 before implementation.
+
 ## 5. Catalogues and data
 
 Logical catalogues: Device Info, Capabilities, Command, Animation, Parameter, Telemetry, Diagnostic. Not seven RAM copies. First connection identifies and fetches catalogue, later version + count + canonical serialized CRC32; download only changed catalogues in chunks within payload ceiling. Validate chunk index/count/version/checksum, publish cache only after full confirmation; bounded size and no mixed versions. CRC32 not authentication. Cache per Device ID and compatible version; live state, Safety, last emergency and telemetry refreshed independently. No ONLINE before mandatory synchronization, do not enable unsupported capabilities. Metric ID/name/type/unit/scale defined in catalogue, quality/time/age travel with data; native int64 µA, signed Q4 (1/16 °C), uint64 µWh, raw brightness and counters not rounded by sender. Unavailable N/A. Uptime/sequence belong to boot session, do not compare device clocks directly. Cumulative energy per session, receiver deduplicates, reset may lose tail.
@@ -116,6 +120,8 @@ UNKNOWN grey, SYNCHRONIZING blue, ONLINE green, STALE yellow, OFFLINE red; separ
 | Catalogue | On version change / synchronization |
 
 Subscriptions bounded per authorized recipient and session, independently for 11 logical diagnostic groups in chapter 06. Telemetry latest wins, events/results retained in bounded records; prioritize safety/result delivery over ordinary diagnostics without evicting accepted commands. Exact logical server identity/subscription limits, fairness, TX/handshake timeouts and rate limiter qualification in COM-O02/05/06/07. No unbounded structures. Local control remains available on link loss.
+
+Aggregate nominal ordinary network command rate is at most 20/s (2 × 10/s). Keep 32 result records: never evict pending records; prefer reclaiming completed records whose receipt is confirmed if the wire contract provides that confirmation. Define deterministic capacity/expiry policy and explicit unknown-result response; retain dedup watermark independently of record eviction. Up to 30 s is not a guaranteed minimum. If no eligible record is available return BUSY; no automatic replay. Bound logical identities and subscriptions before implementation.
 
 ## 7. Gateway and diagnostics
 

@@ -6,13 +6,13 @@ Independent ESP-IDF project for the HoneyComb lamp. The current implementation m
 
 Platform: ESP32-D0WD-V3 rev. 3.1, 888 WS2815 LEDs; C, ESP-IDF **5.5.1**, Windows / VS Code with the ESP-IDF extension. CPU 160 MHz, standard dual-core ESP-IDF SMP, tick 100 Hz, 4 MiB Flash in DIO mode at 40 MHz, PSRAM disabled, UART0/Monitor 115200 baud. Internal project name: `honeycomb_lamp_v15`; version: `1.5.0`.
 
-Design decisions: [M00/M01 architecture](docs/HoneyComb_V1.5_Architecture_M00_M01.md). [Project status and open issues](docs/PROJECT_STATUS.md). M00 is closed for design; M01 is approved at design level. Individual subsystems are implemented and qualified in stages. V1.0 is not migrated wholesale or modified.
+Design decisions: [Architecture](docs/en/01_Main_Controller.md). [Project status and open issues](docs/PROJECT_STATUS.md). M00 is closed for design; M01 is approved at design level. Individual subsystems are implemented and qualified in stages. V1.0 is not migrated wholesale or modified.
 
 ## Architecture documentation
 
-[English chapters](docs/en/README.md) · [Русские главы](docs/ru/README.md) · [Shared registers](docs/registers/) · [Graphics](docs/assets/) · [References](docs/references/) · [Hardware design files](docs/hardware/)
+[English chapters](docs/en/) · [Русские главы](docs/ru/) · [Shared registers](docs/registers/) · [Graphics](docs/assets/) · [References](docs/references/) · [Hardware design files](docs/hardware/)
 
-The architecture review is in progress; further implementation is paused until all chapters and the cross-document audit are complete. Approved chapters supersede duplicate M00/M01 requirements; remaining requirements, baseline and implementation evidence are retained until the full audit. M02.D: source implementation present and host mock checks PASS; operator ESP-IDF Build and hardware qualification are not confirmed.
+Architecture review consolidated; current implementation status and next authorized work: [PROJECT_STATUS](docs/PROJECT_STATUS.md).
 
 ## Directories
 
@@ -41,7 +41,7 @@ Initially, a single `main` component is used. Configuration headers are included
 
 `app_main()` preloads Gate=LOW and /OE=HIGH, configures the corresponding outputs independently and repeats both inactive commands. All return values are checked; a failure does not produce a claim of successful initialization of the affected GPIO or of a safe electrical state. These are software commands, not measured levels. LED activation is prohibited in every branch; GPIO19 is not initialized as LED transport. After successful GPIO/general initialization, the application starts the M02.D task foundation and returns from `app_main()`.
 
-Control, Safety, Telemetry, Render/SPI DMA, Input and ESP-NOW are not implemented. System Monitor is implemented to collect and publish actual system statistics. Infrastructure queues and snapshots exist; DMA buffers, sensor drivers, signal generation, LED activation and SYSTEM_READY do not. Startup and IPC contracts are described in PROJECT_STATUS.md. The watchdog/Kconfig baseline does not qualify future tasks or their timeouts. SPI/WS2815 timing is **PROVISIONAL** and has not been electrically verified; buffer sizes are calculated and memory is not allocated. Monitor logging=1 is the development setting; the operational configuration uses logging=0 while retaining collection and publication of diagnostics. Settings are in `main/config/system_monitor_config.h`. MONITOR_ENABLED=0 disables collection. The first CPU sample is N/A; methodology and limitations are documented in PROJECT_STATUS.md.
+Control, Safety, Telemetry, Render/SPI DMA, Input and ESP-NOW are not implemented. System Monitor is implemented to collect and publish actual system statistics. Infrastructure queues and snapshots exist; DMA buffers, sensor drivers, signal generation, LED activation and SYSTEM_READY do not. Target startup and IPC contracts are described in [chapter 06](docs/en/06_Command_and_State_Management.md). The watchdog/Kconfig baseline does not qualify future tasks or their timeouts. SPI/WS2815 timing is **PROVISIONAL** and has not been electrically verified; buffer sizes are calculated and memory is not allocated. Monitor logging=1 is the development setting; the operational configuration uses logging=0 while retaining collection and publication of diagnostics. Settings are in `main/config/system_monitor_config.h`. MONITOR_ENABLED=0 disables collection. The first CPU sample is N/A; methodology and limitations are documented in [Diagnostic Configuration](docs/registers/Diagnostic_Configuration.md).
 
 Software cannot guarantee Gate, /OE or DATA states during reset, ROM, bootloader, brownout or panic. Known backfeeding remains an open hardware issue. Hardware tests require separate approval and compliance with the architectural prerequisites.
 

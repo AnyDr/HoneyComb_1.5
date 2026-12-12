@@ -1,6 +1,6 @@
 # 03 — LED System & Data Transport
 
-[Architecture](README.md) · [Русский](../ru/03_LED_System_and_Data_Transport.md)
+[Architecture](../../README.md) · [Русский](../ru/03_LED_System_and_Data_Transport.md)
 
 ## 1. Purpose
 
@@ -99,6 +99,8 @@ flowchart LR
     E -->|Matching result| A
 ```
 
+The synchronized admission point reserves the descriptor/buffer and marks it outstanding before leaving the short critical section to call the SDK. No further admission after revocation/latch; an already admitted operation may still submit after revocation, so logical inhibition is not immediate electrical cessation. Distinguish reservation, definite rejection (release ownership), accepted submission and uncertain result (quarantine). Recheck cancellation where possible without relying on it for safety; Control independently commands /OE and Gate. Qualify races before powered use.
+
 ## 7. Scheduling and performance
 
 Render is event-driven on Core 1 at 160 MHz; one one-shot esp_timer created at init, callback only wakes Render. Events: Control mailbox, timer, SPI completion notification, revoke/emergency. Notifications are hints; authoritative state/result checked before waiting; callbacks do not compute frames. Timer also bounds waiting for TX deadline; no busy-spin. Timer resolution does not guarantee scheduling precision.
@@ -131,7 +133,7 @@ flowchart TD
 
 ## 9. Diagnostics
 
-Render Mailbox and Render Snapshot are separate: Control does not overwrite Render metrics; Render does not authorize its own TX. Use existing single-owner snapshot infrastructure without a new task. Requested/Prepared/Submitted/Completed Revision distinct; completion confirms transmission, not LED color. Boot config and errors independent of periodic UART. Counters bounded with overflow handling; no per-frame history. Metrics have timestamp, validity/age; N/A not zero. HC_Monitor aggregates every 5000 ms; logging ON/OFF does not change collection. ESP-NOW metrics under later agreed protocol. Actual TX FPS = Δcompleted / actual interval in seconds. Static 0 FPS between changes is normal. Software elapsed durations can include preemption; not physical measurements or WCET. No per-frame logs. Mandatory system transition and BLACK completions are retained until consumed by Control; an ordinary latest record cannot evict them. IPC and frozen presentation contract: [06 — Command & State Management](06_Command_and_State_Management.md).
+Render Mailbox and Render Snapshot are separate: Control does not overwrite Render metrics; Render does not authorize its own TX. Use existing single-owner snapshot infrastructure without a new task. Requested/Prepared/Submitted/Completed Revision distinct; completion confirms transmission, not LED color. Boot config and errors independent of periodic UART. Counters bounded with overflow handling; no per-frame history. Metrics have timestamp, validity/age; N/A not zero. HC_Monitor aggregates every 5000 ms; logging ON/OFF does not change collection. ESP-NOW metrics follow chapter 09; exact wire payloads are fixed before implementation. Actual TX FPS = Δcompleted / actual interval in seconds. Static 0 FPS between changes is normal. Software elapsed durations can include preemption; not physical measurements or WCET. No per-frame logs. Mandatory system transition and BLACK completions are retained until consumed by Control; an ordinary latest record cannot evict them. IPC and frozen presentation contract: [06 — Command & State Management](06_Command_and_State_Management.md).
 
 | Object | Publisher | Consumer |
 | --- | --- | --- |

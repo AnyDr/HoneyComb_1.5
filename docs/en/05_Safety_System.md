@@ -1,6 +1,6 @@
 # 05 — Safety System
 
-[Architecture](README.md) · [Русский](../ru/05_Safety_System.md)
+[Architecture](../../README.md) · [Русский](../ru/05_Safety_System.md)
 
 ## 1. Purpose and ownership
 
@@ -113,6 +113,8 @@ Compact latch contains latched, generation, first cause, cause flags and accepte
 
 Latch and last record live in RAM; after recovery history remains until next emergency or reset. Reset can erase the latch and unsent history; no guarantee of cross-session emergency inhibition. Boot remains STANDBY with readiness checks, no automatic start. Independent protection remains necessary; reboot is not proof of repair.
 
+Emergency output-command deadlines and TX admission semantics are defined in chapters 02/03. A previously admitted submission is not a new admission; do not claim electrical isolation before verification.
+
 ## 5. Alarm
 
 Input owns LEDC/GPIO21. A fixed priority request identifies the boot session/emergency generation and acceptance timestamp. Existing V1.0 alarm overrides ordinary playback; duplicates cannot extend or restart it. Absolute deadline from acceptance, nonblocking phases, missed phases skipped rather than replayed. A new emergency after authorized recovery may start a new alarm.
@@ -158,6 +160,8 @@ flowchart TD
 
 Control checks local guards and requests Safety authorization tied to command identity and generation via bounded fixed IPC fields and notifications. Safety re-evaluates measurements, owns latch clear at coordinated final admission; Control rechecks local guards and authoritative emergency before output actions. One-time grant invalidated by new emergency, changed guard, expiry or request cancellation; no stale/reused grant or start after aborted request. Exact atomic handoff, lifetime and linearization require qualification; keep Gate LOW until admission. No other owner clears latch. A denied command is completed, not stored for later execution. Following reset ordinary readiness/admission applies; RAM-only cannot guarantee retention of pre-reset cause or recovery guards.
 
+Recovery uses a provisional grant while the latch remains asserted. Only the coordinated final commit for the same command/generation clears it, under synchronized guard validation. Cancellation, expiry or changed guard before commit retain the latch; a new emergency invalidates any grant and inhibits output admission. An aborted start after commit requires protective handling and cannot leave an unintended authorization. Qualify linearization and GPIO race boundaries; no SDK I/O under the short lock. EC11 requires a new gesture; VC-02 is eligible only if post-trip manual origin can be qualified (chapter 07), otherwise deny recovery from that source.
+
 ## 7. Watchdogs and functional progress
 
 | Mechanism | Configuration / purpose |
@@ -187,6 +191,8 @@ Initial targets require qualification; operation-specific deadlines (SPI 100 ms,
 If Safety progress fails, Control inhibits activation and independently attempts protective off as GPIO owner, retains Control Fault State for Safety if it returns; it does not become latch publisher. If Control fails, Safety latches and inhibits new TX; Gate shutdown before reset is not guaranteed. Telemetry/Render progress loss is F3, optional Input/Monitor loss F2. TWDT/IWDT provide fatal fallback, not electrical safety. Reset output levels and backfeed remain MCU-O01/02. Stack watermark ≤25% warning, ≤512 B critical diagnostic only; actual corruption/overflow fatal. High CPU alone is not a trip.
 
 Boot report includes reset reason, boot session, effective watchdog configuration, registered tasks/progress status and Core Dump presence. Dump may fail or overwrite previous evidence; retain matching ELF and verify idf.py coredump-info/coredump-debug; no automatic deletion. No Flash write for ordinary protective event. Core Dump is not retained emergency history.
+
+Disabled or failed Monitor means independent Input/Communication progress observations are N/A; owner diagnostics and their timestamps remain available when provided. No additional supervisor.
 
 ## 8. Diagnostics and multi-node reporting
 

@@ -1,6 +1,6 @@
 # 02 — Power Supply & Power Management
 
-[Architecture](README.md) · [Русский](../ru/02_Power_Supply_and_Management.md)
+[Architecture](../../README.md) · [Русский](../ru/02_Power_Supply_and_Management.md)
 
 ## 1. Purpose
 
@@ -88,6 +88,8 @@ ON/OFF execute mandatory system visual transitions tied to power events. They re
 | Flash multiplier | 2/1 | 2/1 |
 
 ON: circle → flash → blend; OFF: blend → flash → contraction to darkness. Repeated ON/OFF in the corresponding state or current transition is idempotent (NO_CHANGE with actual state, not completion of an unfinished transition); an opposite ordinary command during a transition returns BUSY. POWER_TOGGLE is EC11-only. EC11, VC-02 and ESP-NOW have equal rank; link loss does not change power automatically. Safety preempts any transition, prohibits new transfers independently of FIFO and does not wait for visual transition, black frame, DMA or sound. On /OE failure, attempt Gate OFF without waiting for the normal guard; GPIO/SPI failures enter FAULT with best-effort shutdown. Render retains in-flight DMA until completion; permission check and SPI submission are synchronized; reauthorization requires quiescence. Recovery after a trip is manual, without automatic activation after reset or network restoration. Command and completion contract: [06 — Command & State Management](06_Command_and_State_Management.md).
+
+Power phases have finite monotonic deadlines independent of task progress and the 100 ms SPI transaction timeout. Initial upper bounds for STARTING, STOPPING, mandatory completion and emergency output-command latency are defined and approved before implementation; measured latency qualifies them. Expiry is F3 with best-effort protective off, not a delayed retry or successful transition. TX admission/revocation follows chapter 03; an already admitted submission may finish after revocation. User brightness zero guarantees black user frames; system transitions use their separately defined working brightness without changing user settings. Their zero-user-brightness behavior is fixed before implementation (CTL-O02).
 
 ## 5. Protection
 

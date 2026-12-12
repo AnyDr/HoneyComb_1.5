@@ -1,6 +1,6 @@
 # 06 — Command & State Management
 
-[Architecture](README.md) · [Русский](../ru/06_Command_and_State_Management.md)
+[Architecture](../../README.md) · [Русский](../ru/06_Command_and_State_Management.md)
 
 ## 1. Purpose and ownership
 
@@ -59,6 +59,8 @@ flowchart TD
     F -->|Repair and reset| B
 ```
 
+Power phases have finite deadlines per chapter 02; emergency does not wait for them. The system-transition working brightness is independent of the stored user brightness; exact zero-brightness transition behavior is agreed before implementation.
+
 ## 3. Boot and initialization
 
 Early application boot preloads Gate LOW and /OE HIGH independently in app_main, configures each output after its own successful preload and repeats both inactive commands with return checks. GPIO19 is not activated before authorized transport operation. These are software commands, not measured ROM/reset levels. Bootstrap hands output ownership to Control without creating a concurrent owner.
@@ -77,6 +79,8 @@ Early application boot preloads Gate LOW and /OE HIGH independently in app_main,
 Mandatory tasks: Safety, Control, Telemetry, Render (SPI/DMA mandatory). Input, Communication and Monitor are auxiliary; Input failure does not block a working alternative path. EC11, VC-02, buzzer and Communication evaluated individually; no usable control path leaves lamp off. Do not claim physical encoder/remote presence without verification. Tasks confirm OPERATIONAL after RELEASE, not SYSTEM_READY. Bootstrap excludes failed optional tasks individually, including late start. Before RELEASE mandatory failure causes ABORT; tasks park themselves without locks, resources retained until reboot. After RELEASE do not reuse ABORT: mandatory failure yields FAILED/FAULT, protective action by functioning owners, available diagnostics retained. Separate finite init deadlines are qualified with drivers; mandatory task TWDT after RELEASE, progress and startup deadlines checked separately.
 
 Safety initializes protection; Control power/settings; Telemetry ADC1/calibration/UART2/DS18B20; Render SPI/DMA/framebuffer/engine without physical test TX; Input EC11/UART1/LEDC; Monitor diagnostics; Communication Wi-Fi/ESP-NOW in the agreed context. First valid sensor result is not a universal ordinary ON prerequisite: initial grace and DEGRADED per chapters 04/05; independent bench qualification restrictions remain. Ordinary command admission opens on functional readiness, not just startup barrier. BOOT does not accumulate commands for later replay.
+
+Startup Event Group layout uses disjoint ACK/PREPARE ranges for seven tasks and independent optional-task admission for Input, Communication and Monitor, with compile-time usable-bit checks. A task crossing RELEASE is not a ready functional subsystem. Distinguish driver/interface readiness, functional availability and confirmed physical presence; where presence cannot be sensed it remains unknown. Ordinary activation still requires a usable command path and mandatory readiness.
 
 ## 4. Command catalogue
 
@@ -115,6 +119,8 @@ Initial qualification limits: Queue TTL 1000 ms from local receipt to execution 
 
 Duplicate identity is original device/session/request ID; same ID with different arguments is protocol error. Pending duplicate returns status, completed duplicate known result; stale request not executed even after eviction/reboot. Local TTL does not prevent network replay. Bounded history and session/window policy belong to Communication. Pre-trip records complete SAFETY_BLOCKED, interrupted ongoing transition INTERRUPTED; do not reset FIFO without result records. New settings/automatic ON blocked by latch; only new manual command enters recovery. Qualify atomic generation/admission and no stale command execution after recovery. Latest-wins mailbox applies to presentation only, not ordinary operations.
 
+Under sustained FIFO load, Control must actually block for bounded intervals that allow lower-priority tasks to execute; qualify the service budget and emergency latency under mixed RF/input/telemetry load. The two authorized network command devices are the only ordinary remote command sources; four executor peers do not originate ordinary commands (chapter 09).
+
 ## 6. Execution, acknowledgement and sound
 
 RECEIVED → VALIDATED → ACCEPTED → EXECUTING → COMPLETED. Network has two application acknowledgements: Admission and terminal Completion for accepted commands; admission rejection is terminal and needs no second response. ACCEPTED does not mean EXECUTED. Results: ACCEPTED, EXECUTED, NO_CHANGE, BUSY, NOT_READY, INVALID_ARGUMENT, INVALID_STATE, UNSUPPORTED, EXPIRED, SAFETY_BLOCKED, FAULT_BLOCKED, INTERRUPTED, FAILED. Settings EXECUTED after state application and Render Request publication; power EXECUTED after corresponding transition completes; publication failure is not reported as success. Repeated same-direction ON/OFF during transition returns NO_CHANGE with explicit current state; original request remains pending. Original command result and live state are published independently.
@@ -143,6 +149,8 @@ Control stores desired brightness, selected ID, parameter values, uint64 setting
 
 OFF blend reconstructs last successfully transmitted user frame. Render retains corresponding frozen pose separately from prepared/in-flight; callbacks deterministic without runtime mutation. V1.0 snapshot limit 64 B; stateful Fire Simulation needs evaluation of compact copy or separate normalized frame 2664 B. Retain Flame, Fire Simulation a separate effect for comparison; final contract/memory in Animation Engine. Fire Simulation, Snow Fall, Confetti, Hexagonal Waves, Glitter Rainbow are approved target catalogue additions; 19 user effects after implementation and qualification. See [08 — Animation Engine](08_Animation_Engine.md).
 
+The retained confirmed pose/frame includes the brightness and settings actually used for its successful TX, distinct from prepared/in-flight data. Frozen rendering applies brightness once (chapter 08).
+
 ## 8. IPC and SMP
 
 | Producer → Consumer | Data / mechanism |
@@ -165,6 +173,8 @@ Render Completion: frame ID, request/settings/power context revisions, emergency
 
 Notifications index 0: existing bits 0 Control command, 1 Control emergency, 2 Render state; additional logical events completion/recovery/deadlines, render emergency/DMA, safety telemetry/fault/recovery, Input feedback/alarm, Telemetry context, Communication state/result/emergency. Store data before notify; bits can coalesce, check authoritative records before wait and after wake. No mutable framebuffer/DMA pointers across owners. Fixed IPC records/resources created at init, no recurring application allocation or extra IPC task. SDK allocations monitored separately.
 
+Recovery commit follows chapter 05; no grant clears the latch before coordinated final admission. Snapshot access and task waits are bounded in functional operation; an indefinite foundation wait is not the final contract. Mandatory task TWDT registration is tied to actual functional progress, not placeholder activity.
+
 ## 9. Diagnostics
 
 Control publishes readiness, power state/phase/age, start blockers, active fault, emergency generation, desired/confirmed settings and revisions, last progress. Gate and /OE commanded LOW/HIGH/UNKNOWN, not measured. TX Permission, elapsed/last ON/OFF/emergency shutdown durations (ms), transition successes/interruptions/failures, GPIO/timeouts. Separate admission and terminal outcome counters, FIFO occupancy/approximate peak, expired/duplicate, result occupancy/delivery errors, last source/result. Min/avg/max, count/validity for admission/queue/processing/total execution/presentation latency (µs); do not confuse elapsed wall time with WCET. Batch/service max, deadline misses, progress age, activation count, published/observed/consumed revisions, snapshot failures/contention, recovery grants/denials/invalidations, audio drops. No unbounded history.
@@ -186,6 +196,8 @@ Mandatory thematic diagnostics for HoneyComb and the shared device ecosystem:
 | IPC | Resource owners: synchronization and records |
 
 Groups independently accessible for UART, remote, server, analysis and optional detailed profiling. Logical views, not necessarily separate packets/snapshots or RAM copies. Formats, intervals and subscriptions: [09](09_Communication_System.md). Operational diagnostics mandatory for active subsystems; profiling and development debug off by default. Monitor 5000 ms, logging independent of collection/publication; disabling Monitor does not disable working snapshots, results, Safety/watchdogs. Retain chapter 05 service/progress targets: Safety 10/100 ms, Control ≤50/250 ms, Telemetry 10/250 ms, Render event/≤50/250 ms, Input 10/250 ms, Communication ≤50/1000 ms, Monitor 5000/15000 ms. Diagnostic miss not automatically F3; F0–F4 per chapter 05. ERROR/WARN/INFO/DEBUG/VERBOSE by purpose, rate limit repeat messages without losing counters, no blocking critical-path logging or periodic Flash writes. Isolated standby diagnostics, optional animation debug layers (NORMAL/LAYER_COLOR/SINGLE_LAYER as needed) do not change normal mode or bypass Safety/TX/brightness. [Diagnostic Configuration](../registers/Diagnostic_Configuration.md) is the central switch/default/activation/side effects/restrictions reference; exact symbols only from source, planned marked separately.
+
+If Monitor is disabled, independent Input/Communication progress observation and System metrics are N/A; the owners' working data remain available without Monitor.
 
 ## 10. Registers and sources
 

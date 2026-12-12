@@ -1,6 +1,6 @@
 # 07 — Input & Audio Feedback
 
-[Architecture](README.md) · [Русский](../ru/07_Input_and_Audio_Feedback.md)
+[Architecture](../../README.md) · [Русский](../ru/07_Input_and_Audio_Feedback.md)
 
 ## 1. Purpose and configuration
 
@@ -55,6 +55,8 @@ Long press 1500 ms from debounced press produces one POWER_TOGGLE; release neith
 | 0x50–0x5E | SELECT_ANIMATION IDs 0x0001–0x000F |
 
 Parser retains partial frame across service calls, validates header/check/trailer, and searches for next A5 within buffered bytes on corruption. Unknown ID does not change state; unavailable effect rejected by Control. Zero-wait reads, bounded service. On FIFO overflow, RX buffer full, framing/parity/break or saturated event queue: disable RX interrupts, flush, reset UART event queue only, re-enable RX and clear parser; check errors. Init/recovery failure disables voice channel, no unbounded automatic reinit. Repeated reports throttled to 1 s. UART ready does not prove physical VC-02 presence/function; no heartbeat. 5 V supply does not mean ESP32 RX tolerates 5 V: confirm actual TX level, interface compatibility and no backfeed. Do not connect directly with unconfirmed level.
+
+On an Emergency Generation change, invalidate pending local command events, clear partial UART parser state and stale RX/event data before rearming the voice input. The VC-02 frame has no recognition timestamp; flushing alone cannot prove a new utterance. Qualify an unambiguous post-trip manual action/rearm contract before permitting voice recovery; until qualified, deny recovery via VC-02 while retaining normal voice control. EC11 recovery requires a new gesture started after trip.
 
 ## 4. Sound
 
