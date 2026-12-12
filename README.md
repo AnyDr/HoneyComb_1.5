@@ -54,9 +54,9 @@ Protection and diagnostics are integral to the project. Current monitoring allow
 
 ## Project status
 
-The photograph shows the real working prototype running an earlier generation of firmware. This repository is dedicated to V1.5: its architecture has been designed and documented, while subsystem implementation and qualification are ongoing. V1.5 target specifications are not completed test results.
+The photograph shows the real working prototype running an earlier generation of firmware. This repository is dedicated to V1.5: its architecture has been designed and documented, while subsystem implementation and qualification are ongoing.
 
-Current technical status and next action: [PROJECT_STATUS](docs/PROJECT_STATUS.md). The working V1.0 remains in its [separate repository](https://github.com/AnyDr/honeycomb_lamp).
+Current technical status and next action: [PROJECT_STATUS](docs/PROJECT_STATUS.md). The previous version V1.0 remains in its [separate repository](https://github.com/AnyDr/honeycomb_lamp).
 
 ## Project documentation
 
