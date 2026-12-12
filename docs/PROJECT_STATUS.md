@@ -37,4 +37,3 @@ No powered ACTIVE test until required functional Safety/Telemetry/Control/Render
 
 - [Open Issues](registers/Open_Issues.csv) is the authoritative remaining checklist. MCU-O01/02 reset/backfeed, PWR-O04 independent conductor protection and Hall range, MCU-O06 physical wiring/rails and INP-O02 actual UART level remain open. No Flash/Erase/hardware test performed or authorized by this documentation change.
 - [Architecture EN](en/) · [Архитектура RU](ru/) · [Registers](registers/) · [Hardware](hardware/) · [Diagnostic Configuration](registers/Diagnostic_Configuration.md) · [AGENTS](../AGENTS.md).
-- Root README presentation deferred until owner discussion and supplied photographs; only navigation maintenance now.

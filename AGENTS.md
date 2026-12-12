@@ -28,4 +28,41 @@ M02.D implementation boundary:
 - Chapters describe final V1.5 in present tense: numbered sections, concise tables, no revision/date/status banner, milestone reports, historical alternatives or future-version proposals. EN/RU filenames, structure and technical content are mirrored. The last section contains open issues and verification, synchronized with Open Issues and Verification Matrix; close only after verified and agreed results. PROJECT_STATUS is a compact live handoff, not a development diary. Historical evidence belongs in Verification Matrix; V2.0 proposals in V2 Hardware Review.
 - Common English registers in `docs/registers/`; common diagrams/images in `docs/assets/` (English labels, neutral blue-grey palette, light background, readable typography, consistent line weights; shared SVG or compact Mermaid when functional). No duplicate localized artwork. `docs/references/` contains necessary primary sources and source data, with exact component, document revision, URL and relevant section/page cited in the chapter; retain local copies only when necessary and permitted. `docs/hardware/` is flat: actual schematic, Gerber/drill and CAD/STEP/STL as applicable; clear revisions/names, no temporary or superseded exports. No empty files/directories; module and verification directories appear when used.
 - Preserve V1.0 as independent reference and rollback version. The unchanged V1.5 assembly is accepted against the owner-confirmed baseline, not a safety certification. Verify changed software, new functionality and targeted regressions. Independent hardware protection and all unresolved safety constraints remain applicable. Do not add OTA, filesystem, Bluetooth, router association or hardware redesign without separate approval.
-- Root README EN/RU final presentation is deferred until the remaining project documentation/work is complete, the owner discusses content and supplies images. Maintain only necessary navigation corrections meanwhile.
+- Root README EN/RU are mirrored project presentations using the owner's prototype photograph and explicit inspiration credit. Distinguish demonstrated V1.0 behavior from V1.5 target capabilities; do not claim unqualified performance or completed tests. Keep live implementation status in PROJECT_STATUS.
+
+## Directories
+
+The table describes module responsibilities; unimplemented directories are not kept empty. `verification/` appears when tests or verification evidence exist.
+
+| Path | Responsibility |
+|---|---|
+| `main/config` | Centralized compile-time configuration |
+| `main/core` | Tasks, state contracts, queues, snapshots, synchronization |
+| `main/control` | Commands, application state, UI, Power Manager |
+| `main/safety` | Protective decisions, emergency state and emergency handling |
+| `main/telemetry` | Current/temperature measurements and their status |
+| `main/render` | Render orchestration and framebuffer |
+| `main/animations` | Effects and their registry |
+| `main/transport` | SPI DMA LED transport and protocol encoding |
+| `main/input` | Local events and command generation |
+| `main/hw` | Physical drivers and board operations |
+| `main/communication` | ESP-NOW and application protocol |
+| `main/diagnostics` | System Monitor and diagnostics |
+| `verification` | Future host tests and verification resources |
+| `docs` | Approved architecture and project status |
+
+Initially, a single `main` component is used. Configuration headers are included in `main.c`, so their compile-time checks participate in subsequent builds. The `esp_driver_spi` dependency provides SDK configuration constants; it does not imply SPI initialization.
+
+## Standard build and artifact retention
+
+1. Open the existing `HoneyComb_v1.5` folder in VS Code. Agents must not rename it; absolute paths are not used in source files.
+2. Select the installed SDK **5.5.1** and its tools in the ESP-IDF extension. The project target is `esp32`, specified in `sdkconfig.defaults`.
+3. After applying a ZIP patch, run **ESP-IDF: Full Clean Project**, followed by the standard **ESP-IDF: Build your project** command. The SDK generates `sdkconfig`, the `build` directory and the partition table. No special scripts are required.
+4. Check the effective `sdkconfig`: 160 MHz, two cores using the standard IDF kernel, 100 Hz, Flash 4 MiB/DIO/40 MHz, PSRAM off, UART0/Monitor 115200, watchdogs, stack canary, runtime stats/trace with U64 and ESP_TIMER, ELF Core Dump to Flash and panic print/reboot. Baud and dependent settings use standard SDK-derived values.
+5. Check the generated partition table and binary bounds; record results in `docs/PROJECT_STATUS.md`. A successful build alone does not demonstrate electrical safety or qualification of the entire architecture.
+
+Check PROJECT_STATUS for the current authorization; Flash / Erase require separate operator approval. For a separately approved hardware stage, use the standard ESP-IDF extension Flash / Monitor actions after satisfying backup and output-isolation prerequisites from the architecture. Do not record the COM port in the project.
+
+## Configuration and artifacts
+
+`sdkconfig.defaults` is tracked in Git as a reproducible baseline; generated root-level `sdkconfig` and `sdkconfig.old` are ignored. For each qualified build, separately retain its effective `sdkconfig`, defaults, partition CSV/generated table, matching ELF/BIN/MAP, SDK version, source files and Git commit if available. Such approved sets may be stored under `verification/qualified/`; root artifact ignore rules do not apply to them.
