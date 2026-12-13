@@ -13,7 +13,7 @@ Source: [system_monitor_config.h](../../main/config/system_monitor_config.h), [d
 | HC_DIAG_*_ENABLED (11 exact symbols below) | 1 each | 0/1 independently | Compile-time periodic UART view selection; disabled formatting excluded by #if. No effect on collection/publication, Safety or test admission. Not wire IDs. |
 | HC_SYS_MONITOR_TASK_DETAILS | 0 | 0/1 | Additional periodic task/heap details; defined in diagnostic_config.h; requires System view and periodic report. |
 | HC_SYS_MONITOR_PROFILING | 0 | 0/1 | Previous/max periodic report elapsed time, not global profiling; defined in diagnostic_config.h; requires Monitor and at least one enabled periodic UART view for measurement, System view for display. |
-| HC_SYS_MONITOR_INIT_MEMORY | 1 | 0/1 | Boot memory before/after shared resource initialization and PREPARE; requires Monitor enabled. Not exact allocator attribution. |
+| HC_SYS_MONITOR_INIT_MEMORY | 1 | 0/1 | Boot memory before/after shared resource initialization and PREPARE; requires Monitor enabled. M05.A.1 also reports one main-task HWM in bytes after successful bootstrap, before app_main returns. Not exact allocator attribution. |
 | HC_SYS_MONITOR_PERIOD_MS | 5000 | positive; 5000 approved | Absolute periodic schedule; skipped slots, no catch-up; changing period requires review of progress timeout. |
 | HC_SYS_MONITOR_STACK_WARN_PERCENT | 25 | 1..99; 25 approved | Historical remaining HWM warning; diagnostic only. |
 | HC_SYS_MONITOR_STACK_CRITICAL_BYTES | 512 | positive; 512 approved | Historical remaining HWM critical; takes precedence over percentage; not independent shutdown. |
@@ -50,6 +50,7 @@ Source: [sdkconfig.defaults](../../sdkconfig.defaults); ESP-IDF 5.5.1 ESP32 Kcon
 
 | Exact symbol | Tracked / SDK baseline | V1.5 target | Purpose / dependencies |
 |---|---|---|---|
+| CONFIG_ESP_MAIN_TASK_STACK_SIZE | 6144 B | 6144 B | Temporary SDK main stack; M05.A.1 owner-approved after startup overflow. Effective local sdkconfig and boot HWM must be verified; reclaimed after main deletion. |
 | CONFIG_BOOTLOADER_WDT_ENABLE | y | y | Boot watchdog; not application progress. |
 | CONFIG_ESP_INT_WDT | y | y | Interrupt watchdog. |
 | CONFIG_ESP_INT_WDT_CHECK_CPU1 | y | y | Both cores. |

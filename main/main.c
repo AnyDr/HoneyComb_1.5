@@ -15,6 +15,12 @@
 #include "safety_config.h"
 #include "hc_bootstrap.h"
 
+#if HC_SYS_MONITOR_ENABLED && HC_SYS_MONITOR_INIT_MEMORY
+#include "sdkconfig.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#endif
+
 static const char *const TAG = "HC_BOOT";
 
 static void report_inactive_command(const char *signal, int pin, const char *level,
@@ -83,7 +89,7 @@ void app_main(void)
         oe_preload == ESP_OK && oe_config == ESP_OK && oe_retain == ESP_OK;
 
     ESP_LOGI(TAG, "HoneyComb V%s", esp_app_get_description()->version);
-    ESP_LOGI(TAG, "M05.A SAFETY / TX LOCKED | Reset reason=%d", (int)esp_reset_reason());
+    ESP_LOGI(TAG, "M05.A.1 SAFETY / TX LOCKED | Reset reason=%d", (int)esp_reset_reason());
     report_inactive_command("Gate", HC_GPIO_MOSFET_GATE, "LOW",
                             gate_preload, gate_config, gate_retain);
     report_inactive_command("/OE", HC_GPIO_LEVEL_SHIFTER_OE, "HIGH",
@@ -110,7 +116,7 @@ void app_main(void)
     ESP_LOGW(TAG, "Dynamic30FPS=1: isolated 60 s TX diagnostic after RELEASE; LED power/DATA must be disconnected");
 #endif
     if (gpio_commands_ok) {
-        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting M05.A safety foundation");
+        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting M05.A.1 safety foundation");
     } else {
         ESP_LOGE(TAG, "FOUNDATION_ONLY / GPIO_INIT_FAILED; electrical state unknown");
     }
@@ -120,6 +126,13 @@ void app_main(void)
         ESP_LOGW(TAG, "LED activation prohibited");
         return;
     }
+
+#if HC_SYS_MONITOR_ENABLED && HC_SYS_MONITOR_INIT_MEMORY
+    /* One boot measurement, before the SDK deletes main. IDF HWM is in bytes. */
+    const UBaseType_t main_hwm = uxTaskGetStackHighWaterMark(NULL);
+    ESP_LOGI(TAG, "MAIN STACK HWM=%u B configured=%u B",
+             (unsigned)main_hwm, (unsigned)CONFIG_ESP_MAIN_TASK_STACK_SIZE);
+#endif
 
     /* app_main returns after successful foundation initialization. */
 }

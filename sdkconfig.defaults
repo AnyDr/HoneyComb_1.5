@@ -7,6 +7,9 @@ CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_160=y
 # CONFIG_FREERTOS_SMP is not set
 # CONFIG_FREERTOS_UNICORE is not set
 CONFIG_FREERTOS_HZ=100
+# Temporary SDK main task runs bootstrap with the expanded System Snapshot.
+# Stack is reclaimed after app_main returns; qualify with boot HWM.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ESPTOOLPY_FLASHMODE_DIO=y

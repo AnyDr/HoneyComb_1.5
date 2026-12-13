@@ -1,8 +1,8 @@
 # HoneyComb V1.5 — Runtime Test Summary
 
-Repository: `AnyDr/HoneyComb_1.5` · Source checkpoint: `f0baa0f5af1aefeab18f6704a055284433d39ebc` · Evidence through M04.D (13 December 2026).
+Repository: `AnyDr/HoneyComb_1.5` · Source checkpoint: `f0baa0f5af1aefeab18f6704a055284433d39ebc` · Evidence through failed M05.A runtime (13 December 2026). M05.A source checkpoint: `7cfe1270a96235cc30ffe9b088b9b0c7dc9e1f6b`.
 
-Scope: compact working summary of the seventeen supplied ESP32 runtime logs. Existing accepted results are retained; this is not a new qualification run. Verification Matrix remains the authoritative project evidence register. Append later tests to the same tables, without repeating accepted tests.
+Scope: compact working summary of the eighteen supplied ESP32 runtime logs. Existing accepted results are retained; this is not a new qualification run. Verification Matrix remains the authoritative project evidence register. Append later tests to the same tables, without repeating accepted tests.
 
 ## 1. Runtime results
 
@@ -25,10 +25,11 @@ Scope: compact working summary of the seventeen supplied ESP32 runtime logs. Exi
 | M04.C repeat | `c52ec9ee9` | 50 | 11 | PASS (nominal scope) | 10/10 each channel, 160/160 ADC samples; no regression |
 | M04.D normal | `7c601fdcd` | 135 | 28 | PASS (nominal software scope) | 25 ADC/27 temperature batches; energy reference matches |
 | M04.D mixed | `5499e1f84` | 125 | 26 | PASS (mixed software scope) | 1800 TX, 23 ADC/25 temperature batches; ADC accuracy caveat |
+| M05.A boot | `3e6b57a67` | N/A (boot loop) | 0 | FAIL | 26 main stack-overflow panics; no RELEASE |
 
 ## 2. Resources & stability
 
-Final recorded Monitor sample; heap fields are free/minimum/largest in bytes, CPU values are final interval estimates (not peak active load). DMA heap overlaps internal heap; do not sum them. Stack HWM is historical remaining bytes. All seventeen logs show constant heap fields from 15 s onwards, consecutive Monitor samples, zero missed/publication errors and no logged error-level events or repeated application boot.
+Final recorded Monitor sample; heap fields are free/minimum/largest in bytes, CPU values are final interval estimates (not peak active load). DMA heap overlaps internal heap; do not sum them. Stack HWM is historical remaining bytes. The previous seventeen logs show constant heap fields from 15 s onwards, consecutive Monitor samples, zero missed/publication errors and no logged error-level events or repeated application boot.
 
 | Test | CPU0/1 (%) | Internal/DMA heap (B) | Stack HWM S/C/T/I/M/R (B) | Monitor collect max (µs) |
 |---|---:|---:|---|---:|
@@ -88,7 +89,7 @@ M03.C onward: SPI2 GPIO19, requested 3,200,000 Hz, driver reported 3200 kHz, max
 
 ## 4. Evidence index
 
-All nine original SHA256 values recalculated and matched to the supplied SHA256SUMS.txt. The tenth through seventeenth log SHA256 values are calculated from the supplied original text. ELF values above are boot-log prefixes, not independently hashed ELF binaries.
+All nine original SHA256 values recalculated and matched to the supplied SHA256SUMS.txt. The tenth through seventeenth log SHA256 values are calculated from the supplied original text. The eighteenth log SHA256 was also recalculated from the supplied file. ELF values above are boot-log prefixes, not independently hashed ELF binaries.
 
 | Test | Source log | SHA256 |
 |---|---|---|
@@ -109,6 +110,7 @@ All nine original SHA256 values recalculated and matched to the supplied SHA256S
 | M04.C repeat | `Pasted text(20261213-000400).txt` | `e27e91b4f155fb2f0fdfd3663cb391a8c6fb12ae850e57452cba46e3f651f56e` |
 | M04.D normal | `Pasted text(20261213-003826).txt` | `89dc8033a4a836c06d6f61335ae95d53bd66dace3aa16dd937c9b227a75549cf` |
 | M04.D mixed | `Pasted text(20261213-004738).txt` | `7221d6fd55aacdb58cb92c52644995cf19d4604ab8e1e456b1b1d637e7a27c9e` |
+| M05.A boot | `Pasted text(20261213-174111).txt` | `592a1b2bca43ae46c086e65074f82f1d35f31afe2f8d7f8373fe45781a73a8e4` |
 
 ## 5. Telemetry
 
@@ -130,9 +132,13 @@ M04.D mixed: ELF 5499e1f84, 125 s/26 reports, Dynamic30FPS=1, both sensors enabl
 
 During SPI TX, ADC batches 2/6/10/11 had unusually wide raw voltage ranges: 1606–1691, 1674–1805, 1639–1684, 1673–1767 mV respectively; indicated currents -152413/1043657/18454/701922 uA. Batch 2 correctly excludes both adjacent energy intervals; positive extrapolated batch 10 is flagged, positive spikes within accepted range remain eligible and affect energy. After TX stop batches 12–23 have sample range widths 4–16 mV and mean 1678–1680 mV. Association observed, causality and actual current unverified; no filter/calibration change. TEL-O01 remains open for ADC accuracy/noise under isolated SPI TX and relevant safe reference loads; resolve before powered ACTIVE qualification and reliance on protective current thresholds. No deliberate high-current or powered LED test authorized.
 
-## 6. Boundaries & continuation
+## 6. M05.A startup regression
 
-- Logs contain the known BOYA generic Flash driver warning and foundation-only subsystem warnings. No error-level events were observed; warnings remain distinct from test failures.
+Operator Build PASS; Flash Code 168382 B, Flash Data 71852 B, IRAM 72487 B, DRAM 26696 B, RTC SLOW 56 B. ELF prefix 3e6b57a67. Exact BIN size and effective sdkconfig not supplied. Boot commands Gate LOW and /OE HIGH, all active diagnostic flags 0. Six tasks created; SPI/DMA, ADC, UART2 and RAM frame preparation complete. Monitor PREPARE memory before/after 282428/230480 B (overlapping internal/DMA heaps); no RELEASE or periodic Monitor sample. Reproducible main-task stack overflow immediately after init memory report: 26 panics and 26 core dump saves, 21572 B retained dump; one RTC watchdog reset also observed. Expanded automatic System Snapshot in bootstrap is the likely stack demand increase, not a proven fault instruction. M05.A.1 approved main stack 6144 B and one-shot HWM under existing boot memory flags; no measured stack reserve or corrected runtime yet.
+
+## 7. Boundaries & continuation
+
+- Logs contain the known BOYA generic Flash driver warning and foundation-only subsystem warnings. No error-level events were observed in the earlier seventeen logs; M05.A startup panic is an explicit failure. Warnings remain distinct from test failures.
 - Physical isolation, backup, electrical waveform, optical output, independent sensor accuracy, full-load safety and functional Safety/Telemetry context producers are not demonstrated by these logs. Nominal Telemetry acquisition, Energy Meter arithmetic and mixed software integration are demonstrated within the recorded scope.
 - Matching ELF/BIN/MAP, effective sdkconfig, exact local Git HEAD and physical verification records are absent from this archive. Host/build-only evidence remains in Verification Matrix; it is not reconstructed from runtime logs.
-- Dynamic Double Buffer nominal runtime accepted. M04.A nominal acquisition accepted, accuracy open. M04.B nominal acquisition and M04.C nominal scheduling accepted; M04.D nominal and mixed software integration PASS. ADC accuracy under TX remains open (TEL-O01); no more nominal repeat needed. Owner accepted M04 and paused development on 13 December 2026. Next M05 analysis/plan before explicit APPLY; see PROJECT_STATUS. No additional nominal repetition required. Functional Safety, actual context, ESP-NOW and protective/electrical qualification remain open. Profile A selected; alternate Profile B cancelled. Electrical waveform/chain and logging checks remain pending. Owner deferred target revoke/timeout/quarantine to M05 integrated Safety/Control/Power verification. No new hardware authorization. Latest integrated host regression not reported. Double Buffer selected; revisit single buffer only for actual resource constraints.
+- Dynamic Double Buffer nominal runtime accepted. M04.A nominal acquisition accepted, accuracy open. M04.B nominal acquisition and M04.C nominal scheduling accepted; M04.D nominal and mixed software integration PASS. ADC accuracy under TX remains open (TEL-O01); no more nominal repeat needed. Owner accepted M04 and paused development on 13 December 2026. M05.A was subsequently applied; next M05.A.1 Build/runtime correction qualification, see PROJECT_STATUS. No additional nominal repetition required. Functional Safety, actual context, ESP-NOW and protective/electrical qualification remain open. Profile A selected; alternate Profile B cancelled. Electrical waveform/chain and logging checks remain pending. Owner deferred target revoke/timeout/quarantine to M05 integrated Safety/Control/Power verification. No new hardware authorization. Latest integrated host regression not reported. Double Buffer selected; revisit single buffer only for actual resource constraints.
