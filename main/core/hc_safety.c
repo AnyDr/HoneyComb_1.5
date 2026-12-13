@@ -143,17 +143,26 @@ static void recovery_service(const hc_emergency_state_t *e, int64_t now, bool co
                                  (UINT32_C(1) << HC_EMERGENCY_OVERTEMPERATURE);
     const bool critical = (e->cause_flags & ~recoverable) != 0 ||
         s_snapshot.progress_faults || s_power_fault_count || s_render_fault_count;
-    /* Alarm interlock defaults off as in V1.0; if enabled before M07,
-     * unavailable alarm state cannot authorize recovery. */
+    /* A configurable interlock may require a matching alarm event to
+     * have finished. Unavailable/stale Input never proves completion. */
+    bool alarm_clear = false;
+#if HC_SAFETY_RESTART_WAIT_FOR_ALARM
+    hc_input_metrics_t input;
+    alarm_clear = hc_tasks_get_input_metrics(&input) && input.valid &&
+        input.buzzer_available && input.alarm_event_valid &&
+        input.alarm_event_us == e->timestamp_us && !input.alarm_active &&
+        input.timestamp_us >= e->timestamp_us && now >= input.timestamp_us &&
+        now - input.timestamp_us < HC_INPUT_PROGRESS_TIMEOUT_US;
+#endif
     const uint32_t blockers = hc_recovery_blockers(now, e->timestamp_us,
         e->generation, &s_snapshot.shutdown, cv ? &control : NULL,
         rv ? &render : NULL, copied ? &s_telemetry : NULL, &s_snapshot,
-        hc_tasks_mandatory_progress_ready(), !hc_tx_admission_allowed(), critical, false);
+        hc_tasks_mandatory_progress_ready(), !hc_tx_admission_allowed(), critical, alarm_clear);
     s_snapshot.recovery_blockers = blockers;
     s_snapshot.recovery_eligible = blockers == 0;
     hc_recovery_record_t request;
     if (hc_recovery_get(&request)) {
-        if (request.status == HC_RECOVERY_PENDING ||
+        if (request.status == HC_RECOVERY_PENDING || request.status == HC_RECOVERY_COMMIT_REQUESTED ||
             (request.status == HC_RECOVERY_PROVISIONAL && blockers))
             (void)hc_recovery_resolve(&request.command, blockers);
         if (hc_recovery_get(&request)) {
@@ -161,6 +170,8 @@ static void recovery_service(const hc_emergency_state_t *e, int64_t now, bool co
             s_snapshot.recovery_denied = request.denied;
             s_snapshot.recovery_provisional = request.provisional;
             s_snapshot.recovery_cancelled = request.cancelled;
+            s_snapshot.recovery_committed = request.committed;
+            s_snapshot.recovery_consumed = request.consumed;
         }
     }
 }
@@ -237,6 +248,10 @@ void hc_safety_service(void)
     if (latch_valid) {
         s_snapshot.emergency_latched = emergency.latched;
         s_snapshot.reason = emergency.reason;
+        if (emergency.generation != s_snapshot.emergency_generation) {
+            s_snapshot.trip = (hc_safety_trip_t){0};
+            s_snapshot.shutdown = (hc_shutdown_record_t){0};
+        }
         s_snapshot.emergency_generation = emergency.generation;
         s_snapshot.cause_flags = emergency.cause_flags;
         for (unsigned i = 0; i < HC_EMERGENCY_REASON_COUNT; ++i)
@@ -246,8 +261,23 @@ void hc_safety_service(void)
         if (emergency.latched && hc_shutdown_record_get(&shutdown) && shutdown.valid &&
             shutdown.generation == emergency.generation) s_snapshot.shutdown = shutdown;
     }
-    if (latch_valid) recovery_service(&emergency, now, copied && input_copied);
-    else s_snapshot.recovery_eligible = false;
+    if (latch_valid) {
+        recovery_service(&emergency, now, copied && input_copied);
+        /* Safety may have completed final commit in this service pass. */
+        hc_emergency_state_t current;
+        if (hc_emergency_get(&current)) {
+            s_snapshot.emergency_latched = current.latched;
+            if (!current.latched) {
+                s_snapshot.recovery_eligible = false;
+                s_snapshot.recovery_blockers = 0;
+            }
+        }
+        hc_recovery_record_t record;
+        if (hc_recovery_get(&record)) {
+            s_snapshot.recovery_committed = record.committed;
+            s_snapshot.recovery_consumed = record.consumed;
+        }
+    } else s_snapshot.recovery_eligible = false;
     s_snapshot.acquisition_request_valid = latch_valid && clock_valid;
     s_snapshot.current_accelerated = copied && c->enabled && c->initialized &&
         (s_snapshot.emergency_latched || s_snapshot.current.warning || s_snapshot.current.pending);

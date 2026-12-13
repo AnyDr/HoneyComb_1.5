@@ -75,6 +75,7 @@ typedef esp_err_t (*hc_animation_render_fn_t)(
     int64_t elapsed_us);
 
 #define HC_ANIMATION_SNAPSHOT_MAX_BYTES 64U
+#define HC_ANIMATION_REGISTRY_CAPACITY 21U
 
 /* Render-owner lifecycle: either all callbacks are NULL with size zero, or all
  * are present with size 1..64. Capture copies the successfully prepared pose.

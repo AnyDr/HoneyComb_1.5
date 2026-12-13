@@ -11,7 +11,7 @@ static const hc_animation_descriptor_t *const s_registry[] = {
 };
 
 #define REGISTRY_COUNT (sizeof(s_registry) / sizeof(s_registry[0]))
-_Static_assert(REGISTRY_COUNT > 0 && REGISTRY_COUNT <= 21U, "Invalid registry capacity");
+_Static_assert(REGISTRY_COUNT > 0 && REGISTRY_COUNT <= HC_ANIMATION_REGISTRY_CAPACITY, "Invalid registry capacity");
 
 esp_err_t hc_animation_registry_validate(void)
 {

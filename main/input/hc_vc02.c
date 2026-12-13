@@ -22,7 +22,8 @@ static bool s_recovery_reported, s_action_reported;
 static int64_t s_recovery_report_us, s_action_report_us;
 static hc_vc02_metrics_t s_metrics;
 static bool s_epoch_valid;
-static uint32_t s_epoch, s_identifier;
+static uint32_t s_generation, s_identifier;
+static uint64_t s_epoch;
 
 static void increment(uint32_t *value) { if (*value != UINT32_MAX) ++*value; }
 
@@ -149,7 +150,7 @@ static void dispatch_id(uint8_t id, int64_t received_us)
     if (id == 0x01) return; /* Wake is not a command. */
     hc_command_t c = {.source = HC_COMMAND_SOURCE_VC02,
         .origin = HC_COMMAND_ORIGIN_MANUAL, .timestamp_us = received_us,
-        .emergency_generation = s_epoch};
+        .emergency_generation = s_generation, .admission_epoch = s_epoch};
     switch (id) {
     case 0x10: c.operation = HC_COMMAND_OP_POWER_ON; break;
     case 0x11: c.operation = HC_COMMAND_OP_POWER_OFF; break;
@@ -215,14 +216,15 @@ static void resynchronize(void)
     s_length = 0;
 }
 
-void hc_vc02_service(int64_t now_us, uint32_t generation)
+void hc_vc02_service(int64_t now_us, uint32_t generation, uint64_t epoch)
 {
     if (!s_initialized || now_us < 0) return;
     /* Flush once on boot and on every new emergency epoch. No frame from
      * this service is admitted; the next valid receipt represents new intent. */
-    if (!s_epoch_valid || generation != s_epoch) {
+    if (!s_epoch_valid || epoch != s_epoch) {
         recover_rx(now_us, false);
-        s_epoch = generation;
+        s_generation = generation;
+        s_epoch = epoch;
         s_epoch_valid = s_initialized;
         return;
     }

@@ -80,15 +80,14 @@ static inline uint8_t hc_brightness_step(uint8_t raw, int32_t steps)
     return hc_brightness_grid((unsigned)n);
 }
 
-/* Protective OFF is owned independently by hc_power_service. Normal
- * power/animation endpoints are not available until M06; return a real
- * terminal disposition, never simulate ACTIVE, TX or a recovery grant. */
+/* ACCEPTED here means dispatch to the owner backend, not a second receipt
+ * ACK or successful execution. Power and settings return real results. */
 static inline hc_command_result_t hc_control_disposition(const hc_command_t *c,
     int64_t now, hc_power_context_state_t power, bool ready,
-    bool latched, uint32_t generation)
+    bool latched, uint32_t generation, uint64_t epoch)
 {
     if (!hc_command_valid(c)) return HC_COMMAND_RESULT_INVALID_ARGUMENT;
-    if (c->emergency_generation != generation) return HC_COMMAND_RESULT_SAFETY_BLOCKED;
+    if (c->emergency_generation != generation || c->admission_epoch != epoch) return HC_COMMAND_RESULT_SAFETY_BLOCKED;
     if (latched && c->operation != HC_COMMAND_OP_POWER_OFF)
         return HC_COMMAND_RESULT_SAFETY_BLOCKED;
     if (c->timestamp_us < 0 || now < c->timestamp_us) return HC_COMMAND_RESULT_FAILED;
@@ -110,19 +109,19 @@ static inline hc_command_result_t hc_control_disposition(const hc_command_t *c,
             return HC_COMMAND_RESULT_NO_CHANGE;
         if (power == HC_CONTEXT_STOPPING) return HC_COMMAND_RESULT_BUSY;
         if (power == HC_CONTEXT_EMERGENCY) return HC_COMMAND_RESULT_SAFETY_BLOCKED;
-        return HC_COMMAND_RESULT_NOT_READY;
+        return HC_COMMAND_RESULT_ACCEPTED;
     }
     if (op == HC_COMMAND_OP_POWER_OFF) {
         if (power == HC_CONTEXT_STANDBY || power == HC_CONTEXT_STOPPING ||
             power == HC_CONTEXT_EMERGENCY) return HC_COMMAND_RESULT_NO_CHANGE;
         if (power == HC_CONTEXT_STARTING) return HC_COMMAND_RESULT_BUSY;
-        return HC_COMMAND_RESULT_NOT_READY;
+        return HC_COMMAND_RESULT_ACCEPTED;
     }
     if (power == HC_CONTEXT_EMERGENCY) return HC_COMMAND_RESULT_SAFETY_BLOCKED;
     if (power == HC_CONTEXT_STARTING || power == HC_CONTEXT_STOPPING)
         return HC_COMMAND_RESULT_BUSY;
     if (power == HC_CONTEXT_STANDBY) return HC_COMMAND_RESULT_INVALID_STATE;
-    return HC_COMMAND_RESULT_UNSUPPORTED; /* Registry/Render Request backend pending. */
+    return HC_COMMAND_RESULT_ACCEPTED;
 }
 
 static inline hc_control_state_t hc_control_initial_state(int64_t now, bool inactive_ok)

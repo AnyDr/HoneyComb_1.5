@@ -4,6 +4,7 @@ idf_component_register(
         "core/hc_tasks.c"
         "core/hc_bootstrap.c"
         "core/hc_commands.c"
+        "core/hc_settings.c"
         "core/hc_snapshots.c"
         "core/hc_emergency.c"
         "core/hc_safety.c"

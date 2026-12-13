@@ -12,6 +12,8 @@ static hc_task_registry_entry_t s_registry[HC_TASK_COUNT];
 static portMUX_TYPE s_registry_lock = portMUX_INITIALIZER_UNLOCKED;
 static bool s_initialized;
 static hc_input_metrics_t s_input_metrics;
+static hc_input_feedback_t s_feedback;
+static uint32_t s_feedback_dropped;
 
 static bool valid_id(hc_task_id_t id)
 {
@@ -268,6 +270,51 @@ bool hc_tasks_get_input_metrics(hc_input_metrics_t *copy)
     portENTER_CRITICAL(&s_registry_lock);
     bool ok = s_initialized && s_input_metrics.valid;
     if (ok) *copy = s_input_metrics;
+    portEXIT_CRITICAL(&s_registry_lock);
+    return ok;
+}
+
+static unsigned feedback_priority(hc_feedback_event_t event)
+{
+    return event == HC_FEEDBACK_ACTIVE || event == HC_FEEDBACK_STANDBY ? 2U :
+           event == HC_FEEDBACK_LIMIT ? 1U : 0U;
+}
+
+bool hc_tasks_publish_feedback(hc_feedback_event_t event, uint64_t epoch)
+{
+    if (event <= HC_FEEDBACK_NONE || event > HC_FEEDBACK_STANDBY) return false;
+    const TaskHandle_t owner = xTaskGetCurrentTaskHandle();
+    TaskHandle_t input = NULL;
+    portENTER_CRITICAL(&s_registry_lock);
+    const bool authorized = s_initialized && owner &&
+        owner == s_registry[HC_TASK_CONTROL].handle && s_registry[HC_TASK_CONTROL].operational;
+    if (authorized) {
+        if (s_registry[HC_TASK_INPUT].operational && s_registry[HC_TASK_INPUT].handle &&
+            (s_feedback.event == HC_FEEDBACK_NONE || epoch != s_feedback.epoch ||
+             feedback_priority(event) >= feedback_priority(s_feedback.event))) {
+            if (s_feedback.event != HC_FEEDBACK_NONE && s_feedback_dropped != UINT32_MAX)
+                ++s_feedback_dropped;
+            s_feedback = (hc_input_feedback_t){.event = event, .epoch = epoch};
+            input = s_registry[HC_TASK_INPUT].handle;
+        } else if (s_feedback_dropped != UINT32_MAX) ++s_feedback_dropped;
+    }
+    portEXIT_CRITICAL(&s_registry_lock);
+    if (input) (void)xTaskNotifyIndexed(input, HC_NOTIFY_INDEX, HC_NOTIFY_INPUT_FEEDBACK, eSetBits);
+    return input != NULL;
+}
+
+bool hc_tasks_take_feedback(hc_input_feedback_t *copy, uint32_t *dropped)
+{
+    if (!copy || !dropped) return false;
+    const TaskHandle_t owner = xTaskGetCurrentTaskHandle();
+    portENTER_CRITICAL(&s_registry_lock);
+    const bool ok = s_initialized && owner && owner == s_registry[HC_TASK_INPUT].handle &&
+        s_registry[HC_TASK_INPUT].operational;
+    if (ok) {
+        *copy = s_feedback;
+        *dropped = s_feedback_dropped;
+        s_feedback.event = HC_FEEDBACK_NONE;
+    }
     portEXIT_CRITICAL(&s_registry_lock);
     return ok;
 }

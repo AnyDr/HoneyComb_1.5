@@ -53,6 +53,7 @@ hc_command_result_t hc_commands_submit(const hc_command_t *command)
      * is fail-safe but still obeys ordinary epoch/queue policy. */
     if (command->source != HC_COMMAND_SOURCE_ESPNOW) {
         if (command->emergency_generation != emergency.generation ||
+            command->admission_epoch != emergency.admission_epoch ||
             command->timestamp_us < 0 || command->timestamp_us > now ||
             (emergency.generation != 0 && command->timestamp_us <= emergency.timestamp_us))
             return reject(HC_COMMAND_RESULT_SAFETY_BLOCKED);
@@ -79,6 +80,7 @@ hc_command_result_t hc_commands_submit(const hc_command_t *command)
     hc_command_t queued = *command;
     queued.timestamp_us = now;
     queued.emergency_generation = emergency.generation;
+    queued.admission_epoch = emergency.admission_epoch;
     if (xQueueSend(s_command_queue, &queued, 0) != pdPASS) {
         portENTER_CRITICAL(&s_stats_lock);
         s_stats.approximate_high_water = HC_COMMAND_FIFO_LENGTH;

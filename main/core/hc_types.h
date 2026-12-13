@@ -68,6 +68,17 @@ typedef enum {
 #define HC_NOTIFY_SAFETY_RECOVERY (1U << 12)
 #define HC_NOTIFY_CONTROL_RECOVERY (1U << 13)
 #define HC_NOTIFY_INPUT_EMERGENCY (1U << 14)
+#define HC_NOTIFY_INPUT_FEEDBACK (1U << 15)
+
+typedef enum {
+    HC_FEEDBACK_NONE = 0, HC_FEEDBACK_ROTATION, HC_FEEDBACK_LIMIT,
+    HC_FEEDBACK_ACTIVE, HC_FEEDBACK_STANDBY
+} hc_feedback_event_t;
+
+typedef struct {
+    hc_feedback_event_t event;
+    uint64_t epoch;
+} hc_input_feedback_t;
 
 typedef enum {
     HC_COMMAND_SOURCE_EC11 = 0,
@@ -156,6 +167,9 @@ typedef struct {
      * Network-supplied values are never trusted. */
     int64_t timestamp_us;
     uint32_t emergency_generation;
+    /* Advances on both a trip and successful final recovery. Commands
+     * observed/queued in the latched epoch cannot execute after recovery. */
+    uint64_t admission_epoch;
 } hc_command_t;
 
 /* Input-owned diagnostic record, copied through the existing registry lock.
@@ -163,11 +177,14 @@ typedef struct {
 typedef struct {
     bool valid, encoder_available, voice_available, buzzer_available;
     bool alarm_active, voice_frame_seen, last_admission_valid;
+    bool alarm_event_valid;
+    int64_t alarm_event_us;
     uint8_t mode, voice_last_id;
     int64_t timestamp_us, voice_last_frame_us;
     uint32_t steps, invalid_transitions, dropped_events, button_events;
     uint32_t voice_valid, voice_invalid, voice_unknown, voice_errors, voice_flushes;
     uint32_t local_accepted, local_rejected, voice_accepted, voice_rejected;
+    uint32_t feedback_taken, feedback_accepted, feedback_rejected, feedback_dropped;
     uint32_t last_identifier, voice_last_identifier;
     hc_command_result_t last_admission, voice_last_admission;
     bool voice_last_admission_valid;
@@ -175,6 +192,13 @@ typedef struct {
 } hc_input_metrics_t;
 
 
+typedef enum {
+    HC_RENDER_REQUEST_NONE = 0, HC_RENDER_REQUEST_USER, HC_RENDER_REQUEST_ON,
+    HC_RENDER_REQUEST_DRAIN, HC_RENDER_REQUEST_OFF, HC_RENDER_REQUEST_BLACK
+} hc_render_request_kind_t;
+
+/* Copied Control request. The mailbox never grants TX; the independent
+ * admission arbiter remains authoritative. NONE is the bootstrap view. */
 typedef struct {
     uint32_t revision;
     int64_t timestamp_us;
@@ -182,6 +206,13 @@ typedef struct {
     bool tx_permission;
     hc_subsystem_status_t renderer_status;
     hc_subsystem_status_t transport_status;
+    hc_render_request_kind_t request_kind;
+    uint64_t request_revision, settings_revision, power_revision, activation_revision;
+    uint32_t emergency_generation;
+    uint16_t animation_id;
+    int32_t parameter;
+    uint8_t brightness;
+    bool mandatory;
 } hc_render_state_t;
 
 /* Control supplies confirmed context, not a reconstruction from Render or GPIO.
@@ -214,6 +245,9 @@ typedef enum {
 #define HC_POWER_BLOCK_RENDER_BACKEND (UINT32_C(1) << 0)
 #define HC_POWER_BLOCK_EMERGENCY      (UINT32_C(1) << 1)
 #define HC_POWER_BLOCK_OUTPUT_FAULT   (UINT32_C(1) << 2)
+#define HC_POWER_BLOCK_TASKS          (UINT32_C(1) << 3)
+#define HC_POWER_BLOCK_INPUT          (UINT32_C(1) << 4)
+#define HC_POWER_BLOCK_TRANSPORT      (UINT32_C(1) << 5)
 #define HC_POWER_FAULT_ADMISSION     (UINT32_C(1) << 0)
 #define HC_POWER_FAULT_OE            (UINT32_C(1) << 1)
 #define HC_POWER_FAULT_GATE          (UINT32_C(1) << 2)
@@ -222,6 +256,8 @@ typedef enum {
 #define HC_POWER_FAULT_LATCH         (UINT32_C(1) << 5)
 #define HC_POWER_FAULT_SAFETY_PROGRESS (UINT32_C(1) << 6)
 #define HC_POWER_FAULT_CONTROL_PROGRESS (UINT32_C(1) << 7)
+#define HC_POWER_FAULT_ENDPOINT       (UINT32_C(1) << 8)
+#define HC_POWER_FAULT_PUBLICATION    (UINT32_C(1) << 9)
 
 typedef struct {
     bool valid, complete, already_inactive;
@@ -421,6 +457,7 @@ typedef struct {
     uint32_t progress_faults, optional_progress_faults;
     uint32_t recovery_blockers;
     uint32_t recovery_requests, recovery_denied, recovery_provisional, recovery_cancelled;
+    uint32_t recovery_committed, recovery_consumed;
     bool recovery_eligible;
 } hc_safety_snapshot_t;
 
@@ -431,6 +468,9 @@ typedef struct {
     uint32_t emergency_generation;
     hc_frame_kind_t kind;
     bool mandatory;
+    uint16_t animation_id;
+    int32_t parameter;
+    uint8_t brightness;
 } hc_frame_metadata_t;
 typedef struct {
     bool valid;
@@ -459,6 +499,10 @@ typedef struct {
     int32_t first_error, last_error;
     int64_t first_fault_us, last_fault_us;
     hc_render_completion_t latest_completion, mandatory_completion;
+    /* Independent of the latest SYSTEM/BLACK completion. Historical only
+     * outside ACTIVE; Control validates generation and settings metadata. */
+    hc_render_completion_t confirmed_user;
+    uint64_t drained_request_revision;
 } hc_render_snapshot_t;
 
 /* Diagnostics are copy-based values, not handles or mutable pointers. */

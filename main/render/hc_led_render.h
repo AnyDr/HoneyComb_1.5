@@ -15,7 +15,9 @@ typedef struct {
     uint32_t period_us; /* 0 dirty-only, 33333 exact 30 FPS, longer integer interval */
     uint8_t brightness;
     bool restart_effect;
-    hc_render_source_t source; /* NULL only for BLACK */
+    hc_render_source_t source; /* Legacy diagnostics; NULL for production requests. */
+    hc_render_request_kind_t request_kind;
+    int64_t transition_started_us;
 } hc_render_job_t;
 
 esp_err_t hc_led_render_prepare(void);

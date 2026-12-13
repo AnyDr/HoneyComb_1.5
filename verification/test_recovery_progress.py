@@ -109,7 +109,7 @@ static void recovery_ipc_tests(void)
     hc_emergency_state_t e;
     assert(hc_emergency_get(&e) && e.latched && e.generation == 1);
     hc_command_t c = {.source = HC_COMMAND_SOURCE_EC11, .operation = HC_COMMAND_OP_POWER_ON,
-        .origin = HC_COMMAND_ORIGIN_MANUAL, .timestamp_us = now, .emergency_generation = 1, .identifier = 1};
+        .origin = HC_COMMAND_ORIGIN_MANUAL, .timestamp_us = now, .emergency_generation = 1, .admission_epoch = 1, .identifier = 1};
     owner = HC_TASK_CONTROL;
     assert(!hc_recovery_request(&c)); /* pre/post boundary */
     c.timestamp_us = ++now;
@@ -146,6 +146,32 @@ static void recovery_ipc_tests(void)
     assert(hc_emergency_get(&e) && e.latched && e.generation == 1);
     assert(hc_recovery_get(&r) && r.requests == 4 && r.denied == 1 &&
            r.provisional == 1 && r.cancelled == 3);
+#if !HC_DIAG_ACTIVE_PROFILE
+    owner = HC_TASK_CONTROL;
+    ++c.identifier; c.timestamp_us = ++now;
+    assert(hc_recovery_request(&c));
+    owner = HC_TASK_SAFETY;
+    assert(hc_recovery_resolve(&c, 0));
+    assert(!hc_recovery_request_commit(&c));
+    owner = HC_TASK_CONTROL;
+    assert(hc_recovery_request_commit(&c));
+    assert(!hc_tx_admission_grant(1, 1));
+    owner = HC_TASK_SAFETY;
+    assert(hc_recovery_resolve(&c, 0));
+    assert(hc_emergency_get(&e) && !e.latched && e.generation == 1 &&
+           e.admission_epoch == 2 && !hc_tx_admission_allowed());
+    owner = HC_TASK_CONTROL;
+    assert(!hc_tx_admission_grant(1, 2)); /* commit not yet consumed */
+    uint64_t epoch = 0;
+    assert(hc_recovery_take_commit(&c, &epoch) && epoch == 2);
+    assert(!hc_recovery_take_commit(&c, &epoch) && !hc_tx_admission_grant(1, 1));
+    assert(hc_tx_admission_start_check(1, 2) && hc_tx_admission_grant(1, 2));
+    owner = HC_TASK_SAFETY;
+    assert(hc_emergency_publish(HC_EMERGENCY_OVERTEMPERATURE));
+    assert(hc_emergency_get(&e) && e.latched && e.generation == 2 &&
+           e.admission_epoch == 3 && e.cause_flags == (1U << HC_EMERGENCY_OVERTEMPERATURE) &&
+           !hc_tx_admission_allowed());
+#endif
 }
 
 static void recovery_policy_tests(void)

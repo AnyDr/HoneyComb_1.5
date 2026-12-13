@@ -198,7 +198,7 @@ def main():
             binary = fixture / f"transport_{count}.exe"
             subprocess.run(command + [f"-DHC_LED_DMA_BUFFER_COUNT={count}"] +
                            [str(p) for p in sources] + ["-o", str(binary)], check=True)
-            for scenario in range(55):
+            for scenario in [*range(55), 99, 100]:
                 subprocess.run([str(binary), str(scenario)], check=True)
         print("PASS: 110 host scenarios (78 regression + 32 scheduler/Render integration)")
         for count in (1, 2):

@@ -21,7 +21,8 @@ static const hc_buzzer_event_t s_mode_notes[3] = {
 };
 static hc_input_metrics_t s_metrics;
 static bool s_epoch_valid, s_context_valid;
-static uint32_t s_epoch, s_identifier;
+static uint32_t s_generation, s_identifier;
+static uint64_t s_epoch;
 static uint64_t s_context_revision;
 static int64_t s_input_epoch_us, s_last_interaction_us;
 
@@ -36,7 +37,7 @@ static void submit(hc_command_operation_t op, int32_t raw, int64_t event_us)
     const hc_command_t c = {.source = HC_COMMAND_SOURCE_EC11,
         .origin = HC_COMMAND_ORIGIN_MANUAL, .identifier = ++s_identifier,
         .operation = op, .args.raw = raw, .timestamp_us = event_us,
-        .emergency_generation = s_epoch};
+        .emergency_generation = s_generation, .admission_epoch = s_epoch};
     s_metrics.last_identifier = c.identifier;
     s_metrics.last_admission = hc_commands_submit(&c);
     s_metrics.last_admission_valid = true;
@@ -140,19 +141,41 @@ void hc_input_service(void)
     const int64_t now = esp_timer_get_time();
     hc_emergency_state_t e;
     if (now >= 0 && hc_emergency_get(&e)) {
-        if (!s_epoch_valid || e.generation != s_epoch) {
+        if (!s_epoch_valid || e.admission_epoch != s_epoch) {
             if (s_metrics.encoder_available && (s_epoch_valid || e.generation != 0))
                 hc_encoder_rearm_after_trip();
             s_input_epoch_us = now;
-            s_epoch = e.generation;
+            s_generation = e.generation;
+            s_epoch = e.admission_epoch;
             s_epoch_valid = true;
-            if (e.latched) (void)hc_buzzer_request_emergency_event(e.timestamp_us);
+            if (e.latched && hc_buzzer_request_emergency_event(e.timestamp_us)) {
+                s_metrics.alarm_event_valid = true;
+                s_metrics.alarm_event_us = e.timestamp_us;
+            }
         }
         if (s_metrics.encoder_available) service_encoder(&e, now);
-        hc_vc02_service(now, s_epoch);
+        hc_vc02_service(now, s_generation, s_epoch);
     } else {
         /* No trustworthy emergency epoch: do not admit local actions. */
         s_epoch_valid = false;
+    }
+    hc_input_feedback_t feedback;
+    if (hc_tasks_take_feedback(&feedback, &s_metrics.feedback_dropped) &&
+        feedback.event != HC_FEEDBACK_NONE) {
+        increment(&s_metrics.feedback_taken);
+        hc_emergency_state_t latest;
+        bool accepted = false;
+        if (s_epoch_valid && hc_emergency_get(&latest) && !latest.latched &&
+            feedback.epoch == s_epoch && feedback.epoch == latest.admission_epoch) {
+            switch (feedback.event) {
+            case HC_FEEDBACK_ROTATION: accepted = hc_buzzer_request(HC_BUZZER_ROTATION); break;
+            case HC_FEEDBACK_LIMIT: accepted = hc_buzzer_request(HC_BUZZER_LIMIT_REACHED); break;
+            case HC_FEEDBACK_ACTIVE: accepted = hc_buzzer_request(HC_BUZZER_ACTIVE); break;
+            case HC_FEEDBACK_STANDBY: accepted = hc_buzzer_request(HC_BUZZER_STANDBY); break;
+            default: break;
+            }
+        }
+        increment(accepted ? &s_metrics.feedback_accepted : &s_metrics.feedback_rejected);
     }
     hc_buzzer_service();
     hc_buzzer_emergency_status_t alarm;

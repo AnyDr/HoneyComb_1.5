@@ -252,6 +252,7 @@ static void collect_subsystems(hc_monitor_metrics_t *m)
         if (m->render_metrics_valid) {
             m->render_age_us = (uint64_t)(now - r->timestamp_us);
             m->transport_status = r->transport_status;
+            m->renderer_status = r->transport_status; /* Engine validated before SPI PREPARE. */
             m->render_tx_permission = r->tx_permission;
             if (s_render_previous.valid)
                 m->render_fps_valid = hc_render_rate_milli(s_render_previous.completed,
@@ -635,6 +636,7 @@ static void report(const hc_system_snapshot_t *system)
                  " SettingsRev=%" PRIu64 " Presentation=%s",
                  (unsigned)c->desired_brightness, (unsigned)c->desired_animation_id,
                  c->desired_parameter, c->desired_settings_revision,
+                 c->measurement_context.settings_pending ? "PENDING" :
                  c->measurement_context.presentation_valid ? "CONFIRMED" : "N/A");
         ESP_LOGI(TAG, "CONTROL ContextValid=%u PowerState=%d PowerRev=%" PRIu64
                  " CompletionRev=%" PRIu64 " PublicationErrors=%" PRIu32,
@@ -762,6 +764,8 @@ static void report(const hc_system_snapshot_t *system)
                 (unsigned)s->recovery_eligible, s->recovery_blockers, s->recovery_requests,
                 s->recovery_denied, s->recovery_provisional, s->recovery_cancelled);
         else ESP_LOGI(TAG, "SAFETY Recovery=N/A (no retained latch)");
+        ESP_LOGI(TAG, "SAFETY Recovery Committed=%" PRIu32 " Consumed=%" PRIu32,
+            s->recovery_committed, s->recovery_consumed);
         const hc_shutdown_record_t *off = &s->shutdown;
         if (off->valid) {
             ESP_LOGI(TAG, "SAFETY Shutdown Generation=%" PRIu32 " Complete=%u AlreadyInactive=%u Faults=0x%08" PRIx32
@@ -800,6 +804,8 @@ static void report(const hc_system_snapshot_t *system)
             " ButtonEvents=%" PRIu32 " Accepted=%" PRIu32 " Rejected=%" PRIu32 " Error=%" PRId32,
             v->steps, v->invalid_transitions, v->dropped_events, v->button_events,
             v->local_accepted, v->local_rejected, v->encoder_error);
+        ESP_LOGI(TAG, "INPUT FeedbackTaken=%" PRIu32 " Accepted=%" PRIu32 " Rejected=%" PRIu32 " MailboxDropped=%" PRIu32,
+            v->feedback_taken, v->feedback_accepted, v->feedback_rejected, v->feedback_dropped);
         if (v->last_admission_valid)
             ESP_LOGI(TAG, "INPUT EC11 LastCommand=%" PRIu32 " Admission=%u",
                 v->last_identifier, (unsigned)v->last_admission);

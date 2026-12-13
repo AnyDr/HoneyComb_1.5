@@ -15,6 +15,6 @@ typedef struct {
 
 /* Exclusive HC_Input UART1 owner. No TX and no recognition sound control. */
 esp_err_t hc_vc02_init(void);
-void hc_vc02_service(int64_t now_us, uint32_t generation);
+void hc_vc02_service(int64_t now_us, uint32_t generation, uint64_t epoch);
 void hc_vc02_get_metrics(hc_vc02_metrics_t *copy);
 #endif

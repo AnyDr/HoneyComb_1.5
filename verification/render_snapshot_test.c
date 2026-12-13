@@ -97,6 +97,15 @@ int main(void)
     hc_render_state_t state = {.valid = true, .tx_permission = true, .revision = 7};
     assert(hc_snapshots_publish_render(&state));
     assert(hc_snapshots_peek_render(&state) && state.revision == 7 && !state.tx_permission);
+    state = (hc_render_state_t){.valid = true, .request_kind = HC_RENDER_REQUEST_USER,
+        .request_revision = 1, .settings_revision = 1, .power_revision = 1,
+        .activation_revision = 1, .animation_id = 1, .mandatory = true};
+    task = &render;
+    assert(!hc_snapshots_publish_render(&state));
+    task = &control;
+    assert(hc_snapshots_publish_render(&state));
+    assert(hc_snapshots_peek_render(&state) && state.request_revision == 1 &&
+           state.request_kind == HC_RENDER_REQUEST_USER && !state.tx_permission);
     assert(hc_snapshots_get_render_metrics(&copy) && copy.mandatory_completion.frame_id == 1 && copy.latest_completion.frame_id == 2);
     task = &render;
     uint64_t ack = 0;

@@ -49,7 +49,7 @@ static inline uint32_t hc_recovery_blockers(int64_t now, int64_t accepted,
         render->transport_status != HC_SUBSYSTEM_READY || render->tx_permission ||
         !render->buffer_count || render->free_count != render->buffer_count ||
         render->ready_count || render->outstanding_count || render->quarantine_count ||
-        render->fault_count) blockers |= HC_RECOVERY_BLOCK_TRANSPORT;
+        render->mandatory_completion.valid || render->fault_count) blockers |= HC_RECOVERY_BLOCK_TRANSPORT;
     if (!tasks_ready) blockers |= HC_RECOVERY_BLOCK_TASKS;
     if (critical_fault) blockers |= HC_RECOVERY_BLOCK_CRITICAL;
     if (HC_SAFETY_RESTART_WAIT_FOR_ALARM && !alarm_clear) blockers |= HC_RECOVERY_BLOCK_ALARM;

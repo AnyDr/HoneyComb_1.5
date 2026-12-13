@@ -9,6 +9,9 @@
 #include "hc_control_policy.h"
 #include "hc_recovery_policy.h"
 #include "hc_power.h"
+#if !HC_DIAG_ACTIVE_PROFILE
+#include "hc_settings.h"
+#endif
 #include "hc_emergency.h"
 #include "hc_safety.h"
 #include "safety_config.h"
@@ -189,7 +192,7 @@ void hc_task_control_entry(void *parameters)
         park_aborted(HC_TASK_CONTROL);
     }
     (void)hc_tasks_progress_start(HC_TASK_CONTROL);
-    /* No production grant path. Bootstrap accepted both inactive commands. */
+    /* Bootstrap accepted inactive outputs. Revoke before any normal service. */
     const bool revoked = hc_tx_admission_revoke();
     hc_control_state_t control = hc_control_initial_state(esp_timer_get_time(), revoked);
 #if HC_DIAG_TEST_HEADLESS_RENDER || HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY || HC_DIAG_TEST_DYNAMIC_30FPS
@@ -202,6 +205,17 @@ void hc_task_control_entry(void *parameters)
     (void)hc_power_service(&power, &control);
     bool recovery_pending = false;
     hc_command_t recovery_command = {0};
+#if !HC_DIAG_ACTIVE_PROFILE
+    hc_settings_t settings;
+    if (!hc_settings_init(&settings)) {
+        control.settings_valid = false;
+        hc_power_fail(&power, &control, HC_POWER_FAULT_PUBLICATION);
+    }
+    bool transition_pending = false, transition_on = false;
+    hc_command_t transition_command = {0};
+    /* One bounded owner-local scratch copy; avoid adding it to Control stack. */
+    static hc_render_snapshot_t render;
+#endif
 #if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY || HC_DIAG_TEST_DYNAMIC_30FPS
     bool diagnostic_decided = false;
 #endif
@@ -218,6 +232,32 @@ void hc_task_control_entry(void *parameters)
     for (;;) {
         /* Protective outputs precede optional copies, logs and ordinary commands. */
         if (hc_power_service(&power, &control)) state_dirty = true;
+#if !HC_DIAG_ACTIVE_PROFILE
+        const hc_render_snapshot_t *view = hc_snapshots_get_render_metrics(&render) ? &render : NULL;
+        if (hc_power_update_readiness(&power, &control, view)) state_dirty = true;
+        if (hc_power_normal_service(&power, &control, view)) state_dirty = true;
+        if (hc_power_service(&power, &control)) state_dirty = true;
+        if (transition_pending) {
+            hc_emergency_state_t e;
+            hc_command_result_t outcome = HC_COMMAND_RESULT_ACCEPTED;
+            if (control.power.faults || control.measurement_context.power_state == HC_CONTEXT_FAULT)
+                outcome = HC_COMMAND_RESULT_FAILED;
+            else if (!hc_emergency_get(&e) || e.latched ||
+                     e.generation != power.transition_generation ||
+                     e.admission_epoch != power.transition_epoch)
+                outcome = HC_COMMAND_RESULT_INTERRUPTED;
+            else if ((transition_on && control.measurement_context.power_state == HC_CONTEXT_ACTIVE) ||
+                     (!transition_on && control.standby && control.power.phase == HC_POWER_PHASE_IDLE))
+                outcome = HC_COMMAND_RESULT_EXECUTED;
+            if (outcome != HC_COMMAND_RESULT_ACCEPTED) {
+                (void)hc_commands_record_completion(&transition_command, outcome);
+                if (outcome == HC_COMMAND_RESULT_EXECUTED)
+                    (void)hc_tasks_publish_feedback(transition_on ? HC_FEEDBACK_ACTIVE : HC_FEEDBACK_STANDBY,
+                                                    power.transition_epoch);
+                transition_pending = false;
+            }
+        }
+#endif
         if (state_dirty) {
             if (hc_snapshots_publish_control(&control)) {
                 state_dirty = false;
@@ -234,6 +274,53 @@ void hc_task_control_entry(void *parameters)
         }
         if (recovery_pending) {
             hc_recovery_record_t record;
+#if !HC_DIAG_ACTIVE_PROFILE
+            if (hc_recovery_get(&record)) {
+                const int64_t now = esp_timer_get_time();
+                const bool expired = now < recovery_command.timestamp_us ||
+                    now - recovery_command.timestamp_us >= HC_COMMAND_TTL_US;
+                hc_command_result_t outcome = HC_COMMAND_RESULT_ACCEPTED;
+                if (record.status == HC_RECOVERY_COMMITTED) {
+                    uint64_t epoch = 0;
+                    if (!expired && hc_power_recovery_ready(&power, &control, view) &&
+                        hc_recovery_take_commit(&recovery_command, &epoch)) {
+                        outcome = hc_power_request_on(&power, &control, view,
+                            recovery_command.emergency_generation, epoch);
+                        if (outcome == HC_COMMAND_RESULT_ACCEPTED) {
+                            transition_pending = transition_on = true;
+                            transition_command = recovery_command;
+                            recovery_pending = false;
+                        }
+                    } else outcome = expired ? HC_COMMAND_RESULT_EXPIRED : HC_COMMAND_RESULT_SAFETY_BLOCKED;
+                    if (outcome != HC_COMMAND_RESULT_ACCEPTED) {
+                        /* A cleared latch cannot leave an abandoned start authorized. */
+                        hc_emergency_state_t e;
+                        if (!hc_emergency_get(&e) || !e.latched)
+                            hc_power_fail(&power, &control, HC_POWER_FAULT_ADMISSION);
+                    }
+                    state_dirty = true;
+                } else if (expired || record.status == HC_RECOVERY_CANCELLED ||
+                           record.status == HC_RECOVERY_DENIED ||
+                           record.status == HC_RECOVERY_NONE ||
+                           record.status == HC_RECOVERY_CONSUMED ||
+                           (record.status == HC_RECOVERY_PROVISIONAL &&
+                            (!hc_power_recovery_ready(&power, &control, view) ||
+                             !hc_recovery_request_commit(&recovery_command)))) {
+                    outcome = expired ? HC_COMMAND_RESULT_EXPIRED : HC_COMMAND_RESULT_SAFETY_BLOCKED;
+                    if (!hc_recovery_cancel(&recovery_command)) {
+                        hc_emergency_state_t e;
+                        if (!hc_emergency_get(&e) || !e.latched) {
+                            hc_power_fail(&power, &control, HC_POWER_FAULT_ADMISSION);
+                            state_dirty = true;
+                        }
+                    }
+                }
+                if (outcome != HC_COMMAND_RESULT_ACCEPTED) {
+                    (void)hc_commands_record_completion(&recovery_command, outcome);
+                    recovery_pending = false;
+                }
+            }
+#else
             const int64_t recovery_now = esp_timer_get_time();
             if (recovery_now < recovery_command.timestamp_us ||
                 recovery_now - recovery_command.timestamp_us >= HC_COMMAND_TTL_US) {
@@ -251,6 +338,7 @@ void hc_task_control_entry(void *parameters)
                 (void)hc_commands_record_completion(&recovery_command, result);
                 recovery_pending = false;
             }
+#endif
         }
 #if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY || HC_DIAG_TEST_DYNAMIC_30FPS
         /* No diagnostic grant before all mandatory owners register and
@@ -292,30 +380,110 @@ void hc_task_control_entry(void *parameters)
             const bool valid = hc_emergency_get(&emergency);
             hc_command_result_t result = valid ?
                 hc_control_disposition(&command, now, control.measurement_context.power_state,
+#if !HC_DIAG_ACTIVE_PROFILE
+                    control.settings_valid && control.control_status != HC_SUBSYSTEM_FAILED &&
+                    hc_tasks_mandatory_progress_ready(),
+#else
                     !state_dirty && control.control_status != HC_SUBSYSTEM_FAILED,
-                    emergency.latched, emergency.generation) :
+#endif
+                    emergency.latched, emergency.generation, emergency.admission_epoch) :
                 HC_COMMAND_RESULT_SAFETY_BLOCKED;
             bool deferred = false;
             if (command.operation == HC_COMMAND_OP_POWER_OFF && recovery_pending &&
                 valid && command.emergency_generation == emergency.generation &&
+                command.admission_epoch == emergency.admission_epoch &&
                 now >= command.timestamp_us && now - command.timestamp_us < HC_COMMAND_TTL_US) {
-                (void)hc_recovery_cancel(&recovery_command);
+                if (!hc_recovery_cancel(&recovery_command)) {
+#if !HC_DIAG_ACTIVE_PROFILE
+                    hc_emergency_state_t e;
+                    if (!hc_emergency_get(&e) || !e.latched) {
+                        hc_power_fail(&power, &control, HC_POWER_FAULT_ADMISSION);
+                        state_dirty = true;
+                    }
+#endif
+                }
                 (void)hc_commands_record_completion(&recovery_command, HC_COMMAND_RESULT_INTERRUPTED);
                 recovery_pending = false;
             }
             if (valid && emergency.latched && hc_command_manual_recovery(&command) &&
                 command.emergency_generation == emergency.generation &&
+                command.admission_epoch == emergency.admission_epoch &&
                 command.timestamp_us > emergency.timestamp_us && now >= command.timestamp_us) {
                 if (now - command.timestamp_us >= HC_COMMAND_TTL_US)
                     result = HC_COMMAND_RESULT_EXPIRED;
                 else if (recovery_pending) result = HC_COMMAND_RESULT_BUSY;
                 else if (!state_dirty && control.standby && !control.power.faults &&
                     control.power.phase == HC_POWER_PHASE_IDLE &&
+#if !HC_DIAG_ACTIVE_PROFILE
+                    hc_power_recovery_ready(&power, &control, view) &&
+#endif
                     hc_recovery_request(&command)) {
                     recovery_command = command;
                     recovery_pending = deferred = true;
                 }
             }
+#if !HC_DIAG_ACTIVE_PROFILE
+            if (!deferred && result == HC_COMMAND_RESULT_ACCEPTED) {
+                const uint32_t revision = control.revision;
+                const bool on = command.operation == HC_COMMAND_OP_POWER_ON ||
+                    (command.operation == HC_COMMAND_OP_POWER_TOGGLE && control.standby);
+                const bool off = command.operation == HC_COMMAND_OP_POWER_OFF ||
+                    (command.operation == HC_COMMAND_OP_POWER_TOGGLE && !control.standby);
+                if (on || off) {
+                    result = (transition_pending || recovery_pending) ? HC_COMMAND_RESULT_BUSY :
+                        on ? hc_power_request_on(&power, &control, view, emergency.generation, emergency.admission_epoch) :
+                             hc_power_request_off(&power, &control, emergency.generation, emergency.admission_epoch);
+                    if (result == HC_COMMAND_RESULT_ACCEPTED) {
+                        transition_pending = deferred = true;
+                        transition_on = on;
+                        transition_command = command;
+                    }
+                } else {
+                    hc_settings_t candidate;
+                    bool limit = false;
+                    result = hc_settings_propose(&settings, &command, &candidate, &limit);
+                    if (result == HC_COMMAND_RESULT_ACCEPTED) {
+                        const hc_animation_descriptor_t *descriptor;
+                        int32_t value;
+                        if (!hc_settings_current(&candidate, &descriptor, &value) ||
+                            control.desired_settings_revision == UINT64_MAX) {
+                            result = HC_COMMAND_RESULT_FAILED;
+                        } else {
+                            hc_control_state_t next = control;
+                            next.desired_brightness = candidate.brightness;
+                            next.desired_animation_id = descriptor->id;
+                            next.desired_parameter = value;
+                            ++next.desired_settings_revision;
+                            next.desired_settings_timestamp_us = now;
+                            next.measurement_context.settings_revision = next.desired_settings_revision;
+                            next.measurement_context.settings_pending = true;
+                            if (next.revision != UINT32_MAX) ++next.revision;
+                            next.timestamp_us = now;
+                            if (hc_power_publish_user(&power, &next, candidate.selected != settings.selected,
+                                                      emergency.generation, emergency.admission_epoch)) {
+                                settings = candidate;
+                                control = next;
+                                result = HC_COMMAND_RESULT_EXECUTED;
+                            } else {
+                                hc_emergency_state_t e;
+                                result = hc_emergency_get(&e) && !e.latched &&
+                                    e.admission_epoch == emergency.admission_epoch ?
+                                    HC_COMMAND_RESULT_FAILED : HC_COMMAND_RESULT_INTERRUPTED;
+                            }
+                        }
+                    }
+                    if ((command.source == HC_COMMAND_SOURCE_EC11 || command.source == HC_COMMAND_SOURCE_VC02) &&
+                        (result == HC_COMMAND_RESULT_EXECUTED || (result == HC_COMMAND_RESULT_NO_CHANGE && limit)))
+                        (void)hc_tasks_publish_feedback(limit ? HC_FEEDBACK_LIMIT : HC_FEEDBACK_ROTATION,
+                                                        emergency.admission_epoch);
+                }
+                if (control.revision != revision) state_dirty = true;
+            }
+#else
+            /* Diagnostic profiles never dispatch a production operation. */
+            if (!deferred && result == HC_COMMAND_RESULT_ACCEPTED)
+                result = HC_COMMAND_RESULT_NOT_READY;
+#endif
             if (!deferred) (void)hc_commands_record_completion(&command, result);
             ++processed;
             if (control.power.phase == HC_POWER_PHASE_OFF_GATE_GUARD ||
@@ -340,6 +508,12 @@ void hc_task_control_entry(void *parameters)
             vTaskDelay(1U);
             continue;
         }
+#if !HC_DIAG_ACTIVE_PROFILE
+        if (transition_pending || recovery_pending) {
+            wait_notification_for(1U);
+            continue;
+        }
+#endif
         /* A concurrent producer stores authoritative data before notifying.
          * Periodic service also retries an unsuccessful snapshot publication. */
         const TickType_t service_ticks = pdMS_TO_TICKS(HC_CONTROL_SERVICE_INTERVAL_MS);

@@ -28,8 +28,15 @@ typedef struct {
     size_t slot;
     uint64_t id, due_us, submitted_us;
     hc_frame_metadata_t metadata;
+    bool pose_valid;
+    hc_animation_frame_snapshot_t pose;
 } hc_render_slot_t;
 static hc_render_slot_t s_ready_frame, s_inflight_frame;
+#if !HC_DIAG_TEST_HEADLESS_RENDER && !HC_DIAG_TEST_BLACK_FRAME_TX && !HC_DIAG_TEST_STATIC_DIRTY && !HC_DIAG_TEST_DYNAMIC_30FPS
+static uint64_t s_activation_revision, s_user_epoch, s_drain_revision;
+static hc_animation_id_t s_activation_id;
+static hc_animation_frame_snapshot_t s_confirmed_pose;
+#endif
 
 static bool is_owner(void)
 {
@@ -207,13 +214,27 @@ static esp_err_t dynamic_test_source(hc_led_frame_t *frame, uint64_t elapsed,
 
 esp_err_t hc_led_render_request(const hc_render_job_t *job)
 {
-    if (!job || job->metadata.kind > HC_FRAME_BLACK ||
-        (!job->source && job->metadata.kind != HC_FRAME_BLACK) ||
+    if (!job || (unsigned)job->metadata.kind > HC_FRAME_BLACK ||
+        (unsigned)job->request_kind > HC_RENDER_REQUEST_BLACK ||
+        job->request_kind == HC_RENDER_REQUEST_DRAIN ||
+        (job->request_kind == HC_RENDER_REQUEST_NONE && !job->source &&
+         job->metadata.kind != HC_FRAME_BLACK) ||
+        (job->request_kind != HC_RENDER_REQUEST_NONE &&
+         (job->source ||
+          (job->request_kind == HC_RENDER_REQUEST_USER && job->metadata.kind != HC_FRAME_USER) ||
+          ((job->request_kind == HC_RENDER_REQUEST_ON || job->request_kind == HC_RENDER_REQUEST_OFF) &&
+           (job->metadata.kind != HC_FRAME_SYSTEM || job->metadata.mandatory ||
+            !job->period_us || job->transition_started_us < 0)) ||
+          (job->request_kind == HC_RENDER_REQUEST_BLACK &&
+           (job->metadata.kind != HC_FRAME_BLACK || !job->metadata.mandatory)))) ||
         (job->metadata.mandatory && job->period_us != 0U) ||
         (job->period_us && job->period_us < HC_RENDER_30FPS_PERIOD_US)) return ESP_ERR_INVALID_ARG;
     if (HC_DIAG_TEST_HEADLESS_RENDER || !is_owner() || !s_operational ||
         !hc_tx_admission_allowed() || s_timer_failed ||
         s_mandatory_pending || s_metrics.mandatory_completion.valid) return ESP_ERR_INVALID_STATE;
+#if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY || HC_DIAG_TEST_DYNAMIC_30FPS
+    if (job->request_kind != HC_RENDER_REQUEST_NONE) return ESP_ERR_INVALID_ARG;
+#endif
 #if HC_DIAG_TEST_BLACK_FRAME_TX
     /* No ordinary frame producer in this build; allow only the fixed endpoint. */
     if (job->metadata.kind != HC_FRAME_BLACK || !job->metadata.mandatory ||
@@ -280,11 +301,105 @@ static void collect_result(void)
                 !emergency.latched && emergency.generation == s_inflight_frame.metadata.emergency_generation;
             record_completion(&s_inflight_frame, !result.successful ? HC_FRAME_FAILED :
                 authorized ? HC_FRAME_COMPLETED : HC_FRAME_INTERRUPTED);
+#if !HC_DIAG_TEST_HEADLESS_RENDER && !HC_DIAG_TEST_BLACK_FRAME_TX && !HC_DIAG_TEST_STATIC_DIRTY && !HC_DIAG_TEST_DYNAMIC_30FPS
+            if (result.successful && authorized && s_inflight_frame.pose_valid &&
+                s_inflight_frame.metadata.kind == HC_FRAME_USER) {
+                s_confirmed_pose = s_inflight_frame.pose;
+                s_metrics.confirmed_user = s_metrics.latest_completion;
+            }
+#endif
         }
         s_inflight_frame.valid = false;
     }
     if (err != ESP_OK) cancel_job(HC_FRAME_FAILED);
 }
+
+#if !HC_DIAG_TEST_HEADLESS_RENDER && !HC_DIAG_TEST_BLACK_FRAME_TX && !HC_DIAG_TEST_STATIC_DIRTY && !HC_DIAG_TEST_DYNAMIC_30FPS
+/* Interpret only value-copy mailbox requests. A drain stops the scheduler,
+ * drops unsent READY, and retains in-flight DMA until its matching result. */
+static void production_service(void)
+{
+    if (s_mandatory_pending || s_metrics.mandatory_completion.valid) return;
+    hc_render_state_t request;
+    if (hc_snapshots_peek_render(&request) && request.valid &&
+        request.request_kind != HC_RENDER_REQUEST_NONE &&
+        request.request_revision > s_metrics.requested_revision) {
+        hc_emergency_state_t e;
+        if (!hc_emergency_get(&e) || e.latched ||
+            request.emergency_generation != e.generation) return;
+        const uint64_t now = now_us();
+        if (request.timestamp_us < 0 || (uint64_t)request.timestamp_us > now)
+            goto fault;
+        if (request.request_kind == HC_RENDER_REQUEST_DRAIN) {
+            drop_ready();
+            s_job_valid = false;
+            s_schedule.active = false;
+            s_drain_revision = request.request_revision;
+            s_metrics.requested_valid = true;
+            s_metrics.requested_revision = request.request_revision;
+        } else {
+            const bool user = request.request_kind == HC_RENDER_REQUEST_USER;
+            const bool black = request.request_kind == HC_RENDER_REQUEST_BLACK;
+            const bool visual = request.request_kind == HC_RENDER_REQUEST_ON ||
+                                request.request_kind == HC_RENDER_REQUEST_OFF;
+            if (!user && !black && !visual) goto fault;
+            hc_render_job_t j = {
+                .metadata = {.request_revision = request.request_revision,
+                    .settings_revision = request.settings_revision,
+                    .power_revision = request.power_revision,
+                    .emergency_generation = request.emergency_generation,
+                    .kind = user ? HC_FRAME_USER : black ? HC_FRAME_BLACK : HC_FRAME_SYSTEM,
+                    .mandatory = request.mandatory,
+                    .animation_id = request.animation_id, .parameter = request.parameter,
+                    .brightness = request.brightness},
+                .brightness = request.brightness,
+                .request_kind = request.request_kind,
+                .transition_started_us = request.timestamp_us,
+                .restart_effect = true,
+                .period_us = visual ? HC_RENDER_30FPS_PERIOD_US : 0U,
+            };
+            if (user) {
+                const hc_animation_descriptor_t *d;
+                if (!request.activation_revision ||
+                    hc_animation_registry_find(request.animation_id, &d) != ESP_OK)
+                    goto fault;
+                j.period_us = request.mandatory ? 0U : d->frame_interval_us;
+                j.restart_effect = request.activation_revision != s_activation_revision;
+                if (!j.restart_effect && s_activation_id != request.animation_id) goto fault;
+                if (j.restart_effect) {
+                    if (hc_animation_engine_activate(request.animation_id, request.parameter) != ESP_OK)
+                        goto fault;
+                    s_user_epoch = now;
+                    s_activation_revision = request.activation_revision;
+                    s_activation_id = request.animation_id;
+                }
+            } else if (request.request_kind == HC_RENDER_REQUEST_OFF &&
+                (!s_metrics.confirmed_user.valid ||
+                 s_metrics.confirmed_user.metadata.emergency_generation != e.generation ||
+                 !s_drain_revision || s_metrics.drained_request_revision != s_drain_revision)) {
+                goto fault;
+            }
+            if (hc_led_render_request(&j) != ESP_OK) {
+                /* A concurrent trip is cancellation, not a new Render fault. */
+                if (!hc_tx_admission_allowed()) return;
+                goto fault;
+            }
+            s_drain_revision = 0;
+        }
+    }
+    if (s_drain_revision && s_metrics.drained_request_revision != s_drain_revision) {
+        hc_led_transport_info_t info;
+        if (hc_led_transport_get_info(&info) && info.ready && !info.faulted &&
+            info.free_count == HC_LED_DMA_BUFFER_COUNT && !info.outstanding_count &&
+            !info.ready_count && !info.quarantine_count)
+            s_metrics.drained_request_revision = s_drain_revision;
+    }
+    return;
+fault:
+    (void)hc_render_fault_publish(HC_RENDER_FAULT_SOURCE, ESP_ERR_INVALID_STATE);
+    cancel_job(HC_FRAME_FAILED);
+}
+#endif
 
 static void prepare_due(void)
 {
@@ -308,7 +423,29 @@ static void prepare_due(void)
     const uint64_t id = next_id();
     if (!id) { cancel_job(HC_FRAME_FAILED); return; }
     const uint64_t start = now_us();
-    const esp_err_t generated = s_job.metadata.kind == HC_FRAME_BLACK ? hc_led_frame_clear(&s_frame) :
+    uint8_t brightness = s_job.brightness;
+    hc_animation_frame_snapshot_t pose = {0};
+    bool pose_valid = false;
+    esp_err_t generated;
+#if !HC_DIAG_TEST_HEADLESS_RENDER && !HC_DIAG_TEST_BLACK_FRAME_TX && !HC_DIAG_TEST_STATIC_DIRTY && !HC_DIAG_TEST_DYNAMIC_30FPS
+    if (s_job.request_kind == HC_RENDER_REQUEST_USER) {
+        generated = start < s_user_epoch || start > INT64_MAX ? ESP_ERR_INVALID_STATE :
+            hc_animation_engine_render(&s_frame, s_job.metadata.parameter,
+                (int64_t)(start - s_user_epoch), brightness, &pose);
+        pose_valid = generated == ESP_OK;
+    } else if (s_job.request_kind == HC_RENDER_REQUEST_ON || s_job.request_kind == HC_RENDER_REQUEST_OFF) {
+        hc_system_transition_frame_t transition;
+        const bool on = s_job.request_kind == HC_RENDER_REQUEST_ON;
+        const int64_t origin = s_job.transition_started_us;
+        generated = start > INT64_MAX || origin < 0 || start < (uint64_t)origin ?
+            ESP_ERR_INVALID_STATE : hc_animation_engine_transition_at(on,
+                (int64_t)start - origin, brightness, on ? 0 : s_confirmed_pose.brightness, &transition);
+        if (generated == ESP_OK)
+            generated = hc_animation_engine_render_transition(&s_frame, &transition,
+                on ? NULL : &s_confirmed_pose, &brightness);
+    } else
+#endif
+    generated = s_job.metadata.kind == HC_FRAME_BLACK ? hc_led_frame_clear(&s_frame) :
         s_job.source(&s_frame, start - s_effect_epoch, &s_job.metadata);
     const uint64_t encoded_start = now_us();
     timing(&s_metrics.render_time, encoded_start - start);
@@ -318,7 +455,7 @@ static void prepare_due(void)
         return;
     }
     size_t slot;
-    const esp_err_t err = hc_led_transport_prepare(&s_frame, s_job.brightness, &slot);
+    const esp_err_t err = hc_led_transport_prepare(&s_frame, brightness, &slot);
     timing(&s_metrics.encode_time, now_us() - encoded_start);
     if (err != ESP_OK) {
         if (err == ESP_ERR_NOT_FOUND && s_job.period_us) { add(&s_metrics.missed, 1U); return; }
@@ -328,7 +465,8 @@ static void prepare_due(void)
         cancel_job(HC_FRAME_FAILED);
         return;
     }
-    s_ready_frame = (hc_render_slot_t){.valid = true, .slot = slot, .id = id, .due_us = due, .metadata = s_job.metadata};
+    s_ready_frame = (hc_render_slot_t){.valid = true, .slot = slot, .id = id,
+        .due_us = due, .metadata = s_job.metadata, .pose_valid = pose_valid, .pose = pose};
     add(&s_metrics.prepared, 1U);
     s_metrics.prepared_valid = true;
     s_metrics.prepared_revision = s_job.metadata.request_revision;
@@ -619,8 +757,15 @@ bool hc_led_render_service(void)
         headless_service();
 #endif
     } else {
-        prepare_due();
-        submit_ready();
+#if !HC_DIAG_TEST_HEADLESS_RENDER && !HC_DIAG_TEST_BLACK_FRAME_TX && !HC_DIAG_TEST_STATIC_DIRTY && !HC_DIAG_TEST_DYNAMIC_30FPS
+        production_service();
+#endif
+        /* A source/descriptor fault or trip during request handling closes
+         * admission before the next preparation/submission. */
+        if (hc_tx_admission_allowed()) {
+            prepare_due();
+            submit_ready();
+        }
     }
     publish_metrics();
     return hc_led_transport_has_outstanding();

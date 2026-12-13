@@ -90,7 +90,18 @@ bool hc_snapshots_publish_render(const hc_render_state_t *snapshot)
     if (snapshot == NULL || s_render_mailbox == NULL) {
         return false;
     }
-    /* Foundation mailbox is observational, never an authoritative TX grant. */
+    /* Bootstrap/legacy observation is not a request. Only Control may
+     * publish a production request; permission is never carried by IPC. */
+    if (snapshot->request_kind != HC_RENDER_REQUEST_NONE &&
+        (!snapshot_owner(HC_TASK_CONTROL) || !snapshot->valid ||
+         !snapshot->request_revision || !snapshot->settings_revision ||
+         !snapshot->power_revision || !snapshot->activation_revision ||
+         snapshot->timestamp_us < 0 ||
+         (unsigned)snapshot->request_kind > HC_RENDER_REQUEST_BLACK ||
+         (snapshot->mandatory && snapshot->request_kind != HC_RENDER_REQUEST_USER &&
+          snapshot->request_kind != HC_RENDER_REQUEST_BLACK) ||
+         (snapshot->request_kind == HC_RENDER_REQUEST_BLACK && !snapshot->mandatory)))
+        return false;
     hc_render_state_t safe = *snapshot;
     safe.tx_permission = false;
     if (xQueueOverwrite(s_render_mailbox, &safe) != pdPASS) {
@@ -134,10 +145,11 @@ bool hc_snapshots_publish_render_metrics(const hc_render_snapshot_t *snapshot)
         xSemaphoreGive(s_snapshot_mutex);
         return false;
     }
-    const bool notify = snapshot->latest_completion.valid &&
+    const bool notify = (snapshot->latest_completion.valid &&
         (!s_render_metrics.latest_completion.valid ||
          snapshot->latest_completion.frame_id != s_render_metrics.latest_completion.frame_id ||
-         snapshot->latest_completion.result != s_render_metrics.latest_completion.result);
+         snapshot->latest_completion.result != s_render_metrics.latest_completion.result)) ||
+        snapshot->drained_request_revision != s_render_metrics.drained_request_revision;
     s_render_metrics = *snapshot;
     if (retain) s_render_metrics.mandatory_completion = held;
     xSemaphoreGive(s_snapshot_mutex);

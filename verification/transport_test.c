@@ -79,6 +79,12 @@ static uint64_t timer_due, render_ack;
 static void (*timer_callback)(void *);
 static void *timer_arg;
 static hc_render_snapshot_t render_snapshot;
+static hc_render_state_t production_mailbox;
+bool hc_snapshots_peek_render(hc_render_state_t *out)
+{
+    *out = production_mailbox;
+    return production_mailbox.valid;
+}
 #if HC_DIAG_TEST_BLACK_FRAME_TX
 static jmp_buf control_exit;
 static unsigned black_complete_logs, black_abort_logs, black_start_logs, black_ack_calls;
@@ -1078,6 +1084,75 @@ static void dynamic_scenario(void)
 }
 #endif
 
+#if !HC_DIAG_TEST_HEADLESS_RENDER && !HC_DIAG_TEST_BLACK_FRAME_TX && !HC_DIAG_TEST_STATIC_DIRTY && !HC_DIAG_TEST_DYNAMIC_30FPS
+static void production_request(hc_render_request_kind_t kind, uint64_t revision,
+                               uint16_t id, int32_t parameter, bool mandatory)
+{
+    production_mailbox = (hc_render_state_t){
+        .valid = true, .request_kind = kind, .request_revision = revision,
+        .settings_revision = revision, .power_revision = 7, .activation_revision = id,
+        .timestamp_us = now_us, .animation_id = id, .parameter = parameter,
+        .brightness = 38, .mandatory = mandatory,
+    };
+}
+
+static void production_scenario(void)
+{
+    assert(hc_led_render_prepare() == ESP_OK);
+    service();
+    production_request(HC_RENDER_REQUEST_USER, 1, 1, 4000, true);
+    service();
+    assert(!queue_calls && !render_snapshot.requested_valid); /* mailbox cannot grant TX */
+    grant_fixture();
+    service();
+    assert(queue_calls == 1 && pending && !render_snapshot.confirmed_user.valid);
+    if (scenario == 100) {
+        emergency_fixture();
+        service();
+        finish_render();
+        assert(!render_snapshot.confirmed_user.valid &&
+               render_snapshot.mandatory_completion.result == HC_FRAME_INTERRUPTED);
+        hc_led_render_abort();
+        return;
+    }
+    finish_render();
+    assert(render_snapshot.confirmed_user.valid && render_snapshot.confirmed_user.metadata.settings_revision == 1 &&
+           render_snapshot.confirmed_user.metadata.parameter == 4000);
+    render_ack = render_snapshot.mandatory_completion.frame_id;
+    production_request(HC_RENDER_REQUEST_USER, 2, 2, 17, false);
+    service(); /* consumes mandatory acknowledgement */
+    service();
+    assert(queue_calls == 2 && pending);
+    assert(render_snapshot.confirmed_user.metadata.animation_id == 1);
+    now_us += 25000;
+    service(); /* may prepare next, must not overwrite confirmed pose */
+    production_request(HC_RENDER_REQUEST_DRAIN, 3, 2, 17, false);
+    service();
+    assert(render_snapshot.drained_request_revision == 0 && queue_calls == 2 &&
+           render_snapshot.ready_count == 0 && render_snapshot.outstanding_count == 1);
+    now_us += 2000;
+    finish_render();
+    assert(render_snapshot.drained_request_revision == 3 && queue_calls == 2 &&
+           render_snapshot.confirmed_user.metadata.animation_id == 2);
+    production_request(HC_RENDER_REQUEST_OFF, 4, 2, 17, false);
+    service();
+    assert(queue_calls == 3 && pending && render_snapshot.confirmed_user.metadata.animation_id == 2);
+    finish_render();
+    production_request(HC_RENDER_REQUEST_BLACK, 5, 2, 17, true);
+    service();
+    assert(queue_calls == 4 && pending);
+    const uint8_t *payload = pending->tx_buffer;
+    for (size_t i = 0; i < HC_LED_ENCODED_DATA_BYTES; ++i) assert(payload[i] == 0x88U);
+    finish_render();
+    assert(render_snapshot.mandatory_completion.valid &&
+           render_snapshot.mandatory_completion.metadata.kind == HC_FRAME_BLACK &&
+           render_snapshot.mandatory_completion.metadata.request_revision == 5 &&
+           render_snapshot.confirmed_user.metadata.animation_id == 2);
+    revoke_fixture();
+    hc_led_render_abort();
+}
+#endif
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -1109,6 +1184,13 @@ int main(int argc, char **argv)
     if (scenario >= 96 && scenario <= 98) {
         dynamic_scenario();
         printf("PASS count=%u dynamic scenario=%d\n", (unsigned)HC_LED_DMA_BUFFER_COUNT, scenario);
+        return 0;
+    }
+#endif
+#if !HC_DIAG_TEST_HEADLESS_RENDER && !HC_DIAG_TEST_BLACK_FRAME_TX && !HC_DIAG_TEST_STATIC_DIRTY && !HC_DIAG_TEST_DYNAMIC_30FPS
+    if (scenario == 99 || scenario == 100) {
+        production_scenario();
+        printf("PASS count=%u production scenario=%d\n", (unsigned)HC_LED_DMA_BUFFER_COUNT, scenario);
         return 0;
     }
 #endif

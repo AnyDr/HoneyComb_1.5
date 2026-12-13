@@ -10,6 +10,7 @@
 typedef struct {
     bool latched;
     uint32_t generation;
+    uint64_t admission_epoch;
     int64_t timestamp_us;
     hc_emergency_reason_t reason;
     uint32_t cause_flags;
@@ -23,7 +24,7 @@ bool hc_emergency_publish(hc_emergency_reason_t reason);
 bool hc_emergency_get(hc_emergency_state_t *copy);
 
 /* The admission reservation, permission, latch and fault inhibit share one lock.
- * Normal foundation has no grant API. Render reserves/releases one
+ * Control grants only through the selected profile. Render reserves/releases one
  * outstanding operation. None of these calls performs I/O.
  */
 #if HC_DIAG_TEST_BLACK_FRAME_TX
@@ -40,6 +41,12 @@ bool hc_tx_admission_static_done(void); /* Render only */
 #if HC_DIAG_TEST_DYNAMIC_30FPS
 /* Control only, once after RELEASE; fixed 60 s admission window. */
 bool hc_tx_admission_grant_dynamic_test(int64_t *deadline_us);
+#endif
+#if !HC_DIAG_ACTIVE_PROFILE
+/* Control-only, independent of the mailbox. Both checks are linearized with
+ * emergency publication. No GPIO or driver call is made under this lock. */
+bool hc_tx_admission_start_check(uint32_t generation, uint64_t epoch);
+bool hc_tx_admission_grant(uint32_t generation, uint64_t epoch);
 #endif
 bool hc_tx_admission_revoke(void);
 bool hc_tx_admission_allowed(void);
@@ -81,23 +88,31 @@ bool hc_power_fault_get(hc_power_fault_t *copy);
 bool hc_shutdown_record_publish(const hc_shutdown_record_t *record);
 bool hc_shutdown_record_get(hc_shutdown_record_t *copy);
 
-/* One bounded command-bound authorization; no latch clear or ON commit in M05.D.
+/* One bounded command-bound authorization; only Safety commits latch clear.
  * Control posts/cancels, Safety resolves. New causes invalidate under the
  * admission lock, including repeated causes within the same generation. */
 typedef enum {
     HC_RECOVERY_NONE = 0, HC_RECOVERY_PENDING, HC_RECOVERY_DENIED,
-    HC_RECOVERY_PROVISIONAL, HC_RECOVERY_CANCELLED
+    HC_RECOVERY_PROVISIONAL, HC_RECOVERY_CANCELLED,
+    HC_RECOVERY_COMMIT_REQUESTED, HC_RECOVERY_COMMITTED, HC_RECOVERY_CONSUMED
 } hc_recovery_status_t;
 typedef struct {
     hc_command_t command;
     hc_recovery_status_t status;
     uint32_t blockers;
-    uint32_t requests, denied, provisional, cancelled;
+    uint32_t requests, denied, provisional, cancelled, committed, consumed;
 } hc_recovery_record_t;
 bool hc_recovery_request(const hc_command_t *command);
 bool hc_recovery_get(hc_recovery_record_t *copy);
 bool hc_recovery_resolve(const hc_command_t *command, uint32_t blockers);
 bool hc_recovery_cancel(const hc_command_t *command);
+/* Control requests final commit only after rechecking inactive/quiescent
+ * guards. Safety re-evaluates and clears the latch in resolve(). Control
+ * consumes that exact one-time commit before starting; no TX grant here. */
+#if !HC_DIAG_ACTIVE_PROFILE
+bool hc_recovery_request_commit(const hc_command_t *command);
+bool hc_recovery_take_commit(const hc_command_t *command, uint64_t *new_epoch);
+#endif
 
 
 #endif

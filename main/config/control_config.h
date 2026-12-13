@@ -9,7 +9,7 @@
 #define HC_CONTROL_BATCH_BUDGET_US INT64_C(1000)
 #define HC_CONTROL_SERVICE_INTERVAL_MS 50U
 
-/* RAM-only defaults. Full descriptor storage belongs to M06. */
+/* RAM-only defaults; independent parameter values follow the immutable registry. */
 #define HC_CONTROL_DEFAULT_BRIGHTNESS 38U
 #define HC_CONTROL_DEFAULT_ANIMATION_ID 0x0001U
 #define HC_CONTROL_DEFAULT_CCT_K 4000

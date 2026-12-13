@@ -48,7 +48,7 @@ BaseType_t xQueueSend(QueueHandle_t q, const void *value, TickType_t wait)
 {
     assert(q == &queue_token && !lock_depth && !wait);
     if (count == HC_COMMAND_FIFO_LENGTH) return pdFALSE;
-    if (trip_on_send) { emergency.latched = true; ++emergency.generation; emergency.timestamp_us = now; trip_on_send = false; }
+    if (trip_on_send) { emergency.latched = true; ++emergency.generation; ++emergency.admission_epoch; emergency.timestamp_us = now; trip_on_send = false; }
     fifo[(head + count) % HC_COMMAND_FIFO_LENGTH] = *(const hc_command_t *)value;
     ++count; return pdPASS;
 }
@@ -108,7 +108,7 @@ static hc_command_t command(hc_command_operation_t op)
         .origin = HC_COMMAND_ORIGIN_MANUAL, .timestamp_us = now};
 }
 static hc_command_result_t disposition(hc_command_t *c, hc_power_context_state_t power)
-{ return hc_control_disposition(c, now, power, true, emergency.latched, emergency.generation); }
+{ return hc_control_disposition(c, now, power, true, emergency.latched, emergency.generation, emergency.admission_epoch); }
 static void policy(void)
 {
     for (unsigned op = 1; op <= 14; ++op) {
@@ -124,7 +124,7 @@ static void policy(void)
         }
         assert(hc_command_valid(&c));
         hc_command_result_t expected = op == HC_COMMAND_OP_POWER_ON || op == HC_COMMAND_OP_POWER_TOGGLE ?
-            HC_COMMAND_RESULT_NOT_READY : op == HC_COMMAND_OP_POWER_OFF ? HC_COMMAND_RESULT_NO_CHANGE :
+            HC_COMMAND_RESULT_ACCEPTED : op == HC_COMMAND_OP_POWER_OFF ? HC_COMMAND_RESULT_NO_CHANGE :
             op == HC_COMMAND_OP_OTA_START ? HC_COMMAND_RESULT_UNSUPPORTED : HC_COMMAND_RESULT_INVALID_STATE;
         assert(disposition(&c, HC_CONTEXT_STANDBY) == expected);
     }
@@ -145,7 +145,7 @@ static void policy(void)
     assert(disposition(&c, HC_CONTEXT_STARTING) == HC_COMMAND_RESULT_BUSY);
     assert(disposition(&c, HC_CONTEXT_STOPPING) == HC_COMMAND_RESULT_NO_CHANGE);
     assert(disposition(&c, HC_CONTEXT_FAULT) == HC_COMMAND_RESULT_FAULT_BLOCKED);
-    assert(disposition(&c, HC_CONTEXT_ACTIVE) == HC_COMMAND_RESULT_NOT_READY); /* No backend. */
+    assert(disposition(&c, HC_CONTEXT_ACTIVE) == HC_COMMAND_RESULT_ACCEPTED); /* Dispatch, not completion. */
     c.operation = HC_COMMAND_OP_POWER_ON;
     assert(disposition(&c, HC_CONTEXT_STARTING) == HC_COMMAND_RESULT_NO_CHANGE);
     assert(disposition(&c, HC_CONTEXT_STOPPING) == HC_COMMAND_RESULT_BUSY);
@@ -198,11 +198,11 @@ static void queue_test(void)
     assert(hc_commands_submit(&c) == HC_COMMAND_RESULT_ACCEPTED);
     assert(emergency.latched && emergency.generation == 1);
     assert(hc_commands_submit(&c) == HC_COMMAND_RESULT_SAFETY_BLOCKED);
-    c.emergency_generation = 1; /* A held gesture cannot become new at receipt. */
+    c.emergency_generation = 1; c.admission_epoch = 1; /* A held gesture cannot become new at receipt. */
     ++now;
     assert(hc_commands_submit(&c) == HC_COMMAND_RESULT_SAFETY_BLOCKED);
     c.operation = HC_COMMAND_OP_POWER_OFF;
-    c.timestamp_us = ++now; c.emergency_generation = 1;
+    c.timestamp_us = ++now; c.emergency_generation = 1; c.admission_epoch = 1;
     assert(hc_commands_submit(&c) == HC_COMMAND_RESULT_ACCEPTED);
     owner = &control_token;
     assert(hc_commands_receive(&read) && read.emergency_generation == 0 &&
@@ -215,7 +215,7 @@ static void queue_test(void)
            stats.completed_safety_blocked == 1 && stats.admission_rejected[HC_COMMAND_RESULT_SAFETY_BLOCKED] == 2);
     owner = &producer_token;
     c = command(HC_COMMAND_OP_POWER_ON); c.source = HC_COMMAND_SOURCE_VC02;
-    c.emergency_generation = 1;
+    c.emergency_generation = 1; c.admission_epoch = 1;
     assert(hc_commands_submit(&c) == HC_COMMAND_RESULT_ACCEPTED);
     owner = &control_token;
     assert(hc_commands_receive(&read) && read.source == HC_COMMAND_SOURCE_VC02 &&

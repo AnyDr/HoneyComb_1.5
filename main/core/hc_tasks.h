@@ -60,6 +60,10 @@ bool hc_tasks_mark_control_status(hc_subsystem_status_t status);
 bool hc_tasks_mark_input_status(hc_subsystem_status_t status);
 bool hc_tasks_publish_input_metrics(const hc_input_metrics_t *metrics);
 bool hc_tasks_get_input_metrics(hc_input_metrics_t *copy);
+/* One bounded best-effort value mailbox, Control producer / Input consumer.
+ * Higher-priority power cues supersede pending ordinary cues. Never blocks. */
+bool hc_tasks_publish_feedback(hc_feedback_event_t event, uint64_t epoch);
+bool hc_tasks_take_feedback(hc_input_feedback_t *copy, uint32_t *dropped);
 bool hc_tasks_mark_optional_status(hc_task_id_t id, hc_subsystem_status_t status);
 /* Task-context only. A notification target may exist before RELEASE. */
 TaskHandle_t hc_tasks_get_notification_handle(hc_task_id_t id);
