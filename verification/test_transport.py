@@ -192,7 +192,8 @@ def main():
         sources = [main_dir / "transport/hc_led_transport.c", main_dir / "render/hc_led_render.c",
                    main_dir / "transport/hc_led_encoder.c", main_dir / "render/hc_led_frame.c", main_dir / "render/hc_render_schedule.c",
                    main_dir / "geometry/led_geometry.c",
-                   *[main_dir / "animations" / name for name in ("animation_registry.c", "animation_engine.c", "static_white.c", "rainbow_wave.c", "system_transition.c")],
+                   *[main_dir / "animations" / name for name in ("animation_registry.c", "animation_engine.c", "static_white.c", "rainbow_wave.c", "system_transition.c",
+                    "night_sky.c", "flame.c", "red_alert.c", "three_bodies.c", "waterfall.c", "lava_lamp.c", "chaos.c", "aurora.c", "ripple.c", "eclipse.c", "hex_pulse.c", "meteor.c", "matrix.c", "progressive_fill.c")],
                    root / "verification/transport_test.c"]
         for count in (1, 2):
             binary = fixture / f"transport_{count}.exe"

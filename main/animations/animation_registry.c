@@ -1,13 +1,98 @@
 #include <stdbool.h>
+#include "animation_config.h"
 #include "animation_registry.h"
 #include "static_white.h"
+#if HC_ENABLE_DIAG_PROGRESSIVE_FILL
+#include "progressive_fill.h"
+#endif
 #include "rainbow_wave.h"
+#if HC_ENABLE_NIGHT_SKY
+#include "night_sky.h"
+#endif
+#if HC_ENABLE_FLAME
+#include "flame.h"
+#endif
+#if HC_ENABLE_RED_ALERT
+#include "red_alert.h"
+#endif
+#if HC_ENABLE_THREE_BODIES
+#include "three_bodies.h"
+#endif
+#if HC_ENABLE_WATERFALL
+#include "waterfall.h"
+#endif
+#if HC_ENABLE_LAVA_LAMP
+#include "lava_lamp.h"
+#endif
+#if HC_ENABLE_CHAOS
+#include "chaos.h"
+#endif
+#if HC_ENABLE_AURORA
+#include "aurora.h"
+#endif
+#if HC_ENABLE_RIPPLE
+#include "ripple.h"
+#endif
+#if HC_ENABLE_ECLIPSE
+#include "eclipse.h"
+#endif
+#if HC_ENABLE_HEX_PULSE
+#include "hex_pulse.h"
+#endif
+#if HC_ENABLE_METEOR
+#include "meteor.h"
+#endif
+#if HC_ENABLE_MATRIX
+#include "matrix.h"
+#endif
 
-/* Only implemented user effects are selectable. System effects are private
- * to the Render engine; reserved IDs are not placeholder descriptors. */
+/* Only enabled implemented descriptors are selectable; system effects remain
+ * private to the Render engine. Preserve V1.0 order and stable IDs. */
 static const hc_animation_descriptor_t *const s_registry[] = {
     &hc_animation_static_white,
+#if HC_ENABLE_DIAG_PROGRESSIVE_FILL
+    &hc_animation_diag_progressive_fill,
+#endif
     &hc_animation_rainbow_wave,
+#if HC_ENABLE_NIGHT_SKY
+    &hc_animation_night_sky,
+#endif
+#if HC_ENABLE_FLAME
+    &hc_animation_flame,
+#endif
+#if HC_ENABLE_RED_ALERT
+    &hc_animation_red_alert,
+#endif
+#if HC_ENABLE_THREE_BODIES
+    &hc_animation_three_bodies,
+#endif
+#if HC_ENABLE_WATERFALL
+    &hc_animation_waterfall,
+#endif
+#if HC_ENABLE_LAVA_LAMP
+    &hc_animation_lava_lamp,
+#endif
+#if HC_ENABLE_CHAOS
+    &hc_animation_chaos,
+#endif
+#if HC_ENABLE_AURORA
+    &hc_animation_aurora,
+#endif
+#if HC_ENABLE_RIPPLE
+    &hc_animation_ripple,
+#endif
+#if HC_ENABLE_ECLIPSE
+    &hc_animation_eclipse,
+#endif
+#if HC_ENABLE_HEX_PULSE
+    &hc_animation_hex_pulse,
+#endif
+#if HC_ENABLE_METEOR
+    &hc_animation_meteor,
+#endif
+#if HC_ENABLE_MATRIX
+    &hc_animation_matrix,
+#endif
 };
 
 #define REGISTRY_COUNT (sizeof(s_registry) / sizeof(s_registry[0]))
