@@ -1,8 +1,8 @@
 # HoneyComb V1.5 — Runtime Test Summary
 
-Repository: `AnyDr/HoneyComb_1.5` · Source checkpoint: `f0baa0f5af1aefeab18f6704a055284433d39ebc` · Evidence through accepted nominal M05.B runtime (13 December 2026). M05.A source checkpoint: `7cfe1270a96235cc30ffe9b088b9b0c7dc9e1f6b`.
+Repository: `AnyDr/HoneyComb_1.5` · Source checkpoint: `f0baa0f5af1aefeab18f6704a055284433d39ebc` · Evidence through accepted nominal M05.C runtime (13 December 2026). M05.A source checkpoint: `7cfe1270a96235cc30ffe9b088b9b0c7dc9e1f6b`.
 
-Scope: compact working summary of the twenty-two supplied ESP32 runtime logs. Existing accepted results are retained; this is not a new qualification run. Verification Matrix remains the authoritative project evidence register. Append later tests to the same tables, without repeating accepted tests.
+Scope: compact working summary of the twenty-three supplied ESP32 runtime logs. Existing accepted results are retained; this is not a new qualification run. Verification Matrix remains the authoritative project evidence register. Append later tests to the same tables, without repeating accepted tests.
 
 ## 1. Runtime results
 
@@ -30,6 +30,7 @@ Scope: compact working summary of the twenty-two supplied ESP32 runtime logs. Ex
 | M05.A.1 old config 2 | `00836bcc3` | N/A | 0 | FAIL (configuration mismatch) | 7 stack-overflow panics; effective stack 3584 B |
 | M05.A.1 corrected | `690e17b31` | 90 | 19 | PASS (nominal scope) | RELEASE, main HWM 2308 B, Safety READY/GREEN |
 | M05.B nominal | `30780affd` | 40 | 9 | PASS (nominal scope) | Control defaults, STANDBY context and energy classification |
+| M05.C nominal | `7229e8c90` | 40 | 9 | PASS (nominal scope) | Power STANDBY/IDLE, commanded inactive, no trips |
 
 ## 2. Resources & stability
 
@@ -56,6 +57,7 @@ Final recorded Monitor sample; heap fields are free/minimum/largest in bytes, CP
 | M04.D mixed | 6.7/0.0 | 236564/232304/110592 | 2404/2204/1300/2428/1788/4020 | 1573 |
 | M05.A.1 corrected | 7.9/0.3 | 234644/227824/110592 | 2108/3444/1308/2420/1684/3996 | 1689 |
 | M05.B nominal | 9.2/0.1 | 233396/226556/110592 | 2124/3204/1308/2420/1748/4028 | 1677 |
+| M05.C nominal | 9.5/0.1 | 232916/226076/110592 | 2028/3108/1308/2420/1780/3996 | 1661 |
 
 S/C/T/I/M/R = Safety / Control / Telemetry / Input / Monitor / Render. Headless active Core 1 load: 3.7% and 3.5% in the first two 5 s intervals. Extended M03.C idle crossed 2^32 µs without visible runtime counter artifacts.
 
@@ -95,7 +97,7 @@ M03.C onward: SPI2 GPIO19, requested 3,200,000 Hz, driver reported 3200 kHz, max
 
 ## 4. Evidence index
 
-All nine original SHA256 values recalculated and matched to the supplied SHA256SUMS.txt. The tenth through seventeenth log SHA256 values are calculated from the supplied original text. The eighteenth through twenty-second log SHA256 values were also recalculated from the supplied files. ELF values above are boot-log prefixes, not independently hashed ELF binaries.
+All nine original SHA256 values recalculated and matched to the supplied SHA256SUMS.txt. The tenth through seventeenth log SHA256 values are calculated from the supplied original text. The eighteenth through twenty-third log SHA256 values were also recalculated from the supplied files. ELF values above are boot-log prefixes, not independently hashed ELF binaries.
 
 | Test | Source log | SHA256 |
 |---|---|---|
@@ -121,6 +123,7 @@ All nine original SHA256 values recalculated and matched to the supplied SHA256S
 | M05.A.1 old config 2 | `Pasted text(20261213-175708).txt` | `61d521b54b6d11b5abbc4e1577ca939992946b0d08f5fcde6befedabcacca0c1` |
 | M05.A.1 corrected | `Pasted text(20261213-180153).txt` | `15b2f5151824bbb5b81d211c7efb1b6a303dc13ca16b953f15334fa3f2a608db` |
 | M05.B nominal | `Pasted text(20261213-182420).txt` | `1fd2485ec693c0a2b7772a9baa9c1e45b8253a6a0b733b34405d336d9e34d5a7` |
+| M05.C nominal | `Pasted text(20261213-185018).txt` | `fd92815221339671a1b8037c26aa40fa9f93aac12872b6cb36bea79131e3211c` |
 
 ## 5. Telemetry
 
@@ -150,9 +153,13 @@ Operator Build PASS; Flash Code 168382 B, Flash Data 71852 B, IRAM 72487 B, DRAM
 
 Source checkpoint `849458d0d9665ffa75615f382df7e8fee3f5f20b`. Operator Build PASS, image 326461 B (not exact padded BIN), Flash Code 170362 B, Flash Data 72444 B, IRAM 72487 B, DRAM 27272 B, RTC SLOW 56 B. ELF prefix 30780affd, 40 s/9 reports; RELEASE/app_main return, effective main stack 6144 B HWM 2100 B. Final CPU0/1 9.2/0.1%, heap free/min/largest 233396/226556/110592 B stable from 10 s; HWM S/C/T/I/M/R 2124/3204/1308/2420/1748/4028 B, Monitor max 1677 us, no missed reports or Monitor publication errors. Control DEGRADED, desired raw 38/White Light 0x0001/4000 K/revision 1, valid software STANDBY context, presentation N/A, power backend not initialized; first Control publication failed once then succeeded. Safety READY/GREEN, latch CLEAR, both channels NORMAL/qualified, max service interval 10055 us, three unsuccessful input reads, zero Safety publication errors. ADC latest attempt 9/9, DS18B20 8/8; latest attempts match success, context complete/unchanged/settled from batch 2, no reported sensor failures. TX LOCKED, 2 FREE, zero TX/faults. Final DC session/standby/unclassified 24490/24119/371 uWh, active 0, 8 accounted/0 skipped intervals, 38699967 us accounted, 10920014 us extrapolated, 96.7% coverage, average 2.278 W, overflow 0, AC N/A. Unclassified constant after initial interval; standby classification accepted, absolute current/energy accuracy not qualified. No actual user commands submitted. No new panic/reset; retained old core dump is not a new panic. Full host regression, loaded SMP command service, protective faults, physical outputs and ACTIVE remain pending. Owner accepted nominal scope.
 
-## 8. Boundaries & continuation
+## 8. M05.C nominal Power Manager
+
+Source checkpoint `377b0faf25ca580270a1808cf45ce7f9d6cf3965`. Operator M05.C Build PASS: reported image 329825 B (not exact padded BIN), Flash Code 173134 B, Flash Data 73036 B, IRAM 72487 B, DRAM 27752 B, RTC SLOW 56 B. ELF prefix 7229e8c90, 40 s/9 reports; RELEASE/app_main return, effective main stack 6144 B HWM 1988 B. Final CPU0/1 9.5/0.1%, heap free/min/largest 232916/226076/110592 B stable from 10 s; HWM S/C/T/I/M/R 2028/3108/1308/2420/1780/3996 B, Monitor max 1661 us, no missed reports or Monitor publication errors. Control and Power DEGRADED, STANDBY/IDLE, Gate LOW and /OE HIGH commanded, start blockers 0x00000001 (Render backend), faults 0, LED activation prohibited, shutdown record N/A. Safety READY/GREEN after acquisition, latch CLEAR, both channels NORMAL/qualified, max service interval 10033 us, three unsuccessful input reads, zero Safety/Control publication errors. ADC 8/8 batches 128/128 samples, DS18B20 8/8, Q4 348–352; context complete/settled from batch 1. TX LOCKED, 2 FREE, zero TX/faults. Final DC session/standby 25592/25592 uWh, active/unclassified 0/0, 7 accounted/0 skipped intervals, 38099879 us accounted, 10869782 us extrapolated, 95.2% coverage, average 2.418 W, overflow 0, AC N/A. Absolute accuracy unqualified. No actual user commands, new panic/reset or emergency trip observed. Existing core dump retained. Physical isolation not independently confirmed by log; electrical levels/timing, protective OFF execution, complete host/SMP regression and ACTIVE pending. Owner accepted nominal scope.
+
+## 9. Boundaries & continuation
 
 - Logs contain the known BOYA generic Flash driver warning and foundation-only subsystem warnings. No error-level events were observed in the earlier seventeen logs; M05.A startup panic is an explicit failure. Warnings remain distinct from test failures.
 - Physical isolation, backup, electrical waveform, optical output, independent sensor accuracy, full-load safety, integrated protective fault response and ACTIVE context are not demonstrated by these logs. Nominal Safety and software STANDBY context are demonstrated. Nominal Telemetry acquisition, Energy Meter arithmetic and mixed software integration are demonstrated within the recorded scope.
 - Matching ELF/BIN/MAP, effective sdkconfig, exact local Git HEAD and physical verification records are absent from this archive. Host/build-only evidence remains in Verification Matrix; it is not reconstructed from runtime logs.
-- Dynamic Double Buffer nominal runtime accepted. M04.A nominal acquisition accepted, accuracy open. M04.B nominal acquisition and M04.C nominal scheduling accepted; M04.D nominal and mixed software integration PASS. ADC accuracy under TX remains open (TEL-O01); no more nominal repeat needed. Owner accepted M04 and paused development on 13 December 2026. M05.A/A.1 and M05.B nominal scopes accepted; next M05.C ANALYSIS/PLAN, see PROJECT_STATUS. No additional nominal repetition required. Integrated protective faults, ACTIVE context, ESP-NOW and electrical qualification remain open. Profile A selected; alternate Profile B cancelled. Electrical waveform/chain and logging checks remain pending. Owner deferred target revoke/timeout/quarantine to M05 integrated Safety/Control/Power verification. No new hardware authorization. Latest integrated host regression not reported. Double Buffer selected; revisit single buffer only for actual resource constraints.
+- Dynamic Double Buffer nominal runtime accepted. M04.A nominal acquisition accepted, accuracy open. M04.B nominal acquisition and M04.C nominal scheduling accepted; M04.D nominal and mixed software integration PASS. ADC accuracy under TX remains open (TEL-O01); no more nominal repeat needed. Owner accepted M04 and paused development on 13 December 2026. M05.A/A.1, M05.B and M05.C nominal scopes accepted; next M05.D ANALYSIS/PLAN, see PROJECT_STATUS. No additional nominal repetition required. Integrated protective faults, ACTIVE context, ESP-NOW and electrical qualification remain open. Profile A selected; alternate Profile B cancelled. Electrical waveform/chain and logging checks remain pending. Owner deferred target revoke/timeout/quarantine to M05 integrated Safety/Control/Power verification. No new hardware authorization. Latest integrated host regression not reported. Double Buffer selected; revisit single buffer only for actual resource constraints.
