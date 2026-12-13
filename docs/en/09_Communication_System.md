@@ -46,6 +46,8 @@ HC_Communication is the seventh application task; total stack budget 28672 B. Op
 
 ## 3. Identity and common protocol
 
+[ENP wire contract](../registers/ENP_Wire_Contract.md): approved M08.A.1; remaining data schemas and security qualification pending.
+
 Persistent uint64 Device ID, new uint64 Boot Session ID each boot from reliable randomness; Device Name/Type, hardware revision, firmware/protocol version, MAC and capabilities in Device Info. MAC is transport address, not identity/authorization. Persistent identity and pairing credentials in NVS; user settings RAM-only. Explicit Little Endian serialization, no raw C structs; validate length/type/flags/version/address/session/permissions before action. Incompatible Major blocks control exchange; Minor only backwards-compatible extensions.
 
 | Field | Bytes |

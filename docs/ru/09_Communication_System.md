@@ -46,6 +46,8 @@ HC_Communication — седьмая application task; суммарный stack b
 
 ## 3. Идентификация и общий протокол
 
+[ENP wire contract](../registers/ENP_Wire_Contract.md): M08.A.1 утверждён; форматы данных и квалификация безопасности остаются открытыми.
+
 Device ID uint64 постоянный, Boot Session ID uint64 новый при boot из надёжного источника случайности; Device Name/Type, hardware revision, firmware/protocol version, MAC и capabilities в Device Info. MAC — transport address, не identity/authorization. Persistent identity и pairing credentials в NVS; пользовательские settings RAM-only. Явная Little Endian serialization, без raw C structs, проверка длины/типа/flags/версии/адресов/session/permissions до действия. Major несовместим — не допускать управляющий обмен; Minor — только обратно совместимые расширения.
 
 | Field | Bytes |
