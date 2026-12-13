@@ -78,12 +78,14 @@ Dynamic Double Buffer nominal target Build/runtime accepted (ELF 7deab7fce, 530 
 | M03.E | Profile A selected; electrical waveform/chain qualification pending before functional LED use; no mandatory alternate profile |
 | M04 | Nominal and mixed software integration accepted; ADC accuracy and functional producer/ESP-NOW qualification remain open; separately authorized early Wi-Fi resource/coexistence measurement |
 | M05 | Control, Safety and Power, finite phase deadlines and recovery contract; integrated isolated fault tests including transport revoke/timeout/quarantine |
-| M06 | Existing effects then five additions; system transitions and first/black frame endpoints; qualify resource and visual regressions |
+| M06 | Existing effects then five additions; system transitions and first/black frame endpoints; qualify resource and visual regressions; mandatory per-effect visual-quality review ANM-O03 (chapter 08 §2.1) |
 | M07 | EC11, VC-02, buzzer |
 | M08 | Exact wire contract approval before implementation; ESP-NOW, two command devices/four executor roles, gateway and integration |
-| M09 | Integrated qualification, matched-condition diagnostics and regression |
+| M09 | Integrated qualification, matched-condition diagnostics and regression; mandatory optical/video acceptance LED-O08 (chapter 03 §7.1) |
 
 No powered ACTIVE test until required functional Safety/Telemetry/Control/Render and electrical prerequisites are qualified and the test is separately authorized. Supervised normal powered qualification requires both valid sensor channels. No automatic LED activation, no Safety bypass, no reliance on a lab PSU limit as independent protection.
+
+Owner-approved continuation requirements: retain 30 FPS / static dirty-only / SPI Profile A / Double Buffer. M06 requires per-effect review of time-based animation, subpixel interpolation, gamma correction, spatial blending and frame pacing, with explicit nonconformities and justified N/A. M09 requires multi-device video acceptance of White Light and working animations. V2 Hardware Review records parallel DATA / 60 FPS and measured physical segment/optical presentation timing as future design objectives only. No change to M05 scope, implementation authorization, or electrical prerequisites.
 
 ## Active blockers and references
 

@@ -115,6 +115,12 @@ STANDBY has no TX; static descriptor interval=0 means dirty-only; dynamic follow
 | Total computation | ≤9000 µs/frame |
 | CPU budget at 30 FPS | ≤27% of one core |
 
+### 7.1 Optical output and recording compatibility
+
+Animation generation, frame TX cadence and internal LED PWM are distinct. Dynamic target remains up to 30 FPS; static frames are dirty-only. Repeating identical data does not interpolate motion or increase internal PWM. Profile A: 888 × 24 bits at 800 kbit/s plus 320 µs reset gives 26.96 ms calculated wire time, theoretical 37.09 frames/s without software overhead. Installed LED PWM and actual optical timing are not measured; a data-sheet value is not proof of flicker-free light.
+
+The lamp is a permanent workbench light. Final M09 acceptance requires recorded video of White Light, static RGB and every enabled working animation on different available phone models and available cameras. Cover representative safe brightness levels including low and highest authorized brightness; supported normal 25/30/50/60 FPS and slow motion 120/240 FPS where available. Record device/model, frame rate, shutter/exposure mode and actual exposure where available, brightness, effect/parameter and setup; lock exposure/white balance where possible. Record both lamp and illuminated workpiece. Distinguish intended animation changes, PWM bands/pulsation, temporal aliasing and electrical/data faults. Intended normal recording modes must show no unintended visible bands, pulsation or color glitches. Explicitly record failed/unsupported modes and limitations; no universal camera compatibility or unconditional flicker-free claim. Use photodiode/scope for optical PWM/timing where available and investigate discrepancies; electrical waveform and supply checks remain MCU-O07/PWR-O01. Retain clips/results in qualification evidence. Powered tests require separate authorization and electrical/Safety prerequisites; no protection bypass.
+
 ## 8. Faults and recovery
 
 Deadline misses, stale frames, CPU/budget/stack warnings are diagnostics, not independent trips. Init/alloc failure blocks activation. Animation/Encoder/SPI failure with active load triggers protective shutdown; timeout/wrong descriptor also quarantine. Memory corruption/stack overflow is fatal, panic/Core Dump/reset.
@@ -168,7 +174,7 @@ Render Mailbox and Render Snapshot are separate: Control does not overwrite Rend
 
 ## 11. Open issues and verification
 
-Accept unchanged hardware against V1.0. Verify changed transport/software, not general strip/buffer requalification. Verify the selected SPI waveform and Monitor logging ON/OFF; one factor per comparative experiment. Safety and Current Monitoring remain active under powered load. Satisfy MCU-O01/02 and chapter 02 before full-load testing; fault injection with physically isolated LED power/DATA. Evidence in Verification Matrix (LED-01–LED-07); related MCU-O01/02/03/07 and PWR-O01/02/03 not duplicated. Agree closure before removal from both chapters and Open Issues.
+Accept unchanged hardware against V1.0. Verify changed transport/software, not general strip/buffer requalification. Verify the selected SPI waveform and Monitor logging ON/OFF; one factor per comparative experiment. Safety and Current Monitoring remain active under powered load. Satisfy MCU-O01/02 and chapter 02 before full-load testing; fault injection with physically isolated LED power/DATA. Evidence in Verification Matrix (LED-01–LED-08); related MCU-O01/02/03/07 and PWR-O01/02/03 not duplicated. Agree closure before removal from both chapters and Open Issues.
 
 - [ ] **LED-O01 — Geometry Migration.** 876 address/coordinate pairs equal the pinned V1.0 table; 12 pairs of segment 68 match the reversed reference order; the generator reproduces the V1.5 table; invalid lookup leaves output unchanged. Verify spatial direction during an authorized LED test.
 - [ ] **LED-O02 — Frame Encoding.** Exhaustive 256 LUT and 65536 brightness combinations, R/G swap, byte order, address bounds, reset padding, V1.0 physical-byte equivalence and color regression.
@@ -177,5 +183,7 @@ Accept unchanged hardware against V1.0. Verify changed transport/software, not g
 - [ ] **LED-O05 — Performance.** Measure all enabled dynamic effects under Telemetry and ESP-NOW, 30 FPS target where descriptor requests it, render/encode/IPC targets 6/2/1 ms, jitter, heap/stack, no persistent leaks or protective deadline regression; compare one factor at a time.
 - [ ] **LED-O06 — Fault Handling.** Inject init, encoding, SPI submission/result, wrong descriptor, timeout and progress faults; local TX inhibit, independent retained fault to Safety, protective shutdown, quarantine, reboot without automatic activation.
 - [ ] **LED-O07 — Render Diagnostics.** Verify Render Snapshot single writer distinct from Control mailbox, validity/age, actual completion-based FPS, counters/aggregates, log ON/OFF independence and ESP-NOW publication.
+
+- [ ] **LED-O08 — Optical & Video Compatibility (M09).** Complete and retain mandatory multi-device recording tests in §7.1; no unintended artifacts in intended normal modes; explicit failed/unsupported modes and optical PWM evidence or its absence. Separate approval and Safety/electrical prerequisites required.
 
 **MCU-O07 — linked SPI verification:** measure the selected 3.2 MHz profile before/after HCT125 in safe setup, pulses, Reset, Idle, no gaps, chain integrity and color/flicker regression. Close in chapter 01.

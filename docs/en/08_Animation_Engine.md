@@ -25,6 +25,18 @@ Retain compact deterministic poses (V1.0 limit 64 B), move Rainbow Wave into com
 
 Confirmed presentation retains the exact brightness/settings metadata for the matching completed user TX. Use a deterministic pose or normalized frame copy as appropriate; frozen output applies the captured brightness exactly once. Prepared/in-flight storage cannot overwrite confirmed data. The copy count and ABI budget are reviewed before stateful-effect implementation.
 
+### 2.1 Mandatory visual-quality contract
+
+Every ported and new user effect is reviewed against five requirements before acceptance:
+
+- Time-based animation: derive motion/activity from monotonic elapsed time; stateful effects use bounded time-based steps. Dropped frames do not change intended speed.
+- Subpixel interpolation: distribute continuous moving features between physical LED positions.
+- Gamma correction: evaluate perceptual brightness/color ramps; document correction where needed, preserve normalized GRB and apply global brightness exactly once in the encoder. No unconditional second gamma transform or silent palette change.
+- Spatial blending: smooth moving boundaries/gradients consistently with effect identity and physical geometry.
+- Frame pacing: honor absolute descriptor deadlines, 30 FPS where specified, no catch-up bursts or repeated unchanged static TX.
+
+The review is mandatory for each effect. Static, discrete or deliberately abrupt semantics may make a criterion not applicable; explicitly justify N/A. Record each criterion's PASS/FAIL/N/A or pending evidence in Animation Catalogue Notes with evidence and rationale; report every unmet applicable requirement explicitly. No silent waiver or acceptance claim. Preserve effect identity and resource/Safety contracts. ANM-O03 governs timing/smoothing; visual regression/new effects remain ANM-O02/06.
+
 ## 3. Catalogue and parameters
 
 | ID | Name | Primary parameter | Default | Target availability |
@@ -67,7 +79,7 @@ CCT is nominal RGB model, not measured temperature. Logical GRB in static_white.
 
 Geometry 3552 B Flash, framebuffer 2664 B RAM, DMA 2×10784 B, LUT 1024 B Flash, Render stack 6144 B. Additional effect runtime/cache/pose. Calculated useful pose fields: Rainbow 12 B, Night Sky 32 B, Flame/Waterfall/Chaos/Meteor 16 B, other existing dynamic 8 B; verify target ABI. Matrix 26×2 records with 12 B useful fields = 624 B; Hex Pulse cache 74 segments. No shared runtime allocator without demonstrated need. Inventory static RAM of all enabled effects via MAP and runtime, including inactive effects.
 
-Initial targets: render ≤6 ms, encode ≤2 ms, IPC ≤1 ms, SPI profile B ≈28.04 ms, period ≈33.33 ms. Double DMA permits overlap; do not sum TX and CPU as strictly sequential durations. Targets not proven WCET. Historical Flame max around 12.9 ms V1.0 motivates measurement, not declaring failure. Minimal port and regression first, then measurement and local LUT/geometry/division/inner-loop optimization as needed; repeat behavior checks.
+Initial targets: render ≤6 ms, encode ≤2 ms, IPC ≤1 ms, SPI profile A ≈26.96 ms (calculated; nominal software TX ≈27.00 ms), period ≈33.33 ms. Double DMA permits overlap; do not sum TX and CPU as strictly sequential durations. Targets not proven WCET. Historical Flame max around 12.9 ms V1.0 motivates measurement, not declaring failure. Minimal port and regression first, then measurement and local LUT/geometry/division/inner-loop optimization as needed; repeat behavior checks.
 
 ## 7. Diagnostics
 
@@ -95,7 +107,7 @@ Debug off by default, explicit profile, no Safety/TX/brightness bypass. Headless
 
 - [ ] **ANM-O01 — Registry & Lifecycle.** Unique IDs, init descriptor validation, ranges/grid/defaults/callbacks, active descriptor cache, no-op/activation, no unnecessary restarts.
 - [ ] **ANM-O02 — Visual Regression.** Compare 14 existing effects V1.0/V1.5, matched geometry/parameters/brightness/time, reference frames and visual review; White Light separately ANM-O07.
-- [ ] **ANM-O03 — Timing & Smoothing.** FPS independence, skipped frames/retarget, continuous phase, 300/500 ms, bounded sim catch-up and long uptime.
+- [ ] **ANM-O03 — Timing & Smoothing.** FPS independence, skipped frames/retarget, continuous phase, 300/500 ms, bounded sim catch-up and long uptime. Review all five criteria in §2.1 for every ported/new effect; record evidence, explicit failures and justified N/A in Animation Catalogue Notes.
 - [ ] **ANM-O04 — Frozen Presentation.** Deterministic reconstruction of matching confirmed frame, concurrent prepared/in-flight/confirmed, OFF blend, stateful copy ownership/capacity; CTL-O06.
 - [ ] **ANM-O05 — Performance & Memory.** MAP/ABI/runtime, static RAM/heap/stack/CPU, render/encode/FPS/deadline budgets, no per-frame allocation, bounded stateful work.
 - [ ] **ANM-O06 — New Animations.** Five new effects, descriptors/parameter mapping, visual acceptance and resource qualification; Fire vs Flame, no baseline loss.

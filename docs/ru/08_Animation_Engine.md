@@ -25,6 +25,18 @@ Static: dirty-only при изменении или обязательном end
 
 Подтверждённая presentation хранит точные brightness/settings metadata соответствующего завершённого user TX. Используется deterministic pose или копия normalized frame по необходимости; frozen output применяет сохранённую яркость ровно один раз. Prepared/in-flight storage не перезаписывает confirmed data. Число копий и бюджет ABI рассматриваются до реализации stateful effects.
 
+### 2.1 Обязательные требования к визуальному качеству
+
+Каждый портируемый и новый user effect перед приёмкой проверяется по пяти требованиям:
+
+- Time-based animation: движение/активность по монотонному прошедшему времени; stateful effects используют ограниченные временные шаги. Пропуск кадра не изменяет задуманную скорость.
+- Subpixel interpolation: непрерывно распределять движущиеся элементы между физическими позициями LED.
+- Gamma correction: проверять воспринимаемую яркость/цветовые переходы; документировать коррекцию при необходимости, сохранять normalized GRB и применять глобальную яркость ровно один раз в encoder. Без безусловной повторной gamma-коррекции или скрытого изменения палитры.
+- Spatial blending: сглаживать движущиеся границы/градиенты согласно замыслу эффекта и физической геометрии.
+- Frame pacing: абсолютные дедлайны descriptor, 30 FPS там, где задано, без catch-up bursts и повторного TX неизменённых статических кадров.
+
+Проверка обязательна для каждого эффекта. Статическая, дискретная или намеренно резкая семантика может делать критерий неприменимым; явно обосновывать N/A. В Notes реестра Animation Catalogue фиксировать PASS/FAIL/N/A или отсутствие доказательств по каждому критерию с доказательствами и обоснованием; каждое невыполненное применимое требование указывать прямо. Без молчаливых исключений и ложной приёмки. Сохранять характер эффекта и контракты ресурсов/Safety. ANM-O03 определяет проверку таймингов/сглаживания; визуальная регрессия/новые эффекты остаются ANM-O02/06.
+
 ## 3. Каталог и параметры
 
 | ID | Name | Primary parameter | Default | Target availability |
@@ -67,7 +79,7 @@ CCT — номинальная RGB-модель, не измеренная те�
 
 Geometry 3552 B Flash, framebuffer 2664 B RAM, DMA 2×10784 B, LUT 1024 B Flash, Render stack 6144 B. Дополнительно effect runtime/cache/pose. Расчёт полезных полей pose: Rainbow 12 B, Night Sky 32 B, Flame/Waterfall/Chaos/Meteor 16 B, остальные существующие dynamic 8 B; проверить target ABI. Matrix 26×2 records по 12 B полезных полей = 624 B; Hex Pulse cache 74 segments. Не создавать общий runtime allocator без доказанной необходимости. Инвентаризировать static RAM всех enabled effects по MAP и runtime, включая неактивные.
 
-Initial targets: render ≤6 ms, encode ≤2 ms, IPC ≤1 ms, SPI profile B ≈28.04 ms, period ≈33.33 ms. Double DMA позволяет overlap; не складывать TX и CPU как строго последовательные длительности. Цели не являются доказанным WCET. Исторический Flame max около 12.9 ms V1.0 — причина для измерения, не основание объявить отказ. Сначала минимальный перенос и regression, затем измерения и локальная оптимизация LUT/geometry/division/inner loops при необходимости; повторная проверка поведения.
+Initial targets: render ≤6 ms, encode ≤2 ms, IPC ≤1 ms, SPI profile A ≈26.96 ms (расчёт; nominal software TX ≈27.00 ms), period ≈33.33 ms. Double DMA позволяет overlap; не складывать TX и CPU как строго последовательные длительности. Цели не являются доказанным WCET. Исторический Flame max около 12.9 ms V1.0 — причина для измерения, не основание объявить отказ. Сначала минимальный перенос и regression, затем измерения и локальная оптимизация LUT/geometry/division/inner loops при необходимости; повторная проверка поведения.
 
 ## 7. Диагностика
 
@@ -95,7 +107,7 @@ Debug по умолчанию off, явный профиль, без обход�
 
 - [ ] **ANM-O01 — Registry & Lifecycle.** Уникальные IDs, descriptor validation при init, диапазоны/grid/defaults/callbacks, активный descriptor cache, no-op/activation, отсутствие лишних перезапусков.
 - [ ] **ANM-O02 — Visual Regression.** Сравнить 14 существующих эффектов V1.0/V1.5, идентичные geometry/parameters/brightness/time, эталонные кадры и визуальная проверка; White Light отдельно ANM-O07.
-- [ ] **ANM-O03 — Timing & Smoothing.** Независимость от FPS, пропуски/retarget, непрерывная фаза, 300/500 ms, bounded sim catch-up и длительный uptime.
+- [ ] **ANM-O03 — Timing & Smoothing.** Независимость от FPS, пропуски/retarget, непрерывная фаза, 300/500 ms, bounded sim catch-up и длительный uptime. Проверка всех пяти критериев §2.1 для каждого портируемого/нового эффекта; доказательства, явные несоответствия и обоснованные N/A в Notes реестра Animation Catalogue.
 - [ ] **ANM-O04 — Frozen Presentation.** Детерминированное воспроизведение matching confirmed frame, concurrent prepared/in-flight/confirmed, OFF blend, stateful copy ownership/capacity; CTL-O06.
 - [ ] **ANM-O05 — Performance & Memory.** MAP/ABI/runtime, статическая RAM/heap/stack/CPU, render/encode/FPS/deadline budgets, отсутствие per-frame allocation, bounded stateful work.
 - [ ] **ANM-O06 — New Animations.** Пять новых эффектов, descriptors/parameter mapping, visual acceptance и ресурсная квалификация; Fire vs Flame, без потери baseline.
