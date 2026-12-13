@@ -1,8 +1,8 @@
 # HoneyComb V1.5 — Runtime Test Summary
 
-Repository: `AnyDr/HoneyComb_1.5` · Source checkpoint: `d298654e4e14ea05261dcac6a86bfc398cb8fdcc` · Evidence through M04.C (13 December 2026).
+Repository: `AnyDr/HoneyComb_1.5` · Source checkpoint: `f0baa0f5af1aefeab18f6704a055284433d39ebc` · Evidence through M04.D (13 December 2026).
 
-Scope: compact working summary of the fifteen supplied ESP32 runtime logs. Existing accepted results are retained; this is not a new qualification run. Verification Matrix remains the authoritative project evidence register. Append later tests to the same tables, without repeating accepted tests.
+Scope: compact working summary of the seventeen supplied ESP32 runtime logs. Existing accepted results are retained; this is not a new qualification run. Verification Matrix remains the authoritative project evidence register. Append later tests to the same tables, without repeating accepted tests.
 
 ## 1. Runtime results
 
@@ -23,10 +23,12 @@ Scope: compact working summary of the fifteen supplied ESP32 runtime logs. Exist
 | M04.B powered | `62ba5e777` | 30 | 7 | PASS (acquisition only) | 6/6 temperature, 6/6 current batches, 96/96 samples |
 | M04.C normal | `89e347dc6` | 45 | 10 | PASS (nominal scope) | 9/9 each channel, 144/144 ADC samples; normal modes |
 | M04.C repeat | `c52ec9ee9` | 50 | 11 | PASS (nominal scope) | 10/10 each channel, 160/160 ADC samples; no regression |
+| M04.D normal | `7c601fdcd` | 135 | 28 | PASS (nominal software scope) | 25 ADC/27 temperature batches; energy reference matches |
+| M04.D mixed | `5499e1f84` | 125 | 26 | PASS (mixed software scope) | 1800 TX, 23 ADC/25 temperature batches; ADC accuracy caveat |
 
 ## 2. Resources & stability
 
-Final recorded Monitor sample; heap fields are free/minimum/largest in bytes, CPU values are final interval estimates (not peak active load). DMA heap overlaps internal heap; do not sum them. Stack HWM is historical remaining bytes. All fifteen logs show constant heap fields from 15 s onwards, consecutive Monitor samples, zero missed/publication errors and no logged error-level events or repeated application boot.
+Final recorded Monitor sample; heap fields are free/minimum/largest in bytes, CPU values are final interval estimates (not peak active load). DMA heap overlaps internal heap; do not sum them. Stack HWM is historical remaining bytes. All seventeen logs show constant heap fields from 15 s onwards, consecutive Monitor samples, zero missed/publication errors and no logged error-level events or repeated application boot.
 
 | Test | CPU0/1 (%) | Internal/DMA heap (B) | Stack HWM S/C/T/I/M/R (B) | Monitor collect max (µs) |
 |---|---:|---:|---|---:|
@@ -45,6 +47,8 @@ Final recorded Monitor sample; heap fields are free/minimum/largest in bytes, CP
 | M04.B powered | 4.6/0.1 | 238324/234064/110592 | 2412/3444/1836/2420/1796/4028 | 1500 |
 | M04.C normal | 5.6/0.1 | 237284/233024/110592 | 2404/3452/1492/2428/1804/4020 | 1637 |
 | M04.C repeat | 5.6/0.1 | 237284/233024/110592 | 2404/3452/1492/2428/1804/4020 | 1636 |
+| M04.D normal | 6.7/0.2 | 236580/232300/110592 | 2404/3452/1300/2428/1788/4020 | 1649 |
+| M04.D mixed | 6.7/0.0 | 236564/232304/110592 | 2404/2204/1300/2428/1788/4020 | 1573 |
 
 S/C/T/I/M/R = Safety / Control / Telemetry / Input / Monitor / Render. Headless active Core 1 load: 3.7% and 3.5% in the first two 5 s intervals. Extended M03.C idle crossed 2^32 µs without visible runtime counter artifacts.
 
@@ -69,6 +73,8 @@ Counters from final valid Render Snapshot. P/S/C/R = prepared/submitted/complete
 | M04.B powered | 0/0/0/0 | 0/0 | 2/0/0/0 | 0 | 0/0/0/0 | LOCKED |
 | M04.C normal | 0/0/0/0 | 0/0 | 2/0/0/0 | 0 | 0/0/0/0 | LOCKED |
 | M04.C repeat | 0/0/0/0 | 0/0 | 2/0/0/0 | 0 | 0/0/0/0 | LOCKED |
+| M04.D normal | 0/0/0/0 | 0/0 | 2/0/0/0 | 0 | 0/0/0/0 | LOCKED |
+| M04.D mixed | 1801/1800/1800/1800 | 0/1 | 2/0/0/0 | 1 | 0/0/0/0 | LOCKED |
 
 | Active test | Generate avg/min/max (µs) | Encode avg/min/max (µs) | TX avg/min/max (µs) | Completion interval avg/min/max (µs) | Submission lateness avg/min/max (µs) |
 |---|---:|---:|---:|---:|---:|
@@ -76,12 +82,13 @@ Counters from final valid Render Snapshot. P/S/C/R = prepared/submitted/complete
 | M03.D.3 black ON | 22/22/22 | 954/954/954 | 27018/27018/27018 | N/A | 1222/1222/1222 |
 | M03.D.3 static ON | 102/10/275 | 944/934/953 | 27009/27002/27025 | 999688/999661/999715 | 1150/989/1274 |
 | M03.D.3 dynamic ON | 123/123/148 | 930/929/1012 | 26996/26993/27022 | 33332/31784/33342 | 57/56/1469 |
+| M04.D mixed | 123/123/143 | 943/934/1009 | 26998/26997/27025 | 33332/31810/33375 | 58/56/1466 |
 
 M03.C onward: SPI2 GPIO19, requested 3,200,000 Hz, driver reported 3200 kHz, max transfer 12,276 B, 2 × 10,784 B DMA buffers. Profile A theoretical transfer: 26,960 µs; measured Static Dirty-only mean 27,009 µs (+49 µs, +0.18%). The difference includes software/driver handling. Headless 30 FPS is RAM-only, not completed TX FPS. Dynamic Double Buffer: active CPU0/1 3.3–4.0%/4.1–4.3%, sustained 30.000 completion FPS (first measured interval 30.010), one unsent READY frame discarded at stop, 470 s post-stop idle. Dynamic ON Build image 276573 B, Flash Code 134606 B, Flash Data 62204 B, IRAM 68595 B, DRAM 21896 B, RTC SLOW 56 B. Single-buffer target comparison not required by owner.
 
 ## 4. Evidence index
 
-All nine original SHA256 values recalculated and matched to the supplied SHA256SUMS.txt. The tenth through fifteenth log SHA256 values are calculated from the supplied original text. ELF values above are boot-log prefixes, not independently hashed ELF binaries.
+All nine original SHA256 values recalculated and matched to the supplied SHA256SUMS.txt. The tenth through seventeenth log SHA256 values are calculated from the supplied original text. ELF values above are boot-log prefixes, not independently hashed ELF binaries.
 
 | Test | Source log | SHA256 |
 |---|---|---|
@@ -100,6 +107,8 @@ All nine original SHA256 values recalculated and matched to the supplied SHA256S
 | M04.B powered | `Pasted text(20261212-232216).txt` | `783d7a2ee844ca568b13562fd405149de219b52b8f58dbf63b850641e03e9e7c` |
 | M04.C normal | `Pasted text(20261212-235446).txt` | `325afea5b6fa3b98ad2121d15a4681f14b02f7cc2ad92a9928b760d8bbff40f9` |
 | M04.C repeat | `Pasted text(20261213-000400).txt` | `e27e91b4f155fb2f0fdfd3663cb391a8c6fb12ae850e57452cba46e3f651f56e` |
+| M04.D normal | `Pasted text(20261213-003826).txt` | `89dc8033a4a836c06d6f61335ae95d53bd66dace3aa16dd937c9b227a75549cf` |
+| M04.D mixed | `Pasted text(20261213-004738).txt` | `7221d6fd55aacdb58cb92c52644995cf19d4604ab8e1e456b1b1d637e7a27c9e` |
 
 ## 5. Telemetry
 
@@ -115,9 +124,15 @@ M04.C Build image 314077 B, Flash Code 160534 B, Flash Data 70108 B, IRAM 72267 
 
 M04.C repeat after documentation-only checkpoint: same reported build sizes, new ELF prefix, 50 s/11 reports, 10/10 valid batches per sensor, 160/160 ADC samples. ADC mean 1677–1679 mV, indication 103.887–274.754 mA; temperature Q4 343–344, cycle 1480–1490 ms. Two bounded input read contention events, no sensor/publication errors. Final heap and stack HWM unchanged, Monitor max 1636 us. No new qualification beyond nominal scope, no additional nominal repetition required.
 
+M04.D nominal: ELF 7c601fdcd, 135 s/28 reports, all active diagnostics OFF, reported image 319133 B, Flash Code 164406 B, Flash Data 71292 B, IRAM 72267 B, DRAM 24768 B, RTC SLOW 56 B. ADC 25/25 batches, 400/400 samples, DS18B20 27/27, Q4 348–350. Final DC 106796 uWh, 24 accounted/0 skipped intervals, 131040000 us accounted, coverage 97.1%, all Unclassified, AC N/A, no overflow. Independent exact rational recomputation from logged batch powers and cumulative accounted-time differences matches every integer total (final 106796.09043541833 uWh). Final CPU0/1 6.7/0.2%, heap 236580/232300/110592 B, HWM S/C/T/I/M/R 2404/3452/1300/2428/1788/4020 B, Monitor max 1649 us. Six input-copy contention events, no sensor/publication errors or missed reports; TX LOCKED, 2 FREE, no TX. SHA256 89dc8033a4a836c06d6f61335ae95d53bd66dace3aa16dd937c9b227a75549cf.
+
+M04.D mixed: ELF 5499e1f84, 125 s/26 reports, Dynamic30FPS=1, both sensors enabled, all 11 views enabled. 60 s diagnostic, observed FPS 30.000–30.010, prepared/submitted/completed/returned 1801/1800/1800/1800, missed 0, one unsent READY discarded at stop, max outstanding 1, all slots FREE and TX LOCKED for subsequent 65 s observation. Generate AVG/MIN/MAX 123/123/143 us, encode 943/934/1009, TX 26998/26997/27025, completion interval 33332/31810/33375, lateness 58/56/1466. ADC 23/23 batches, 368/368 samples, DS18B20 25/25 Q4 344–345, cycle 1480–1500 ms. No acquisition/publication errors, Monitor misses or transport faults, two bounded input-copy contention events (after TX stop). Final CPU0/1 6.7/0.0%, active 6.3–6.9/4.3%, heap 236564/232304/110592 B, HWM S/C/T/I/M/R 2404/2204/1300/2428/1788/4020 B, Monitor max 1573 us. Final energy 116309 uWh, 20 accounted/2 skipped intervals, accounted 109179985 us, extrapolated 10920231 us, coverage 87.3%, average 3.835 W, all Unclassified, AC N/A, overflow 0. Rational recomputation from logged powers and cumulative accounted-time differences matches all integer totals (final 116309.97687856833 uWh). SHA256 7221d6fd55aacdb58cb92c52644995cf19d4604ab8e1e456b1b1d637e7a27c9e.
+
+During SPI TX, ADC batches 2/6/10/11 had unusually wide raw voltage ranges: 1606–1691, 1674–1805, 1639–1684, 1673–1767 mV respectively; indicated currents -152413/1043657/18454/701922 uA. Batch 2 correctly excludes both adjacent energy intervals; positive extrapolated batch 10 is flagged, positive spikes within accepted range remain eligible and affect energy. After TX stop batches 12–23 have sample range widths 4–16 mV and mean 1678–1680 mV. Association observed, causality and actual current unverified; no filter/calibration change. TEL-O01 remains open for ADC accuracy/noise under isolated SPI TX and relevant safe reference loads; resolve before powered ACTIVE qualification and reliance on protective current thresholds. No deliberate high-current or powered LED test authorized.
+
 ## 6. Boundaries & continuation
 
 - Logs contain the known BOYA generic Flash driver warning and foundation-only subsystem warnings. No error-level events were observed; warnings remain distinct from test failures.
 - Physical isolation, backup, electrical waveform, optical output, full-load safety and functional Safety/Telemetry are not demonstrated by these logs.
 - Matching ELF/BIN/MAP, effective sdkconfig, exact local Git HEAD and physical verification records are absent from this archive. Host/build-only evidence remains in Verification Matrix; it is not reconstructed from runtime logs.
-- Dynamic Double Buffer nominal runtime accepted. M04.A nominal acquisition accepted, accuracy open. M04.B nominal acquisition and M04.C nominal scheduling accepted; next implementation M04.D Energy Meter. Functional Safety, actual context and mixed load remain open. Profile A selected; alternate Profile B cancelled. Electrical waveform/chain and logging checks remain pending. Owner deferred target revoke/timeout/quarantine to M05 integrated Safety/Control/Power verification. No new hardware authorization. Latest integrated host regression not reported. Double Buffer selected; revisit single buffer only for actual resource constraints.
+- Dynamic Double Buffer nominal runtime accepted. M04.A nominal acquisition accepted, accuracy open. M04.B nominal acquisition and M04.C nominal scheduling accepted; M04.D nominal and mixed software integration PASS. ADC accuracy under TX remains open (TEL-O01); no more nominal repeat needed. Next M05 plan before APPLY. Functional Safety, actual context, ESP-NOW and protective/electrical qualification remain open. Profile A selected; alternate Profile B cancelled. Electrical waveform/chain and logging checks remain pending. Owner deferred target revoke/timeout/quarantine to M05 integrated Safety/Control/Power verification. No new hardware authorization. Latest integrated host regression not reported. Double Buffer selected; revisit single buffer only for actual resource constraints.

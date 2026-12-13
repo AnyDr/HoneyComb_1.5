@@ -194,7 +194,7 @@ Power Context Revision captures transition start and changes, including changes 
 
 ## 10. Open issues and verification
 
-- [ ] **TEL-O01 — Current Sensor Migration.** Compare native V1.0 conversion, eFuse, 16/16 samples, range/saturation/failures, signed rounding and overflow; compare independent reference within empirical range. Protection range 13–15 A: PWR-O04.
+- [ ] **TEL-O01 — Current Sensor Migration.** Compare native V1.0 conversion, eFuse, 16/16 samples, range/saturation/failures, signed rounding and overflow; compare independent reference within empirical range. Protection range 13–15 A: PWR-O04. Verify ADC noise and accuracy under isolated SPI TX against an independent reference before powered ACTIVE qualification; distinguish ADC acceptance from physical measurement accuracy.
 - [ ] **TEL-O02 — Temperature Sensor Migration.** Verify UART2/open drain, baud changes, ROM/CRC/configuration/BUSY/READY, negative/85 °C handling, missing/stuck-low/timeout and recovery; measure cycle duration.
 - [ ] **TEL-O03 — Measurement Scheduling.** Verify independent 10 ms service, normal/fast/retry, 500 ms debounce, coalescing and protective acquisition under Render/SPI DMA/ESP-NOW; measure actual durations/intervals.
 - [ ] **TEL-O04 — Data Quality & Sensor Faults.** Verify flags, latest versus historical records, timestamps/sequence/freshness/overdue, extrapolated/negative/invalid values, independent protection, YELLOW on sensor loss, RED latch retention and manual recovery; no unsafe load test.
