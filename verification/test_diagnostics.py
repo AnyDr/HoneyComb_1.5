@@ -194,13 +194,19 @@ def main():
         configs = [(None, 0, 0), (0, 0, 0)] + [(1 << bit, 0, 0) for bit in range(11)]
         configs += [(0xA1, 0, 0), (0x7FF, 1, 1), (0, 1, 1)]
         for mask, details, profiling in configs:
-            flags = [] if mask is None else [f"-D{name}={(mask >> bit) & 1}"
-                for bit, name in enumerate(GROUP_FLAGS)]
+            selected = 0x7FF if mask is None else mask
+            flags = ["-DHC_SYS_MONITOR_LOG_ENABLED=1"] + [
+                f"-D{name}={(selected >> bit) & 1}" for bit, name in enumerate(GROUP_FLAGS)]
             flags += [f"-DHC_SYS_MONITOR_TASK_DETAILS={details}", f"-DHC_SYS_MONITOR_PROFILING={profiling}"]
             subprocess.run(command + flags, check=True)
             check_output(subprocess.check_output([str(binary)], text=True),
                          0x7FF if mask is None else mask, details, profiling)
-        subprocess.run(command + ["-DHC_SYS_MONITOR_LOG_ENABLED=0"], check=True)
+        # Current tracked event-only profile, with no overrides.
+        subprocess.run(command, check=True)
+        check_output(subprocess.check_output([str(binary)], text=True), 0, 0, 0)
+        # Master off must also suppress explicitly enabled views.
+        subprocess.run(command + ["-DHC_SYS_MONITOR_LOG_ENABLED=0"] +
+                       [f"-D{name}=1" for name in GROUP_FLAGS], check=True)
         check_output(subprocess.check_output([str(binary)], text=True), 0, 0, 0)
         for invalid in [name + "=2" for name in GROUP_FLAGS + MASTER_FLAGS]:
             result = subprocess.run(command + ["-D" + invalid], capture_output=True, text=True)
@@ -212,7 +218,7 @@ def main():
             result = subprocess.run(command + [f"-D{name}={(mask >> i) & 1}" for i, name in enumerate(active)],
                                     capture_output=True, text=True)
             assert result.returncode != 0 and "Select only one active Render diagnostic test" in result.stderr
-        print("PASS: 17 UART configurations, 34 valid/unavailable reports, 34 invalid configurations rejected")
+        print("PASS: 18 UART configurations, 36 valid/unavailable reports, 34 invalid configurations rejected")
 
 
 if __name__ == "__main__":

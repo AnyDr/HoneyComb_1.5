@@ -290,9 +290,6 @@ void hc_task_control_entry(void *parameters)
                 outcome = HC_COMMAND_RESULT_EXECUTED;
             if (outcome != HC_COMMAND_RESULT_ACCEPTED) {
                 (void)hc_commands_record_completion(&transition_command, outcome);
-                if (outcome == HC_COMMAND_RESULT_EXECUTED)
-                    (void)hc_tasks_publish_feedback(transition_on ? HC_FEEDBACK_ACTIVE : HC_FEEDBACK_STANDBY,
-                                                    power.transition_epoch);
                 transition_pending = false;
             }
         }
@@ -329,6 +326,9 @@ void hc_task_control_entry(void *parameters)
                             transition_pending = transition_on = true;
                             transition_command = recovery_command;
                             recovery_pending = false;
+                            /* Cue acknowledges the admitted start, not its final endpoint.
+                             * Use the new epoch after the Safety recovery commit. */
+                            (void)hc_tasks_publish_feedback(HC_FEEDBACK_ACTIVE, power.transition_epoch);
                         }
                     } else outcome = expired ? HC_COMMAND_RESULT_EXPIRED : HC_COMMAND_RESULT_SAFETY_BLOCKED;
                     if (outcome != HC_COMMAND_RESULT_ACCEPTED) {
@@ -476,6 +476,10 @@ void hc_task_control_entry(void *parameters)
                         transition_pending = deferred = true;
                         transition_on = on;
                         transition_command = command;
+                        /* Match V1.0: acknowledge the successful transition start.
+                         * Terminal completion is still deferred; Input owns playback. */
+                        (void)hc_tasks_publish_feedback(on ? HC_FEEDBACK_ACTIVE : HC_FEEDBACK_STANDBY,
+                                                        power.transition_epoch);
                     }
                 } else {
                     hc_settings_t candidate;

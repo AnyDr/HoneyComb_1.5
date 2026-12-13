@@ -45,7 +45,7 @@ static void submit(hc_command_operation_t op, int32_t raw, int64_t event_us)
     if (s_metrics.last_admission == HC_COMMAND_RESULT_ACCEPTED)
         increment(&s_metrics.local_accepted);
     else increment(&s_metrics.local_rejected);
-    /* No execution sound at admission. Control owns actual result feedback. */
+    /* No sound at FIFO admission. Control owns transition-start and result feedback. */
 }
 
 static void set_mode(uint8_t mode, int64_t now, bool audible)
