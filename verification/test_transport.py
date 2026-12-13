@@ -187,10 +187,12 @@ def main():
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
         command = [args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
-        for path in (fixture, main_dir / "config", main_dir / "render", main_dir / "transport", main_dir / "core", main_dir / "telemetry", main_dir / "input"):
+        for path in (fixture, main_dir / "config", main_dir / "render", main_dir / "transport", main_dir / "core", main_dir / "telemetry", main_dir / "input", main_dir, main_dir / "geometry", main_dir / "animations"):
             command.extend(["-I", str(path)])
         sources = [main_dir / "transport/hc_led_transport.c", main_dir / "render/hc_led_render.c",
                    main_dir / "transport/hc_led_encoder.c", main_dir / "render/hc_led_frame.c", main_dir / "render/hc_render_schedule.c",
+                   main_dir / "geometry/led_geometry.c",
+                   *[main_dir / "animations" / name for name in ("animation_registry.c", "animation_engine.c", "static_white.c", "rainbow_wave.c", "system_transition.c")],
                    root / "verification/transport_test.c"]
         for count in (1, 2):
             binary = fixture / f"transport_{count}.exe"

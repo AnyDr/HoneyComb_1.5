@@ -1,4 +1,5 @@
 #include "hc_led_render.h"
+#include "animation_engine.h"
 #include "hc_led_transport.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -85,7 +86,9 @@ void hc_led_render_abort(void)
 
 esp_err_t hc_led_render_prepare(void)
 {
-    esp_err_t err = hc_led_transport_init();
+    esp_err_t err = hc_animation_engine_init();
+    if (err != ESP_OK) return err;
+    err = hc_led_transport_init();
     if (err != ESP_OK) return err;
     err = hc_led_frame_clear(&s_frame);
     if (err != ESP_OK) goto failed;

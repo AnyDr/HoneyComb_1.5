@@ -18,12 +18,17 @@ idf_component_register(
         "render/hc_led_frame.c"
         "transport/hc_led_encoder.c"
         "render/hc_led_render.c"
+        "animations/animation_registry.c"
+        "animations/animation_engine.c"
+        "animations/static_white.c"
+        "animations/rainbow_wave.c"
+        "animations/system_transition.c"
         "render/hc_render_schedule.c"
         "transport/hc_led_transport.c"
         "telemetry/hc_current_sensor.c"
         "telemetry/hc_ds18b20.c"
         "telemetry/hc_temperature_sensor.c"
         "telemetry/hc_energy_meter.c"
-    INCLUDE_DIRS "." "config" "core" "diagnostics" "geometry" "render" "transport" "telemetry" "input"
+    INCLUDE_DIRS "." "config" "core" "diagnostics" "geometry" "render" "transport" "telemetry" "input" "animations"
     PRIV_REQUIRES esp_adc esp_driver_gpio esp_driver_spi esp_driver_uart esp_driver_ledc esp_app_format esp_timer log heap esp_system esp_hw_support
 )

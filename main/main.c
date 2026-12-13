@@ -15,6 +15,7 @@
 #include "safety_config.h"
 #include "control_config.h"
 #include "power_config.h"
+#include "system_transition_config.h"
 #include "input_config.h"
 #include "hc_bootstrap.h"
 #include "sdkconfig.h"
