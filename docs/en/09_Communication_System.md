@@ -22,10 +22,10 @@ flowchart TD
 | Transport | ESP-NOW, 2.4 GHz, STA without AP association |
 | Channel | Fixed common channel; initial 6; qualify region/RF/coexistence |
 | Channel width / power save | 20 MHz / disabled |
-| Packet ceiling | 250 B including application header |
+| Packet ceiling | STANDARD: 250 B (initial implementation); EXTENDED: up to 1470 B (future qualified profile), including application header |
 | ESP-NOW v1 / v2 payload limit | 250 / 1470 B |
 | SDK peer limit | 20 total; encrypted ≤17; default 7 |
-| Application radio peer limit | 6 authorized encrypted unicast peers |
+| Application radio peer limit | Initially 6 authorized encrypted unicast peers; configurable within qualified resources and SDK limits |
 | SDK encrypted peer setting | CONFIG_ESP_WIFI_ESPNOW_MAX_ENCRYPT_NUM; effective value ≥6 |
 | Encryption | CCMP; PMK 16 B; per-pair LMK 16 B |
 | Broadcast | Non-confidential service data only |
@@ -38,7 +38,7 @@ flowchart TD
 
 SDK limits apply per radio interface/peer list, not the entire ecosystem. A broadcast peer, when used, occupies a total-list entry. Encrypted RX requires peers on both sides with matching LMK. No default PMK or unencrypted fallback. Channel 6 provisional; qualify actual country/channel/SDK config and Wi-Fi resource cost. Limits source: ESP-IDF 5.5.1 documentation below.
 
-The six-device radio topology consists of two command devices (Universal Remote and Home Server via its ESP32 Gateway) and four endpoint executors. These are ecosystem roles, not six command sources or a requirement to populate every SDK peer slot. Only the two authorized command devices originate ordinary network control; executor peers exchange authorized state/telemetry/receipt acknowledgements and service traffic, not ordinary control commands. Local EC11/VC-02 remain independent and equal in ordinary arbitration.
+The reference topology has six radio devices: two command devices (Universal Remote and Home Server via its ESP32 Gateway) and four endpoint executors. These counts are planning and resource-qualification baselines, not ecosystem limits; the configured composition may grow or shrink within qualified resources and per-node SDK limits. Only explicitly provisioned command roles with CONTROL permission originate ordinary remote control; executor roles exchange authorized state/telemetry/receipt acknowledgements and service traffic, not ordinary control commands. Local EC11/VC-02 remain independent and equal in ordinary arbitration.
 
 ## 2. Ownership and IPC
 
@@ -62,8 +62,8 @@ Persistent uint64 Device ID, new uint64 Boot Session ID each boot from reliable 
 | Destination Boot Session ID | 8 |
 | Message Sequence | 4 |
 | Total header | 44 |
-| Maximum payload | 206 |
-| Maximum packet | 250 |
+| Maximum payload | 206 STANDARD / 1426 EXTENDED |
+| Maximum packet | 250 STANDARD / 1470 EXTENDED |
 
 | ID | Message Type |
 |---:|---|
@@ -80,7 +80,7 @@ Persistent uint64 Device ID, new uint64 Boot Session ID each boot from reliable 
 | 11 | SUBSCRIPTION |
 | 12 | PROTOCOL_ERROR |
 
-REQUEST/RESPONSE read-only with respect to application state; COMMAND mutates it only via Control. Wire mappings independent of internal enum. Request/response correlation, typed args, result codes and stable Metric IDs; exact payload layouts, magic, flags, version rules, widths, wrap policy and golden vectors fixed before implementation (COM-O03). Connection token/challenge and correlation fields consume payload budget, not free extensions of 206 B.
+REQUEST/RESPONSE read-only with respect to application state; COMMAND mutates it only via Control. Wire mappings independent of internal enum. Request/response correlation, typed args, result codes and stable Metric IDs; exact payload layouts, magic, flags, version rules, widths, wrap policy and golden vectors fixed before implementation (COM-O03). Connection token/challenge and correlation fields consume the negotiated payload budget. One wire protocol supports both transport profiles: initial handshake always fits STANDARD; capability negotiation advertises local TX/RX ceilings, and the sender uses the smaller local TX and destination RX limit, bounded by the qualified transport. No mandatory padding or larger initial queues; catalogues retain chunking. HoneyComb initially implements STANDARD only; EXTENDED requires separate implementation, resource/RF/compatibility qualification and mutual support before use. Ordinary control and Safety messages remain compact.
 
 ## 4. Commands, sessions and security
 
@@ -90,7 +90,7 @@ Challenge-response over encrypted unicast confirms session freshness: fresh rece
 
 Manual recovery is new explicit POWER_ON tied to current destination boot ID and Emergency Generation, from trusted UI with MANUAL_RECOVERY. Automation cannot self-assert manual intent; Home Server separates authenticated interactive path from automation, Gateway retains provenance. Permission bit alone does not prove intent; protocol trusts correct authorized UI behavior, exact binding/expiry/one-time authorization in COM-O04/05 and SAF-O04. Local Safety solely authorizes recovery; network/Gateway never clear latch. Emergency identity: Device ID + Boot Session ID + Generation, revision for updates. No unbounded lamp history; server archives received data, reset before delivery may lose it.
 
-CONTROL and MANUAL_RECOVERY permissions are restricted to the two command devices; no arbitrary additional command identities behind the Gateway. Bind interactive versus automation provenance to authenticated, provisioned identities/roles; automated requests never clear a latch. Exact logical identity budget and wire binding are fixed in COM-O03/04/05 before implementation.
+CONTROL and MANUAL_RECOVERY permissions are restricted to explicitly configured command roles, initially the two reference command devices; no arbitrary additional command identities behind the Gateway. Bind interactive versus automation provenance to authenticated, provisioned identities/roles; automated requests never clear a latch. Exact logical identity budget and wire binding are fixed in COM-O03/04/05 before implementation.
 
 ## 5. Catalogues and data
 
@@ -121,7 +121,7 @@ Connection Status: UNKNOWN grey, ONLINE green, STALE yellow, OFFLINE red; separa
 
 Subscriptions bounded per authorized recipient and session, independently for 11 logical diagnostic groups in chapter 06. Telemetry latest wins, Safety events/receipt ACKs retained in bounded records; prioritize safety/receipt ACK delivery over ordinary diagnostics without evicting accepted commands. Exact logical server identity/subscription limits, fairness, TX/handshake timeouts and rate limiter qualification in COM-O02/05/06/07. No unbounded structures. Local control remains available on link loss.
 
-Aggregate nominal ordinary network command rate is at most 20/s (2 × 10/s). Keep at most 32 receipt records for replay-safe retries; do not retain network execution results or wait for execution completion to reclaim an ACK record. Define deterministic capacity/expiry and unknown-receipt response; retain dedup watermark independently of record eviction. Up to 30 s is not a guaranteed minimum. If no eligible record is available return BUSY; no automatic replay. Bound logical identities and subscriptions before implementation.
+Aggregate nominal ordinary network command rate is initially at most 20/s (2 × 10/s); any change to the authorized command-source count requires requalification of the aggregate limit and fixed receipt/FIFO resources, not a wire protocol redesign. Keep at most 32 receipt records for replay-safe retries; do not retain network execution results or wait for execution completion to reclaim an ACK record. Define deterministic capacity/expiry and unknown-receipt response; retain dedup watermark independently of record eviction. Up to 30 s is not a guaranteed minimum. If no eligible record is available return BUSY; no automatic replay. Bound logical identities and subscriptions before implementation.
 
 ## 7. Gateway and diagnostics
 
@@ -135,7 +135,7 @@ Communication group: transport readiness, channel, authorized/online peers, RSSI
 
 ## 9. Open issues and verification
 
-- [ ] **COM-O01 — ESP-NOW Transport.** Fixed channel/country, 20 MHz, power save, encrypted peers/SDK limits, RF stability and 250 B compatibility.
+- [ ] **COM-O01 — ESP-NOW Transport.** Fixed channel/country, 20 MHz, power save, encrypted peers/SDK limits, RF stability, STANDARD 250 B compatibility and negotiated size bounds; EXTENDED separately qualified before enabling.
 - [ ] **COM-O02 — Communication Task.** Core/priority/stack, optional startup, bounded callbacks/queues/TX ownership, measured RAM/CPU/ADC coexistence and progress under mixed load.
 - [ ] **COM-O03 — Protocol.** Approve exact wire contract before coding: payload layouts/IDs, version/length/flags, framing, integer/sequence bounds and golden vectors; malformed/unsupported packets do not mutate state.
 - [ ] **COM-O04 — Identity & Security.** Provisioning, key storage, unique identity/boot entropy, authenticated ingress, unauthorized/broadcast rejection, trusted manual recovery provenance.

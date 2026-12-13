@@ -119,7 +119,7 @@ Initial qualification limits: Queue TTL 1000 ms from local receipt to execution 
 
 Duplicate identity is original device/session/request ID; same ID with different arguments is protocol error. Duplicate returns the retained receipt ACK, never a new execution or execution result; stale request not executed even after eviction/reboot. Local TTL does not prevent network replay. Bounded history and session/window policy belong to Communication. Pre-trip records complete SAFETY_BLOCKED, interrupted ongoing transition INTERRUPTED; do not reset FIFO without result records. New settings/automatic ON blocked by latch; only new manual command enters recovery. Qualify atomic generation/admission and no stale command execution after recovery. Latest-wins mailbox applies to presentation only, not ordinary operations.
 
-Under sustained FIFO load, Control must actually block for bounded intervals that allow lower-priority tasks to execute; qualify the service budget and emergency latency under mixed RF/input/telemetry load. The two authorized network command devices are the only ordinary remote command sources; four executor peers do not originate ordinary commands (chapter 09).
+Under sustained FIFO load, Control must actually block for bounded intervals that allow lower-priority tasks to execute; qualify the service budget and emergency latency under mixed RF/input/telemetry load. Only explicitly authorized command-role devices originate ordinary remote commands; the initial reference composition is two command devices and four executor endpoints, not a fixed ecosystem size. Executor roles do not originate ordinary commands (chapter 09).
 
 ## 6. Execution, acknowledgement and sound
 

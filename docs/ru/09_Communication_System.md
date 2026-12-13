@@ -22,10 +22,10 @@ flowchart TD
 | Transport | ESP-NOW, 2.4 GHz, STA without AP association |
 | Channel | Fixed common channel; initial 6; qualify region/RF/coexistence |
 | Channel width / power save | 20 MHz / disabled |
-| Packet ceiling | 250 B including application header |
+| Packet ceiling | STANDARD: 250 B (initial implementation); EXTENDED: up to 1470 B (future qualified profile), including application header |
 | ESP-NOW v1 / v2 payload limit | 250 / 1470 B |
 | SDK peer limit | 20 total; encrypted ≤17; default 7 |
-| Application radio peer limit | 6 authorized encrypted unicast peers |
+| Application radio peer limit | Initially 6 authorized encrypted unicast peers; configurable within qualified resources and SDK limits |
 | SDK encrypted peer setting | CONFIG_ESP_WIFI_ESPNOW_MAX_ENCRYPT_NUM; effective value ≥6 |
 | Encryption | CCMP; PMK 16 B; per-pair LMK 16 B |
 | Broadcast | Non-confidential service data only |
@@ -38,7 +38,7 @@ flowchart TD
 
 Лимиты SDK относятся к одному радиоинтерфейсу/peer list, не ко всей экосистеме. Broadcast peer при использовании занимает место общего списка. Для encrypted RX обе стороны добавляют peer с одинаковым LMK. Не использовать default PMK или незашифрованный fallback. Выбор канала 6 предварительный, фактический country/channel/SDK config и Wi-Fi resource cost квалифицируются. Источник лимитов — документация ESP-IDF 5.5.1 ниже.
 
-Радиотопология из шести устройств включает два командных устройства (Universal Remote и Home Server через ESP32 Gateway) и четыре конечных исполнителя. Это роли экосистемы, а не шесть источников команд и не требование заполнить все SDK peer slots. Только два авторизованных командных устройства инициируют обычное сетевое управление; исполнительные peer обмениваются разрешёнными state/telemetry/подтверждениями получения и служебными данными, не обычными командами управления. Локальные EC11/VC-02 независимы и равноправны при обычном арбитраже.
+Референсная радиотопология включает шесть устройств: два командных (Universal Remote и Home Server через ESP32 Gateway) и четыре конечных исполнителя. Числа являются ориентиром для проектирования и квалификации ресурсов, не ограничением экосистемы; конфигурация может увеличиваться или уменьшаться в пределах квалифицированных ресурсов и SDK limits каждого узла. Только явно настроенные командные роли с разрешением CONTROL инициируют обычное сетевое управление; исполнительные peer обмениваются разрешёнными state/telemetry/подтверждениями получения и служебными данными, не обычными командами управления. Локальные EC11/VC-02 независимы и равноправны при обычном арбитраже.
 
 ## 2. Ownership и IPC
 
@@ -62,8 +62,8 @@ Device ID uint64 постоянный, Boot Session ID uint64 новый при 
 | Destination Boot Session ID | 8 |
 | Message Sequence | 4 |
 | Total header | 44 |
-| Maximum payload | 206 |
-| Maximum packet | 250 |
+| Maximum payload | 206 STANDARD / 1426 EXTENDED |
+| Maximum packet | 250 STANDARD / 1470 EXTENDED |
 
 | ID | Message Type |
 |---:|---|
@@ -80,7 +80,7 @@ Device ID uint64 постоянный, Boot Session ID uint64 новый при 
 | 11 | SUBSCRIPTION |
 | 12 | PROTOCOL_ERROR |
 
-REQUEST/RESPONSE read-only относительно прикладного состояния; COMMAND изменяет его только через Control. Wire mappings независимы от внутренних enum. Request/response correlation, typed args, result codes и стабильные Metric IDs; точные payload layouts, magic, flags, version rules, widths, wrap policy и golden vectors фиксируются до реализации (COM-O03). Connection token/challenge и correlation fields входят в payload budget, не бесплатное расширение 206 B.
+REQUEST/RESPONSE read-only относительно прикладного состояния; COMMAND изменяет его только через Control. Wire mappings независимы от внутренних enum. Request/response correlation, typed args, result codes и стабильные Metric IDs; точные payload layouts, magic, flags, version rules, widths, wrap policy и golden vectors фиксируются до реализации (COM-O03). Connection token/challenge и correlation fields входят в согласованный payload budget. Один wire protocol поддерживает оба транспортных профиля: начальный handshake всегда укладывается в STANDARD; capability negotiation сообщает локальные TX/RX limits, отправитель использует меньший локальный TX и RX получателя в пределах квалифицированного транспорта. Без обязательного padding и увеличения начальных очередей; каталоги сохраняют chunking. HoneyComb первоначально реализует только STANDARD; EXTENDED требует отдельной реализации, квалификации ресурсов/RF/совместимости и взаимной поддержки до использования. Обычные команды и Safety messages остаются компактными.
 
 ## 4. Команды, сессии и безопасность
 
@@ -90,7 +90,7 @@ Challenge-response на защищённом unicast подтверждает а
 
 Ручной recovery — новая явная команда POWER_ON с актуальными destination boot ID и Emergency Generation, от доверенного UI с MANUAL_RECOVERY. Automation не может сама заявить ручное действие; Home Server отделяет authenticated interactive path от автоматизации, Gateway сохраняет provenance. Один permission bit не доказывает намерение; протокол доверяет корректности авторизованного UI, точное binding/expiry/one-time authorization — COM-O04/05 и SAF-O04. Локальная Safety единолично авторизует recovery, ни сеть, ни Gateway не снимают latch. Emergency identity: Device ID + Boot Session ID + Generation, revision для обновлений. Неограниченная история не хранится на лампе; server архивирует полученное, reset до передачи может потерять данные.
 
-Разрешения CONTROL и MANUAL_RECOVERY ограничены двумя командными устройствами; произвольные дополнительные командные identities за Gateway не допускаются. Интерактивное или автоматическое происхождение связывается с аутентифицированными provisioned identities/roles; автоматизация не снимает latch. Точный бюджет логических identities и wire binding фиксируются в COM-O03/04/05 до реализации.
+Разрешения CONTROL и MANUAL_RECOVERY ограничены явно настроенными командными ролями, первоначально двумя референсными командными устройствами; произвольные дополнительные командные identities за Gateway не допускаются. Интерактивное или автоматическое происхождение связывается с аутентифицированными provisioned identities/roles; автоматизация не снимает latch. Точный бюджет логических identities и wire binding фиксируются в COM-O03/04/05 до реализации.
 
 ## 5. Каталоги и данные
 
@@ -121,7 +121,7 @@ Connection Status: UNKNOWN grey, ONLINE green, STALE yellow, OFFLINE red; отд
 
 Подписки ограничены по авторизованному получателю и session, независимо по 11 logical diagnostic groups из главы 06. Telemetry latest wins, Safety events/receipt ACK удерживаются в bounded records; приоритет доставки safety/receipt ACK перед обычной диагностикой без вытеснения принятых команд. Точный лимит логических server identities/subscriptions, fairness, timeouts TX/handshake и rate limiter qualification — COM-O02/05/06/07. Не добавлять неограниченные структуры. При потере связи доступен локальный контроль.
 
-Суммарная номинальная скорость обычных сетевых команд не более 20/s (2 × 10/s). Не более 32 receipt records для безопасных повторов; сетевые результаты исполнения не хранятся, освобождение ACK record не зависит от завершения команды. Определяются детерминированная политика ёмкости/истечения и ответ при неизвестном получении; dedup watermark сохраняется независимо от вытеснения. До 30 s — не гарантированный минимум. Если подходящей записи нет, возвращается BUSY; автоматического replay нет. Логические identities и подписки ограничиваются до реализации.
+Суммарная номинальная скорость обычных сетевых команд первоначально не более 20/s (2 × 10/s); изменение количества авторизованных источников требует повторной квалификации общего лимита и фиксированных receipt/FIFO ресурсов, не перепроектирования wire protocol. Не более 32 receipt records для безопасных повторов; сетевые результаты исполнения не хранятся, освобождение ACK record не зависит от завершения команды. Определяются детерминированная политика ёмкости/истечения и ответ при неизвестном получении; dedup watermark сохраняется независимо от вытеснения. До 30 s — не гарантированный минимум. Если подходящей записи нет, возвращается BUSY; автоматического replay нет. Логические identities и подписки ограничиваются до реализации.
 
 ## 7. Gateway и диагностика
 
@@ -135,7 +135,7 @@ Communication group: transport readiness, channel, authorized/online peers, RSSI
 
 ## 9. Открытые вопросы и проверки
 
-- [ ] **COM-O01 — ESP-NOW Transport.** Fixed channel/country, 20 MHz, power save, encrypted peers/SDK limits, RF stability и 250 B compatibility.
+- [ ] **COM-O01 — ESP-NOW Transport.** Fixed channel/country, 20 MHz, power save, encrypted peers/SDK limits, RF stability, STANDARD 250 B compatibility и negotiated size bounds; EXTENDED квалифицируется отдельно до включения.
 - [ ] **COM-O02 — Communication Task.** Core/priority/stack, optional startup, bounded callbacks/queues/TX ownership, measured RAM/CPU/ADC coexistence и progress under mixed load.
 - [ ] **COM-O03 — Protocol.** До кодирования утвердить exact wire contract: payload layouts/IDs, version/length/flags, framing, integer/sequence bounds и golden vectors; malformed/unsupported packets не меняют состояние.
 - [ ] **COM-O04 — Identity & Security.** Provisioning, key storage, unique identity/boot entropy, authenticated ingress, unauthorized/broadcast rejection, trusted manual recovery provenance.
