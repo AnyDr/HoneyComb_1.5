@@ -1,0 +1,300 @@
+Metric ID,Group ID,Name,Type,Unit,Scale numerator,Scale denominator,Owner,Source mapping,Validity gate,Catalogue
+0x0101,1,CPU0 Load,u16,%,1,10,Monitor,cpu[0].load_permille,cpu[0].valid,diagnostic
+0x0102,1,CPU1 Load,u16,%,1,10,Monitor,cpu[1].load_permille,cpu[1].valid,diagnostic
+0x0103,1,Internal Free Heap,u32,B,1,1,Monitor,internal_heap.free_bytes,monitor.valid,diagnostic
+0x0104,1,Internal Minimum Heap,u32,B,1,1,Monitor,internal_heap.minimum_free_bytes,monitor.valid,diagnostic
+0x0105,1,Internal Largest Free Block,u32,B,1,1,Monitor,internal_heap.largest_free_block,monitor.valid,diagnostic
+0x0106,1,DMA Free Heap,u32,B,1,1,Monitor,dma_heap.free_bytes,monitor.valid,diagnostic
+0x0107,1,DMA Minimum Heap,u32,B,1,1,Monitor,dma_heap.minimum_free_bytes,monitor.valid,diagnostic
+0x0108,1,DMA Largest Free Block,u32,B,1,1,Monitor,dma_heap.largest_free_block,monitor.valid,diagnostic
+0x0109,1,Internal Total Heap,u32,B,1,1,Monitor,internal_heap.total_bytes,monitor.valid,diagnostic
+0x010A,1,DMA Total Heap,u32,B,1,1,Monitor,dma_heap.total_bytes,monitor.valid,diagnostic
+0x010B,1,Uptime,u64,us,1,1,Monitor,uptime_us,monitor.valid,diagnostic
+0x010C,1,Reset Reason,i32,,1,1,Monitor,reset_reason,monitor.valid; ESP-IDF code,diagnostic
+0x010D,1,Monitor Samples,u64,,1,1,Monitor,sample_count,monitor.valid,diagnostic
+0x010E,1,Monitor Missed Samples,u64,,1,1,Monitor,missed_samples,monitor.valid,diagnostic
+0x010F,1,Monitor Collection Max,u64,us,1,1,Monitor,max_collection_us,monitor.valid,diagnostic
+0x0120,1,Safety Core,u8,,1,1,Task Registry / Monitor,configured_core,registry/config valid,diagnostic
+0x0121,1,Safety Priority,u32,,1,1,Task Registry / Monitor,priority,runtime_valid,diagnostic
+0x0122,1,Safety Stack Budget,u32,B,1,1,Task Registry / Monitor,stack_bytes,registry/config valid,diagnostic
+0x0123,1,Safety Stack HWM,u32,B,1,1,Task Registry / Monitor,stack_hwm_bytes,Monitor runtime_valid,diagnostic
+0x0124,1,Safety Operational,bool,,1,1,Task Registry / Monitor,operational,registry_valid,diagnostic
+0x0125,1,Safety Subsystem Status,u8,,1,1,Task Registry / Monitor,subsystem_status,registry_valid; wire mapping,diagnostic
+0x0126,1,Safety Progress Max Interval,u32,us,1,1,Task Registry / Monitor,progress.max_interval_us,progress.valid,diagnostic
+0x0127,1,Safety Progress Late Intervals,u32,,1,1,Task Registry / Monitor,progress.late_intervals,progress.valid,diagnostic
+0x0128,1,Control Core,u8,,1,1,Task Registry / Monitor,configured_core,registry/config valid,diagnostic
+0x0129,1,Control Priority,u32,,1,1,Task Registry / Monitor,priority,runtime_valid,diagnostic
+0x012A,1,Control Stack Budget,u32,B,1,1,Task Registry / Monitor,stack_bytes,registry/config valid,diagnostic
+0x012B,1,Control Stack HWM,u32,B,1,1,Task Registry / Monitor,stack_hwm_bytes,Monitor runtime_valid,diagnostic
+0x012C,1,Control Operational,bool,,1,1,Task Registry / Monitor,operational,registry_valid,diagnostic
+0x012D,1,Control Subsystem Status,u8,,1,1,Task Registry / Monitor,subsystem_status,registry_valid; wire mapping,diagnostic
+0x012E,1,Control Progress Max Interval,u32,us,1,1,Task Registry / Monitor,progress.max_interval_us,progress.valid,diagnostic
+0x012F,1,Control Progress Late Intervals,u32,,1,1,Task Registry / Monitor,progress.late_intervals,progress.valid,diagnostic
+0x0130,1,Telemetry Core,u8,,1,1,Task Registry / Monitor,configured_core,registry/config valid,diagnostic
+0x0131,1,Telemetry Priority,u32,,1,1,Task Registry / Monitor,priority,runtime_valid,diagnostic
+0x0132,1,Telemetry Stack Budget,u32,B,1,1,Task Registry / Monitor,stack_bytes,registry/config valid,diagnostic
+0x0133,1,Telemetry Stack HWM,u32,B,1,1,Task Registry / Monitor,stack_hwm_bytes,Monitor runtime_valid,diagnostic
+0x0134,1,Telemetry Operational,bool,,1,1,Task Registry / Monitor,operational,registry_valid,diagnostic
+0x0135,1,Telemetry Subsystem Status,u8,,1,1,Task Registry / Monitor,subsystem_status,registry_valid; wire mapping,diagnostic
+0x0136,1,Telemetry Progress Max Interval,u32,us,1,1,Task Registry / Monitor,progress.max_interval_us,progress.valid,diagnostic
+0x0137,1,Telemetry Progress Late Intervals,u32,,1,1,Task Registry / Monitor,progress.late_intervals,progress.valid,diagnostic
+0x0138,1,Input Core,u8,,1,1,Task Registry / Monitor,configured_core,registry/config valid,diagnostic
+0x0139,1,Input Priority,u32,,1,1,Task Registry / Monitor,priority,runtime_valid,diagnostic
+0x013A,1,Input Stack Budget,u32,B,1,1,Task Registry / Monitor,stack_bytes,registry/config valid,diagnostic
+0x013B,1,Input Stack HWM,u32,B,1,1,Task Registry / Monitor,stack_hwm_bytes,Monitor runtime_valid,diagnostic
+0x013C,1,Input Operational,bool,,1,1,Task Registry / Monitor,operational,registry_valid,diagnostic
+0x013D,1,Input Subsystem Status,u8,,1,1,Task Registry / Monitor,subsystem_status,registry_valid; wire mapping,diagnostic
+0x013E,1,Input Progress Max Interval,u32,us,1,1,Task Registry / Monitor,progress.max_interval_us,progress.valid,diagnostic
+0x013F,1,Input Progress Late Intervals,u32,,1,1,Task Registry / Monitor,progress.late_intervals,progress.valid,diagnostic
+0x0140,1,Monitor Core,u8,,1,1,Task Registry / Monitor,configured_core,registry/config valid,diagnostic
+0x0141,1,Monitor Priority,u32,,1,1,Task Registry / Monitor,priority,runtime_valid,diagnostic
+0x0142,1,Monitor Stack Budget,u32,B,1,1,Task Registry / Monitor,stack_bytes,registry/config valid,diagnostic
+0x0143,1,Monitor Stack HWM,u32,B,1,1,Task Registry / Monitor,stack_hwm_bytes,Monitor runtime_valid,diagnostic
+0x0144,1,Monitor Operational,bool,,1,1,Task Registry / Monitor,operational,registry_valid,diagnostic
+0x0145,1,Monitor Subsystem Status,u8,,1,1,Task Registry / Monitor,subsystem_status,registry_valid; wire mapping,diagnostic
+0x0146,1,Monitor Progress Max Interval,u32,us,1,1,Task Registry / Monitor,progress.max_interval_us,progress.valid,diagnostic
+0x0147,1,Monitor Progress Late Intervals,u32,,1,1,Task Registry / Monitor,progress.late_intervals,progress.valid,diagnostic
+0x0148,1,Render Core,u8,,1,1,Task Registry / Monitor,configured_core,registry/config valid,diagnostic
+0x0149,1,Render Priority,u32,,1,1,Task Registry / Monitor,priority,runtime_valid,diagnostic
+0x014A,1,Render Stack Budget,u32,B,1,1,Task Registry / Monitor,stack_bytes,registry/config valid,diagnostic
+0x014B,1,Render Stack HWM,u32,B,1,1,Task Registry / Monitor,stack_hwm_bytes,Monitor runtime_valid,diagnostic
+0x014C,1,Render Operational,bool,,1,1,Task Registry / Monitor,operational,registry_valid,diagnostic
+0x014D,1,Render Subsystem Status,u8,,1,1,Task Registry / Monitor,subsystem_status,registry_valid; wire mapping,diagnostic
+0x014E,1,Render Progress Max Interval,u32,us,1,1,Task Registry / Monitor,progress.max_interval_us,progress.valid,diagnostic
+0x014F,1,Render Progress Late Intervals,u32,,1,1,Task Registry / Monitor,progress.late_intervals,progress.valid,diagnostic
+0x0150,1,Communication Core,u8,,1,1,Task Registry / Monitor,configured_core,registry/config valid,diagnostic
+0x0151,1,Communication Priority,u32,,1,1,Task Registry / Monitor,priority,runtime_valid,diagnostic
+0x0152,1,Communication Stack Budget,u32,B,1,1,Task Registry / Monitor,stack_bytes,registry/config valid,diagnostic
+0x0153,1,Communication Stack HWM,u32,B,1,1,Task Registry / Monitor,stack_hwm_bytes,Monitor runtime_valid,diagnostic
+0x0154,1,Communication Operational,bool,,1,1,Task Registry / Monitor,operational,registry_valid,diagnostic
+0x0155,1,Communication Subsystem Status,u8,,1,1,Task Registry / Monitor,subsystem_status,registry_valid; wire mapping,diagnostic
+0x0156,1,Communication Progress Max Interval,u32,us,1,1,Task Registry / Monitor,progress.max_interval_us,progress.valid,diagnostic
+0x0157,1,Communication Progress Late Intervals,u32,,1,1,Task Registry / Monitor,progress.late_intervals,progress.valid,diagnostic
+0x0201,2,Control Status,u8,,1,1,Control,control_status,control.valid,diagnostic
+0x0202,2,Control Revision,u32,,1,1,Control,revision,control.valid,diagnostic
+0x0204,2,Power Context Revision,u64,,1,1,Control,measurement_context.power_context_revision,context.valid,diagnostic
+0x0205,2,Power Completion Revision,u64,,1,1,Control,measurement_context.power_completion_revision,context.valid,diagnostic
+0x0206,2,Telemetry Refresh Revision,u64,,1,1,Control,telemetry_refresh_revision,control.valid,diagnostic
+0x0207,2,Desired Settings Pending,bool,,1,1,Control,measurement_context.settings_pending,context.valid,diagnostic
+0x0301,3,FIFO Occupancy,u32,,1,1,Commands,occupancy,stats read OK,diagnostic
+0x0302,3,FIFO High Water,u32,,1,1,Commands,approximate_high_water,stats read OK,diagnostic
+0x0303,3,Commands Accepted,u32,,1,1,Commands,accepted,stats read OK,diagnostic
+0x0304,3,Admission Busy,u32,,1,1,Commands,rejection_busy,stats read OK,diagnostic
+0x0305,3,Infrastructure Rejections,u32,,1,1,Commands,rejected_infrastructure,stats read OK,diagnostic
+0x0306,3,Last Completion Source,u8,,1,1,Commands,last_completion.source,last_completion.valid,diagnostic
+0x0307,3,Last Completion Operation,u16,,1,1,Commands,last_completion.operation,last_completion.valid,diagnostic
+0x0308,3,Last Completion Result,u8,,1,1,Commands,last_completion.result,last_completion.valid,diagnostic
+0x0309,3,Last Completion Request ID,u32,,1,1,Commands,last_completion.identifier,last_completion.valid,diagnostic
+0x0321,3,Completion EXECUTED,u32,,1,1,Commands,completions[EXECUTED],stats read OK,diagnostic
+0x0322,3,Completion BUSY,u32,,1,1,Commands,completions[BUSY],stats read OK,diagnostic
+0x0324,3,Completion SAFETY_BLOCKED,u32,,1,1,Commands,completions[SAFETY_BLOCKED],stats read OK,diagnostic
+0x0325,3,Completion UNSUPPORTED,u32,,1,1,Commands,completions[UNSUPPORTED],stats read OK,diagnostic
+0x0326,3,Completion NO_CHANGE,u32,,1,1,Commands,completions[NO_CHANGE],stats read OK,diagnostic
+0x0327,3,Completion NOT_READY,u32,,1,1,Commands,completions[NOT_READY],stats read OK,diagnostic
+0x0328,3,Completion INVALID_ARGUMENT,u32,,1,1,Commands,completions[INVALID_ARGUMENT],stats read OK,diagnostic
+0x0329,3,Completion INVALID_STATE,u32,,1,1,Commands,completions[INVALID_STATE],stats read OK,diagnostic
+0x032A,3,Completion EXPIRED,u32,,1,1,Commands,completions[EXPIRED],stats read OK,diagnostic
+0x032B,3,Completion FAULT_BLOCKED,u32,,1,1,Commands,completions[FAULT_BLOCKED],stats read OK,diagnostic
+0x032C,3,Completion INTERRUPTED,u32,,1,1,Commands,completions[INTERRUPTED],stats read OK,diagnostic
+0x032D,3,Completion FAILED,u32,,1,1,Commands,completions[FAILED],stats read OK,diagnostic
+0x0342,3,Admission BUSY,u32,,1,1,Commands,admission_rejected[BUSY],stats read OK,diagnostic
+0x0344,3,Admission SAFETY_BLOCKED,u32,,1,1,Commands,admission_rejected[SAFETY_BLOCKED],stats read OK,diagnostic
+0x0345,3,Admission UNSUPPORTED,u32,,1,1,Commands,admission_rejected[UNSUPPORTED],stats read OK,diagnostic
+0x0347,3,Admission NOT_READY,u32,,1,1,Commands,admission_rejected[NOT_READY],stats read OK,diagnostic
+0x0348,3,Admission INVALID_ARGUMENT,u32,,1,1,Commands,admission_rejected[INVALID_ARGUMENT],stats read OK,diagnostic
+0x0349,3,Admission INVALID_STATE,u32,,1,1,Commands,admission_rejected[INVALID_STATE],stats read OK,diagnostic
+0x034A,3,Admission EXPIRED,u32,,1,1,Commands,admission_rejected[EXPIRED],stats read OK,diagnostic
+0x034B,3,Admission FAULT_BLOCKED,u32,,1,1,Commands,admission_rejected[FAULT_BLOCKED],stats read OK,diagnostic
+0x034D,3,Admission FAILED,u32,,1,1,Commands,admission_rejected[FAILED],stats read OK,diagnostic
+0x0401,4,Power Status,u8,,1,1,Control / Emergency,power_status,control.valid,diagnostic
+0x0402,4,Power Phase,u8,,1,1,Control / Emergency,power.phase,control.valid,diagnostic
+0x0403,4,Gate Commanded,u8,,1,1,Control / Emergency,power.gate,control.valid; commanded,diagnostic
+0x0404,4,OE Commanded,u8,,1,1,Control / Emergency,power.oe,control.valid; commanded,diagnostic
+0x0405,4,Start Blockers,u32,,1,1,Control / Emergency,power.start_blockers,control.valid,diagnostic
+0x0406,4,Power Faults,u32,,1,1,Control / Emergency,power.faults,control.valid,diagnostic
+0x0407,4,Phase Start,u64,us,1,1,Control / Emergency,power.phase_started_us,control.valid; timestamp >=0,diagnostic
+0x0408,4,TX Permission,bool,,1,1,Control / Emergency,hc_tx_admission_allowed(),arbiter initialized,diagnostic
+0x0501,5,Desired Animation,u16,,1,1,Control / Render,desired_animation_id,settings_valid,diagnostic
+0x0502,5,Desired Parameter,i32,,1,1,Control / Render,desired_parameter,settings_valid,diagnostic
+0x0503,5,Desired Brightness,u8,raw,1,1,Control / Render,desired_brightness,settings_valid,diagnostic
+0x0504,5,Desired Settings Revision,u64,,1,1,Control / Render,desired_settings_revision,settings_valid,diagnostic
+0x0505,5,Confirmed Animation,u16,,1,1,Control / Render,confirmed_user.metadata.animation_id,confirmed_user.valid; historical outside ACTIVE,diagnostic
+0x0506,5,Confirmed Parameter,i32,,1,1,Control / Render,confirmed_user.metadata.parameter,confirmed_user.valid; historical outside ACTIVE,diagnostic
+0x0507,5,Confirmed Brightness,u8,raw,1,1,Control / Render,confirmed_user.metadata.brightness,confirmed_user.valid; historical outside ACTIVE,diagnostic
+0x0508,5,Confirmed Settings Revision,u64,,1,1,Control / Render,confirmed_user.metadata.settings_revision,confirmed_user.valid,diagnostic
+0x0509,5,Confirmed Frame ID,u64,,1,1,Control / Render,confirmed_user.frame_id,confirmed_user.valid,diagnostic
+0x050A,5,Confirmed Frame Time,u64,us,1,1,Control / Render,confirmed_user.timestamp_us,confirmed_user.valid; timestamp >=0,diagnostic
+0x050B,5,Render Request Revision,u64,,1,1,Control / Render,requested_revision,requested_valid,diagnostic
+0x050C,5,Render Completion Revision,u64,,1,1,Control / Render,completed_revision,completed_valid,diagnostic
+0x0601,6,Actual FPS,u32,FPS,1,1000,Render,delta completed / elapsed (milli),two valid same active job samples; Monitor independent,diagnostic
+0x0602,6,Target FPS,u32,FPS,1,1000,Render,1000000000 / period_us,period_us >0 and scheduling_active,diagnostic
+0x0603,6,Render Average Time,u64,us,1,1,Render,render_time.sum_us / count,count >0,diagnostic
+0x0604,6,Render Maximum Time,u64,us,1,1,Render,render_time.max_us,count >0,diagnostic
+0x0605,6,Encoding Average Time,u64,us,1,1,Render,encode_time.sum_us / count,count >0,diagnostic
+0x0606,6,Encoding Maximum Time,u64,us,1,1,Render,encode_time.max_us,count >0,diagnostic
+0x0607,6,DMA TX Average Time,u64,us,1,1,Render,tx_time.sum_us / count,count >0; software submit-to-return,diagnostic
+0x0608,6,DMA TX Maximum Time,u64,us,1,1,Render,tx_time.max_us,count >0; software submit-to-return,diagnostic
+0x0609,6,Completed Frames,u64,,1,1,Render,completed,render.valid,diagnostic
+0x060A,6,Missed Frames,u64,,1,1,Render,missed,render.valid,diagnostic
+0x060B,6,Dropped Frames,u64,,1,1,Render,dropped,render.valid,diagnostic
+0x060C,6,Encode Errors,u64,,1,1,Render,encode_errors,render.valid,diagnostic
+0x060D,6,TX Errors,u64,,1,1,Render,tx_errors,render.valid,diagnostic
+0x060E,6,TX Timeouts,u64,,1,1,Render,timeouts,render.valid,diagnostic
+0x060F,6,DMA Quarantine Count,u8,,1,1,Render,quarantine_count,render.valid,diagnostic
+0x0610,6,Fire Simulation Steps,u64,,1,1,Render,fire_steps,fire_stats_valid,diagnostic
+0x0611,6,Fire Dropped Steps,u64,,1,1,Render,fire_dropped_steps,fire_stats_valid,diagnostic
+0x0612,6,Fire Catch-up Limit Hits,u64,,1,1,Render,fire_catchup_hits,fire_stats_valid,diagnostic
+0x0613,6,Prepared Frames,u64,,1,1,Render,prepared,render.valid,diagnostic
+0x0614,6,Submitted Frames,u64,,1,1,Render,submitted,render.valid,diagnostic
+0x0615,6,Returned Frames,u64,,1,1,Render,returned,render.valid,diagnostic
+0x0616,6,DMA Free Buffers,u8,,1,1,Render,free_count,render.valid,diagnostic
+0x0617,6,DMA Ready Buffers,u8,,1,1,Render,ready_count,render.valid,diagnostic
+0x0618,6,DMA Outstanding Buffers,u8,,1,1,Render,outstanding_count,render.valid,diagnostic
+0x0619,6,DMA Storage,u32,B,1,1,Render,dma_storage_bytes,render.valid,diagnostic
+0x061A,6,Frozen Frame Storage,u32,B,1,1,Render,frozen_frame_bytes,fire_stats_valid,diagnostic
+0x061B,6,Render Fault Count,u32,,1,1,Render,fault_count,render.valid,diagnostic
+0x061C,6,SPI Requested Clock,u32,Hz,1,1,Render,requested_hz,render.valid; configured,diagnostic
+0x061D,6,SPI Driver Clock,u32,kHz,1,1,Render,driver_khz,transport READY,diagnostic
+0x061E,6,Frame Interval Average,u64,us,1,1,Render,frame_interval.sum_us / count,count>0; includes idle,diagnostic
+0x061F,6,Submission Lateness Max,u64,us,1,1,Render,jitter.max_us,count>0,diagnostic
+0x0620,6,Render Minimum Time,u64,us,1,1,Render,render_time.min_us,count>0,diagnostic
+0x0621,6,Encoding Minimum Time,u64,us,1,1,Render,encode_time.min_us,count>0,diagnostic
+0x0622,6,DMA TX Minimum Time,u64,us,1,1,Render,tx_time.min_us,count>0,diagnostic
+0x0701,7,Current,i64,uA,1,1,Telemetry,current.latest_attempt.current_ua,latest valid; preserve flags,telemetry
+0x0702,7,DC Power,i64,uW,1,1,Telemetry,current.latest_attempt.power_uw,latest valid; calculated nominal voltage,telemetry
+0x0703,7,Temperature,i16,degC,1,16,Telemetry,temperature.latest_attempt.temperature_q4,latest valid,telemetry
+0x0704,7,Session DC Energy,u64,uWh,1,1,Telemetry,energy.session.uwh,initialized; not overflow,telemetry
+0x0705,7,Active Energy,u64,uWh,1,1,Telemetry,energy.active.uwh,initialized; not overflow,telemetry
+0x0706,7,Standby Energy,u64,uWh,1,1,Telemetry,energy.standby.uwh,initialized; not overflow,telemetry
+0x0707,7,Unclassified Energy,u64,uWh,1,1,Telemetry,energy.unclassified.uwh,initialized; not overflow,telemetry
+0x0708,7,Estimated PSU Loss Energy,u64,uWh,1,1,Telemetry,energy.psu_loss.uwh,qualified model; not overflow,telemetry
+0x0709,7,Estimated AC Energy,u64,uWh,1,1,Telemetry,energy.ac.uwh,qualified model; not overflow,telemetry
+0x070A,7,Peak Current,u64,uA,1,1,Telemetry,energy.peak_current_ua,peak_valid,telemetry
+0x070B,7,Peak DC Power,u64,uW,1,1,Telemetry,energy.peak_power_uw,peak_valid; calculated,telemetry
+0x070C,7,Estimated PSU Loss Power,u64,uW,1,1,Telemetry,energy.psu_loss_uw,psu_model_qualified && ac_power_valid,telemetry
+0x070D,7,Estimated AC Power,u64,uW,1,1,Telemetry,energy.ac_power_uw,psu_model_qualified && ac_power_valid,telemetry
+0x070E,7,Energy Accounted Time,u64,us,1,1,Telemetry,energy.accounted_us,initialized,telemetry
+0x070F,7,Energy Extrapolated Time,u64,us,1,1,Telemetry,energy.extrapolated_us,initialized,telemetry
+0x0710,7,AC Accounted Time,u64,us,1,1,Telemetry,energy.ac_accounted_us,qualified model,telemetry
+0x0711,7,Energy Intervals Accounted,u64,,1,1,Telemetry,energy.intervals_accounted,initialized,telemetry
+0x0712,7,Energy Intervals Skipped,u64,,1,1,Telemetry,energy.intervals_skipped,initialized,telemetry
+0x0720,7,ADC Raw,i32,raw,1,1,Telemetry,current.latest_attempt.latest_raw,raw_valid,diagnostic
+0x0721,7,ADC Latest Voltage,i32,mV,1,1,Telemetry,current.latest_attempt.latest_mv,voltage_valid,diagnostic
+0x0722,7,ADC Mean Voltage,i32,mV,1,1,Telemetry,current.latest_attempt.mean_mv,statistics_valid,diagnostic
+0x0723,7,ADC Valid Samples,u16,,1,1,Telemetry,current.latest_attempt.valid_samples,available,diagnostic
+0x0724,7,ADC Failed Samples,u16,,1,1,Telemetry,current.latest_attempt.failed_samples,available,diagnostic
+0x0725,7,ADC Last Error,i32,,1,1,Telemetry,current.latest_attempt.error,available,diagnostic
+0x0726,7,Temperature Last Error,i32,,1,1,Telemetry,temperature.latest_attempt.error,available,diagnostic
+0x0727,7,Temperature Sensor Status,u8,,1,1,Telemetry,temperature.latest_attempt.sensor_status,available,diagnostic
+0x0728,7,Current Sensor Health,u8,,1,1,Telemetry,current.quality.health,snapshot valid; recompute age,diagnostic
+0x0729,7,Temperature Sensor Health,u8,,1,1,Telemetry,temperature.quality.health,snapshot valid; recompute age,diagnostic
+0x072A,7,Current Acquisition Mode,u8,,1,1,Telemetry,current.mode,snapshot valid,diagnostic
+0x072B,7,Temperature Acquisition Mode,u8,,1,1,Telemetry,temperature.mode,snapshot valid,diagnostic
+0x072C,7,Current Coalesced Requests,u32,,1,1,Telemetry,current.coalesced_requests,snapshot valid,diagnostic
+0x072D,7,DC Energy Overflow,bool,,1,1,Telemetry,energy.dc_overflow,energy.initialized,diagnostic
+0x072E,7,AC Energy Overflow,bool,,1,1,Telemetry,energy.ac_overflow,energy.initialized,diagnostic
+0x0731,7,Current Last Success,i64,uA,1,1,Telemetry,current.last_success.current_ua,last_success.valid; HISTORICAL,diagnostic
+0x0732,7,Temperature Last Success,i16,degC,1,16,Telemetry,temperature.last_success.temperature_q4,last_success.valid; HISTORICAL,diagnostic
+0x0801,8,Emergency Latched,bool,,1,1,Safety / Emergency,hc_emergency_get.latched,arbiter valid,diagnostic
+0x0802,8,Emergency Generation,u32,,1,1,Safety / Emergency,hc_emergency_get.generation,arbiter valid,diagnostic
+0x0803,8,Primary Cause,u8,,1,1,Safety / Emergency,hc_emergency_get.reason,arbiter valid,diagnostic
+0x0804,8,Cause Flags,u32,,1,1,Safety / Emergency,hc_emergency_get.cause_flags,arbiter valid,diagnostic
+0x0805,8,Recovery Blockers,u32,,1,1,Safety / Emergency,recovery_blockers,coherent safety snapshot,diagnostic
+0x0806,8,Recovery Eligible,bool,,1,1,Safety / Emergency,recovery_eligible,coherent safety snapshot,diagnostic
+0x0807,8,Recovery Status,u8,,1,1,Safety / Emergency,hc_recovery_get.status,record valid,diagnostic
+0x0808,8,Current Protection,u8,,1,1,Safety / Emergency,current.condition,safety snapshot valid,diagnostic
+0x0809,8,Temperature Protection,u8,,1,1,Safety / Emergency,temperature.condition,safety snapshot valid,diagnostic
+0x080A,8,Recovery Requests,u32,,1,1,Safety / Emergency,recovery_requests,safety snapshot valid,diagnostic
+0x080B,8,Recovery Denied,u32,,1,1,Safety / Emergency,recovery_denied,safety snapshot valid,diagnostic
+0x080C,8,Recovery Provisional,u32,,1,1,Safety / Emergency,recovery_provisional,safety snapshot valid,diagnostic
+0x080D,8,Recovery Cancelled,u32,,1,1,Safety / Emergency,recovery_cancelled,safety snapshot valid,diagnostic
+0x080E,8,Recovery Committed,u32,,1,1,Safety / Emergency,recovery_committed,safety snapshot valid,diagnostic
+0x080F,8,Recovery Consumed,u32,,1,1,Safety / Emergency,recovery_consumed,safety snapshot valid,diagnostic
+0x0810,8,Safety Service Max Interval,u64,us,1,1,Safety / Emergency,max_service_interval_us,safety snapshot valid,diagnostic
+0x0811,8,Safety Progress Faults,u32,,1,1,Safety / Emergency,progress_faults,safety snapshot valid,diagnostic
+0x0901,9,Encoder Available,bool,,1,1,Input,encoder_available,input.valid; interface only,diagnostic
+0x0902,9,Voice Available,bool,,1,1,Input,voice_available,input.valid; interface only,diagnostic
+0x0903,9,Buzzer Available,bool,,1,1,Input,buzzer_available,input.valid; interface only,diagnostic
+0x0904,9,Encoder Mode,u8,,1,1,Input,mode,input.valid,diagnostic
+0x0905,9,Encoder Steps,u32,,1,1,Input,steps,input.valid,diagnostic
+0x0906,9,Encoder Invalid Transitions,u32,,1,1,Input,invalid_transitions,input.valid,diagnostic
+0x0907,9,Encoder Dropped Events,u32,,1,1,Input,dropped_events,input.valid,diagnostic
+0x0908,9,Button Events,u32,,1,1,Input,button_events,input.valid,diagnostic
+0x0909,9,Voice Valid Frames,u32,,1,1,Input,voice_valid,input.valid,diagnostic
+0x090A,9,Voice Invalid Frames,u32,,1,1,Input,voice_invalid,input.valid,diagnostic
+0x090B,9,Voice Unknown Frames,u32,,1,1,Input,voice_unknown,input.valid,diagnostic
+0x090C,9,Voice Errors,u32,,1,1,Input,voice_errors,input.valid,diagnostic
+0x090D,9,Voice Flushes,u32,,1,1,Input,voice_flushes,input.valid,diagnostic
+0x090E,9,Audio Dropped,u32,,1,1,Input,feedback_dropped,input.valid,diagnostic
+0x090F,9,Alarm Active,bool,,1,1,Input,alarm_active,input.valid,diagnostic
+0x0910,9,Encoder Error,i32,,1,1,Input,encoder_error,input.valid,diagnostic
+0x0911,9,Voice Error,i32,,1,1,Input,voice_error,input.valid,diagnostic
+0x0912,9,Buzzer Error,i32,,1,1,Input,buzzer_error,input.valid,diagnostic
+0x0A01,10,Radio Ready,bool,,1,1,Communication (planned),ready,communication initialized,diagnostic
+0x0A02,10,Radio Channel,u8,,1,1,Communication (planned),channel,radio ready,diagnostic
+0x0A03,10,Authorized Peers,u8,,1,1,Communication (planned),authorized_count,communication initialized,diagnostic
+0x0A04,10,Online Peers,u8,,1,1,Communication (planned),online_count,communication initialized,diagnostic
+0x0A05,10,RX Packets,u64,,1,1,Communication (planned),rx_packets,communication initialized,diagnostic
+0x0A06,10,TX Packets,u64,,1,1,Communication (planned),tx_packets,communication initialized,diagnostic
+0x0A07,10,TX Failures,u64,,1,1,Communication (planned),tx_failures,communication initialized,diagnostic
+0x0A08,10,RX Queue Drops,u64,,1,1,Communication (planned),rx_queue_drops,communication initialized,diagnostic
+0x0A09,10,TX Queue Drops,u64,,1,1,Communication (planned),tx_queue_drops,communication initialized,diagnostic
+0x0A0A,10,Invalid Packets,u64,,1,1,Communication (planned),invalid_packets,communication initialized,diagnostic
+0x0A0B,10,Unauthorized Packets,u64,,1,1,Communication (planned),unauthorized_packets,communication initialized,diagnostic
+0x0A0C,10,Authentication Failures,u64,,1,1,Communication (planned),auth_failures,communication initialized,diagnostic
+0x0A0D,10,Replay Packets,u64,,1,1,Communication (planned),replay_packets,communication initialized,diagnostic
+0x0A0E,10,Duplicate Requests,u64,,1,1,Communication (planned),duplicate_requests,communication initialized,diagnostic
+0x0A0F,10,Receipt Retransmissions,u64,,1,1,Communication (planned),receipt_retransmissions,communication initialized,diagnostic
+0x0A10,10,Receipt Records Used,u8,,1,1,Communication (planned),receipt_used,communication initialized,diagnostic
+0x0A11,10,RX Queue Occupancy,u8,,1,1,Communication (planned),rx_queue_occupancy,communication initialized,diagnostic
+0x0A12,10,TX Queue Occupancy,u8,,1,1,Communication (planned),tx_queue_occupancy,communication initialized,diagnostic
+0x0A13,10,Radio Init Heap Delta,i32,B,1,1,Communication (planned),init_heap_delta,matched before/after; not exclusive cost,diagnostic
+0x0A14,10,Communication Max Service,u64,us,1,1,Communication (planned),max_service_us,communication initialized,diagnostic
+0x0A40,10,Peer 1 Device ID,u64,,1,1,Communication (planned),peer.device_id,provisioned slot,diagnostic
+0x0A41,10,Peer 1 RSSI,i8,dBm,1,1,Communication (planned),peer.rssi,authenticated RX metadata; timestamp of RX,diagnostic
+0x0A42,10,Peer 1 Availability,u8,,1,1,Communication (planned),peer.availability,provisioned slot,diagnostic
+0x0A43,10,Peer 1 RTT Count,u64,,1,1,Communication (planned),peer.rtt.count,provisioned slot,diagnostic
+0x0A44,10,Peer 1 RTT Average,u64,us,1,1,Communication (planned),peer.rtt.sum_us / count,count>0,diagnostic
+0x0A45,10,Peer 1 RTT Maximum,u64,us,1,1,Communication (planned),peer.rtt.max_us,count>0,diagnostic
+0x0A46,10,Peer 1 RTT Minimum,u64,us,1,1,Communication (planned),peer.rtt.min_us,count>0,diagnostic
+0x0A47,10,Peer 2 Device ID,u64,,1,1,Communication (planned),peer.device_id,provisioned slot,diagnostic
+0x0A48,10,Peer 2 RSSI,i8,dBm,1,1,Communication (planned),peer.rssi,authenticated RX metadata; timestamp of RX,diagnostic
+0x0A49,10,Peer 2 Availability,u8,,1,1,Communication (planned),peer.availability,provisioned slot,diagnostic
+0x0A4A,10,Peer 2 RTT Count,u64,,1,1,Communication (planned),peer.rtt.count,provisioned slot,diagnostic
+0x0A4B,10,Peer 2 RTT Average,u64,us,1,1,Communication (planned),peer.rtt.sum_us / count,count>0,diagnostic
+0x0A4C,10,Peer 2 RTT Maximum,u64,us,1,1,Communication (planned),peer.rtt.max_us,count>0,diagnostic
+0x0A4D,10,Peer 2 RTT Minimum,u64,us,1,1,Communication (planned),peer.rtt.min_us,count>0,diagnostic
+0x0A4E,10,Peer 3 Device ID,u64,,1,1,Communication (planned),peer.device_id,provisioned slot,diagnostic
+0x0A4F,10,Peer 3 RSSI,i8,dBm,1,1,Communication (planned),peer.rssi,authenticated RX metadata; timestamp of RX,diagnostic
+0x0A50,10,Peer 3 Availability,u8,,1,1,Communication (planned),peer.availability,provisioned slot,diagnostic
+0x0A51,10,Peer 3 RTT Count,u64,,1,1,Communication (planned),peer.rtt.count,provisioned slot,diagnostic
+0x0A52,10,Peer 3 RTT Average,u64,us,1,1,Communication (planned),peer.rtt.sum_us / count,count>0,diagnostic
+0x0A53,10,Peer 3 RTT Maximum,u64,us,1,1,Communication (planned),peer.rtt.max_us,count>0,diagnostic
+0x0A54,10,Peer 3 RTT Minimum,u64,us,1,1,Communication (planned),peer.rtt.min_us,count>0,diagnostic
+0x0A55,10,Peer 4 Device ID,u64,,1,1,Communication (planned),peer.device_id,provisioned slot,diagnostic
+0x0A56,10,Peer 4 RSSI,i8,dBm,1,1,Communication (planned),peer.rssi,authenticated RX metadata; timestamp of RX,diagnostic
+0x0A57,10,Peer 4 Availability,u8,,1,1,Communication (planned),peer.availability,provisioned slot,diagnostic
+0x0A58,10,Peer 4 RTT Count,u64,,1,1,Communication (planned),peer.rtt.count,provisioned slot,diagnostic
+0x0A59,10,Peer 4 RTT Average,u64,us,1,1,Communication (planned),peer.rtt.sum_us / count,count>0,diagnostic
+0x0A5A,10,Peer 4 RTT Maximum,u64,us,1,1,Communication (planned),peer.rtt.max_us,count>0,diagnostic
+0x0A5B,10,Peer 4 RTT Minimum,u64,us,1,1,Communication (planned),peer.rtt.min_us,count>0,diagnostic
+0x0A5C,10,Peer 5 Device ID,u64,,1,1,Communication (planned),peer.device_id,provisioned slot,diagnostic
+0x0A5D,10,Peer 5 RSSI,i8,dBm,1,1,Communication (planned),peer.rssi,authenticated RX metadata; timestamp of RX,diagnostic
+0x0A5E,10,Peer 5 Availability,u8,,1,1,Communication (planned),peer.availability,provisioned slot,diagnostic
+0x0A5F,10,Peer 5 RTT Count,u64,,1,1,Communication (planned),peer.rtt.count,provisioned slot,diagnostic
+0x0A60,10,Peer 5 RTT Average,u64,us,1,1,Communication (planned),peer.rtt.sum_us / count,count>0,diagnostic
+0x0A61,10,Peer 5 RTT Maximum,u64,us,1,1,Communication (planned),peer.rtt.max_us,count>0,diagnostic
+0x0A62,10,Peer 5 RTT Minimum,u64,us,1,1,Communication (planned),peer.rtt.min_us,count>0,diagnostic
+0x0A63,10,Peer 6 Device ID,u64,,1,1,Communication (planned),peer.device_id,provisioned slot,diagnostic
+0x0A64,10,Peer 6 RSSI,i8,dBm,1,1,Communication (planned),peer.rssi,authenticated RX metadata; timestamp of RX,diagnostic
+0x0A65,10,Peer 6 Availability,u8,,1,1,Communication (planned),peer.availability,provisioned slot,diagnostic
+0x0A66,10,Peer 6 RTT Count,u64,,1,1,Communication (planned),peer.rtt.count,provisioned slot,diagnostic
+0x0A67,10,Peer 6 RTT Average,u64,us,1,1,Communication (planned),peer.rtt.sum_us / count,count>0,diagnostic
+0x0A68,10,Peer 6 RTT Maximum,u64,us,1,1,Communication (planned),peer.rtt.max_us,count>0,diagnostic
+0x0A69,10,Peer 6 RTT Minimum,u64,us,1,1,Communication (planned),peer.rtt.min_us,count>0,diagnostic
+0x0B01,11,Control Publication Errors,u32,,1,1,Owners,control.publication_errors,control.valid,diagnostic
+0x0B02,11,Telemetry Publication Errors,u32,,1,1,Owners,telemetry.publication_errors,telemetry valid,diagnostic
+0x0B03,11,Safety Publication Errors,u32,,1,1,Owners,safety.publication_errors,safety snapshot valid,diagnostic
+0x0B04,11,Safety Input Read Errors,u32,,1,1,Owners,safety.input_read_errors,safety snapshot valid,diagnostic
+0x0B05,11,Telemetry Input Read Errors,u32,,1,1,Owners,telemetry.input_read_errors,telemetry valid,diagnostic
+0x0B06,11,Monitor Publication Errors,u64,,1,1,Owners,monitor.publication_errors,monitor.valid,diagnostic
