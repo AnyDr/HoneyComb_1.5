@@ -167,13 +167,21 @@ static void collect_subsystems(hc_monitor_metrics_t *m)
         m->commands_rejected = cmd.rejected_infrastructure;
         m->completed_unsupported = cmd.completed_unsupported;
         m->completed_safety_blocked = cmd.completed_safety_blocked;
+        for (unsigned i = 0; i < HC_COMMAND_RESULT_COUNT; ++i)
+            m->command_results[i] = cmd.completions[i];
+        m->admission_not_ready = cmd.admission_rejected[HC_COMMAND_RESULT_NOT_READY];
+        m->admission_invalid = cmd.admission_rejected[HC_COMMAND_RESULT_INVALID_ARGUMENT];
+        m->admission_safety_blocked = cmd.admission_rejected[HC_COMMAND_RESULT_SAFETY_BLOCKED];
+        m->command_last_valid = cmd.last_completion.valid;
+        m->command_last_operation = cmd.last_completion.operation;
+        m->command_last_result = cmd.last_completion.result;
+        m->command_last_identifier = cmd.last_completion.identifier;
     }
-    hc_control_state_t control;
-    m->control_valid = hc_snapshots_get_control(&control) && control.valid;
+    m->control_valid = hc_snapshots_get_control(&m->control) && m->control.valid;
     if (m->control_valid) {
-        m->standby = control.standby;
-        m->control_status = control.control_status;
-        m->power_status = control.power_status;
+        m->standby = m->control.standby;
+        m->control_status = m->control.control_status;
+        m->power_status = m->control.power_status;
     }
     hc_render_state_t render;
     m->render_valid = hc_snapshots_get_render(&render) && render.valid;
@@ -568,6 +576,23 @@ static void report_commands(const hc_monitor_metrics_t *m)
                  m->queue_occupancy, (unsigned)HC_COMMAND_FIFO_LENGTH, m->queue_high_water,
                  m->commands_accepted, m->commands_busy, m->commands_rejected,
                  m->completed_unsupported, m->completed_safety_blocked);
+        ESP_LOGI(TAG, "CMD Admission NotReady=%" PRIu32 " InvalidArgument=%" PRIu32
+                 " SafetyBlocked=%" PRIu32, m->admission_not_ready, m->admission_invalid,
+                 m->admission_safety_blocked);
+        const uint32_t *r = m->command_results;
+        ESP_LOGI(TAG, "CMD Results Executed=%" PRIu32 " NoChange=%" PRIu32
+                 " NotReady=%" PRIu32 " InvalidArgument=%" PRIu32 " InvalidState=%" PRIu32
+                 " Expired=%" PRIu32 " Busy=%" PRIu32 " FaultBlocked=%" PRIu32
+                 " Interrupted=%" PRIu32 " Failed=%" PRIu32,
+                 r[HC_COMMAND_RESULT_EXECUTED], r[HC_COMMAND_RESULT_NO_CHANGE],
+                 r[HC_COMMAND_RESULT_NOT_READY], r[HC_COMMAND_RESULT_INVALID_ARGUMENT],
+                 r[HC_COMMAND_RESULT_INVALID_STATE], r[HC_COMMAND_RESULT_EXPIRED],
+                 r[HC_COMMAND_RESULT_BUSY], r[HC_COMMAND_RESULT_FAULT_BLOCKED],
+                 r[HC_COMMAND_RESULT_INTERRUPTED], r[HC_COMMAND_RESULT_FAILED]);
+        if (m->command_last_valid)
+            ESP_LOGI(TAG, "CMD Last ID=%" PRIu32 " Operation=%d Result=%d",
+                m->command_last_identifier, (int)m->command_last_operation, (int)m->command_last_result);
+        else ESP_LOGI(TAG, "CMD Last=N/A");
     } else ESP_LOGI(TAG, "CMD N/A");
 }
 
@@ -584,6 +609,19 @@ static void report(const hc_system_snapshot_t *system)
 #if HC_DIAG_CONTROL_ENABLED
     ESP_LOGI(TAG, "CONTROL Status=%s",
              m->control_valid ? status_name(m->control_status) : "N/A");
+    if (m->control_valid && m->control.settings_valid) {
+        const hc_control_state_t *c = &m->control;
+        ESP_LOGI(TAG, "CONTROL Desired Brightness=%u/255 Animation=0x%04x Parameter=%" PRId32
+                 " SettingsRev=%" PRIu64 " Presentation=%s",
+                 (unsigned)c->desired_brightness, (unsigned)c->desired_animation_id,
+                 c->desired_parameter, c->desired_settings_revision,
+                 c->measurement_context.presentation_valid ? "CONFIRMED" : "N/A");
+        ESP_LOGI(TAG, "CONTROL ContextValid=%u PowerState=%d PowerRev=%" PRIu64
+                 " CompletionRev=%" PRIu64 " PublicationErrors=%" PRIu32,
+                 (unsigned)c->measurement_context.valid, (int)c->measurement_context.power_state,
+                 c->measurement_context.power_context_revision,
+                 c->measurement_context.power_completion_revision, c->publication_errors);
+    } else ESP_LOGI(TAG, "CONTROL Desired=N/A");
 #endif
 #if HC_DIAG_COMMANDS_ENABLED
     report_commands(m);

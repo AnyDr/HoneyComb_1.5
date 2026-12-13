@@ -194,18 +194,28 @@ bool hc_tasks_mark_monitor_ready(void)
     return ok;
 }
 
-bool hc_tasks_mark_safety_status(hc_subsystem_status_t status)
+static bool mark_functional_status(hc_task_id_t id, hc_subsystem_status_t status)
 {
     if (status != HC_SUBSYSTEM_READY && status != HC_SUBSYSTEM_DEGRADED &&
         status != HC_SUBSYSTEM_FAILED) return false;
     const TaskHandle_t owner = xTaskGetCurrentTaskHandle();
     portENTER_CRITICAL(&s_registry_lock);
-    hc_task_registry_entry_t *entry = &s_registry[HC_TASK_SAFETY];
+    hc_task_registry_entry_t *entry = &s_registry[id];
     const bool ok = s_initialized && owner != NULL && owner == entry->handle &&
         entry->operational && entry->startup_status == HC_STARTUP_OPERATIONAL;
     if (ok) entry->subsystem_status = status;
     portEXIT_CRITICAL(&s_registry_lock);
     return ok;
+}
+
+bool hc_tasks_mark_safety_status(hc_subsystem_status_t status)
+{
+    return mark_functional_status(HC_TASK_SAFETY, status);
+}
+
+bool hc_tasks_mark_control_status(hc_subsystem_status_t status)
+{
+    return mark_functional_status(HC_TASK_CONTROL, status);
 }
 
 bool hc_tasks_mark_optional_failed(hc_task_id_t id)

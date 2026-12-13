@@ -63,19 +63,53 @@ typedef enum {
     HC_COMMAND_SOURCE_UNKNOWN
 } hc_command_source_t;
 
+/* Internal operation IDs, not network wire encodings. */
 typedef enum {
     HC_COMMAND_OP_NONE = 0,
-    HC_COMMAND_OP_UNSUPPORTED
+    HC_COMMAND_OP_POWER_TOGGLE = 1,
+    HC_COMMAND_OP_ADJUST_BRIGHTNESS = 2,
+    HC_COMMAND_OP_POWER_ON = 3,
+    HC_COMMAND_OP_POWER_OFF = 4,
+    HC_COMMAND_OP_SELECT_ANIMATION = 5,
+    HC_COMMAND_OP_NEXT_ANIMATION = 6,
+    HC_COMMAND_OP_PREVIOUS_ANIMATION = 7,
+    HC_COMMAND_OP_ADJUST_ANIMATION_PARAMETER = 8,
+    HC_COMMAND_OP_SET_ANIMATION_PARAMETER = 9,
+    HC_COMMAND_OP_SET_BRIGHTNESS = 10,
+    HC_COMMAND_OP_STEP_BRIGHTNESS = 11,
+    HC_COMMAND_OP_ADJUST_PRIMARY_PARAMETER = 12,
+    HC_COMMAND_OP_SET_PRIMARY_PARAMETER_LIMIT = 13,
+    HC_COMMAND_OP_OTA_START = 14
 } hc_command_operation_t;
 
 typedef enum {
     HC_COMMAND_RESULT_ACCEPTED = 0,
     HC_COMMAND_RESULT_EXECUTED,
     HC_COMMAND_RESULT_BUSY,
-    HC_COMMAND_RESULT_REJECTED,
+    HC_COMMAND_RESULT_REJECTED, /* Reserved foundation value; not emitted. */
     HC_COMMAND_RESULT_SAFETY_BLOCKED,
-    HC_COMMAND_RESULT_UNSUPPORTED
+    HC_COMMAND_RESULT_UNSUPPORTED,
+    HC_COMMAND_RESULT_NO_CHANGE,
+    HC_COMMAND_RESULT_NOT_READY,
+    HC_COMMAND_RESULT_INVALID_ARGUMENT,
+    HC_COMMAND_RESULT_INVALID_STATE,
+    HC_COMMAND_RESULT_EXPIRED,
+    HC_COMMAND_RESULT_FAULT_BLOCKED,
+    HC_COMMAND_RESULT_INTERRUPTED,
+    HC_COMMAND_RESULT_FAILED,
+    HC_COMMAND_RESULT_COUNT
 } hc_command_result_t;
+
+typedef enum {
+    HC_COMMAND_LIMIT_MIN = 0,
+    HC_COMMAND_LIMIT_MAX
+} hc_command_limit_t;
+
+typedef enum {
+    HC_COMMAND_ORIGIN_UNKNOWN = 0,
+    HC_COMMAND_ORIGIN_MANUAL,
+    HC_COMMAND_ORIGIN_AUTOMATION
+} hc_command_origin_t;
 
 typedef enum {
     HC_EMERGENCY_NONE = 0,
@@ -88,10 +122,21 @@ typedef enum {
 
 typedef struct {
     hc_command_source_t source;
+    uint64_t device_id, session_id;
     uint32_t identifier;
     hc_command_operation_t operation;
-    int32_t parameter;
-    int64_t timestamp_us;
+    hc_command_origin_t origin; /* Trusted ingress metadata; never authorizes recovery here. */
+    union {
+        int32_t raw; /* Validate SET before narrowing to uint8_t; signed delta/steps. */
+        uint16_t animation_id;
+        struct {
+            uint16_t animation_id, parameter_id;
+            int32_t value; /* Absolute value or relative grid steps, by operation. */
+        } parameter;
+        hc_command_limit_t limit;
+    } args;
+    int64_t timestamp_us; /* Assigned locally at submission, not sender time. */
+    uint32_t emergency_generation; /* Assigned at admission, never trusted from producer. */
 } hc_command_t;
 
 typedef struct {
@@ -150,6 +195,13 @@ typedef struct {
     bool standby;
     hc_measurement_context_t measurement_context;
     uint64_t telemetry_refresh_revision; /* Control coalesces explicit refresh requests. */
+    bool settings_valid;
+    uint8_t desired_brightness;
+    uint16_t desired_animation_id;
+    int32_t desired_parameter;
+    uint64_t desired_settings_revision;
+    int64_t desired_settings_timestamp_us;
+    uint32_t publication_errors;
 } hc_control_state_t;
 
 /* Native completed current batch. Availability, validity and historical
@@ -386,6 +438,13 @@ typedef struct {
     uint32_t queue_occupancy, queue_high_water;
     uint32_t commands_accepted, commands_busy, commands_rejected;
     uint32_t completed_unsupported, completed_safety_blocked;
+    uint32_t command_results[HC_COMMAND_RESULT_COUNT];
+    uint32_t admission_not_ready, admission_invalid, admission_safety_blocked;
+    bool command_last_valid;
+    hc_command_operation_t command_last_operation;
+    hc_command_result_t command_last_result;
+    uint32_t command_last_identifier;
+    hc_control_state_t control;
     bool control_valid, render_valid, telemetry_valid, safety_valid, emergency_valid;
     bool standby, render_tx_permission, emergency_latched;
     bool current_valid, temperature_valid;

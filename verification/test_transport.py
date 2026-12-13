@@ -139,6 +139,9 @@ typedef void *QueueHandle_t;
 QueueHandle_t xQueueCreate(UBaseType_t count, UBaseType_t size);
 BaseType_t xQueueOverwrite(QueueHandle_t q, const void *value);
 BaseType_t xQueuePeek(QueueHandle_t q, void *value, TickType_t wait);
+BaseType_t xQueueSend(QueueHandle_t q, const void *value, TickType_t wait);
+BaseType_t xQueueReceive(QueueHandle_t q, void *value, TickType_t wait);
+UBaseType_t uxQueueMessagesWaiting(QueueHandle_t q);
 """,
     "freertos/semphr.h": """#pragma once
 #include "FreeRTOS.h"
@@ -154,6 +157,7 @@ typedef enum { eRunning } eTaskState;
 typedef enum { eSetBits } eNotifyAction;
 TaskHandle_t xTaskGetCurrentTaskHandle(void);
 void vTaskSuspend(TaskHandle_t task);
+void vTaskDelay(TickType_t ticks);
 BaseType_t xTaskNotifyWaitIndexed(UBaseType_t index, uint32_t clear_on_entry, uint32_t clear_on_exit,
                                  uint32_t *value, TickType_t wait);
 BaseType_t xTaskNotifyIndexed(TaskHandle_t task, UBaseType_t index, uint32_t bits, eNotifyAction action);

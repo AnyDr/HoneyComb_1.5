@@ -50,7 +50,7 @@ Source: [sdkconfig.defaults](../../sdkconfig.defaults); ESP-IDF 5.5.1 ESP32 Kcon
 
 | Exact symbol | Tracked / SDK baseline | V1.5 target | Purpose / dependencies |
 |---|---|---|---|
-| CONFIG_ESP_MAIN_TASK_STACK_SIZE | 6144 B | 6144 B | Temporary SDK main stack; M05.A.1 owner-approved after startup overflow. Effective local sdkconfig and boot HWM must be verified; reclaimed after main deletion. |
+| CONFIG_ESP_MAIN_TASK_STACK_SIZE | 6144 B | 6144 B | Temporary SDK main stack; M05.A.1 owner-approved after startup overflow. Effective 6144 B and boot HWM 2308 B qualified in M05.A.1 nominal runtime; verify after configuration changes; reclaimed after main deletion. |
 | CONFIG_BOOTLOADER_WDT_ENABLE | y | y | Boot watchdog; not application progress. |
 | CONFIG_ESP_INT_WDT | y | y | Interrupt watchdog. |
 | CONFIG_ESP_INT_WDT_CHECK_CPU1 | y | y | Both cores. |
@@ -133,7 +133,8 @@ Eleven logical views: System, Control, Commands, Power, Presentation, Render & T
 | Animation layer profiling | Off; explicit debug profile | Per-effect layer timing, bounded overhead, NORMAL default | Approved, planned; ANM-O05/08 |
 | Control / Render / Encode / DMA profiling | Off detailed profiling | Measure bounded latency/overhead; basic metrics independent | Planned; CTL-O04/07/09, LED-O05 |
 | Communication diagnostics | Basic when active; detailed off | Link status (ONLINE after authenticated short catalogue-summary probe), loss, independent catalogue synchronization status, no credentials logged | Approved, planned; COM-O09 |
-| Functional Safety (M05.A) | Always active after RELEASE; 10 ms configured service | Native current/temperature, independent Warning/confirmation, acquisition requests, retained first/additional cause, zero-wait Safety snapshot. Existing HC_DIAG_SAFETY_ENABLED controls formatting only. No new disable flag, task, queue or timer; no production activation. Initial thresholds/gaps in safety_config.h; existing acquisition timing remains in sensor configs. | Source implemented; partial native evaluator host evidence; full integration/Build/runtime pending; SAF-O01/02/03/06 |
+| Functional Control (M05.B) | Always active after RELEASE; 50 ms idle wait; TTL 1000 ms; batch 4 / 1000 us | Existing Control and Commands views report desired defaults/revision, context validity, zero-wait publication failures, FIFO/admission and terminal result counters, last operation/result. No new diagnostic flag, queue, CLI or production activation. Initial budgets/defaults in control_config.h; no effect registry until M06. | Source and partial native mock tests PASS; full formatter/transport/snapshot regression, Build/runtime pending; CTL-O01/03/04/05/06/07/09 |
+| Functional Safety (M05.A) | Always active after RELEASE; 10 ms configured service | Native current/temperature, independent Warning/confirmation, acquisition requests, retained first/additional cause, zero-wait Safety snapshot. Existing HC_DIAG_SAFETY_ENABLED controls formatting only. No new disable flag, task, queue or timer; no production activation. Initial thresholds/gaps in safety_config.h; existing acquisition timing remains in sensor configs. | Source implemented; partial native evaluator host and M05.A.1 nominal runtime accepted; integrated protective fault verification pending; SAF-O01/02/03/06 |
 | Fault injection | Off; controlled test build or host | Isolate load; no Safety bypass, separately approved hardware tests | Planned; MCU-O03, SAF-O01–07, CTL-O01–09 |
 | Watchdog / Core Dump diagnostics | Protective mechanisms active | Verify reset/retention with matching artifacts; no auto ON or erase | Approved target; MCU-O03/05 |
 

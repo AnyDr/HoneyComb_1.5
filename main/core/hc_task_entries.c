@@ -6,6 +6,7 @@
 
 #include "hc_bootstrap.h"
 #include "hc_commands.h"
+#include "hc_control_policy.h"
 #include "hc_emergency.h"
 #include "hc_safety.h"
 #include "safety_config.h"
@@ -213,8 +214,14 @@ void hc_task_control_entry(void *parameters)
     if (!acknowledge_release(HC_TASK_CONTROL)) {
         park_aborted(HC_TASK_CONTROL);
     }
-    /* Foundation remains fail-closed; there is no production grant path. */
-    (void)hc_tx_admission_revoke();
+    /* No production grant path. Bootstrap accepted both inactive commands. */
+    const bool revoked = hc_tx_admission_revoke();
+    hc_control_state_t control = hc_control_initial_state(esp_timer_get_time(), revoked);
+#if HC_DIAG_TEST_HEADLESS_RENDER || HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY || HC_DIAG_TEST_DYNAMIC_30FPS
+    /* Isolated diagnostics do not establish normal lamp power context. */
+    control.measurement_context.valid = false;
+#endif
+    bool state_dirty = true;
     uint32_t handled_emergency_generation = 0;
 #if HC_DIAG_TEST_BLACK_FRAME_TX
     int64_t black_deadline = 0;
@@ -235,6 +242,14 @@ void hc_task_control_entry(void *parameters)
     for (;;) {
         /* Initial check also handles an emergency published before startup. */
         (void)observe_emergency(&handled_emergency_generation);
+        if (state_dirty) {
+            if (hc_snapshots_publish_control(&control)) {
+                state_dirty = false;
+                (void)hc_tasks_mark_control_status(control.control_status);
+            } else if (control.publication_errors != UINT32_MAX) {
+                ++control.publication_errors;
+            }
+        }
 #if HC_DIAG_TEST_BLACK_FRAME_TX
         if (black_pending) black_pending = black_test_poll(black_deadline);
 #elif HC_DIAG_TEST_STATIC_DIRTY
@@ -243,14 +258,32 @@ void hc_task_control_entry(void *parameters)
         if (dynamic_pending) dynamic_pending = dynamic_test_poll(dynamic_deadline);
 #endif
         hc_command_t command;
-        while (hc_commands_receive(&command)) {
-            /* Check before each individual disposition, not just each batch. */
-            const bool blocked = observe_emergency(&handled_emergency_generation);
-            (void)hc_commands_record_completion(&command, blocked ?
-                HC_COMMAND_RESULT_SAFETY_BLOCKED : HC_COMMAND_RESULT_UNSUPPORTED);
+        const int64_t batch_start = esp_timer_get_time();
+        unsigned processed = 0;
+        while (processed < HC_CONTROL_BATCH_COMMANDS && hc_commands_receive(&command)) {
+            (void)observe_emergency(&handled_emergency_generation);
+            hc_emergency_state_t emergency;
+            const int64_t now = esp_timer_get_time();
+            const hc_command_result_t result = hc_emergency_get(&emergency) ?
+                hc_control_disposition(&command, now, control.measurement_context.power_state,
+                    !state_dirty && control.control_status != HC_SUBSYSTEM_FAILED,
+                    emergency.latched, emergency.generation) :
+                HC_COMMAND_RESULT_SAFETY_BLOCKED;
+            (void)hc_commands_record_completion(&command, result);
+            ++processed;
+            if (now < batch_start || esp_timer_get_time() - batch_start >= HC_CONTROL_BATCH_BUDGET_US)
+                break;
         }
-        /* No latch-driven polling. A concurrent send/publish sets a pending
-         * notification after storing authoritative data, waking this wait. */
+        /* A notification may already be pending under continuous FIFO load.
+         * Actually block one tick after work; taskYIELD/notify alone is not
+         * enough to let lower-priority Core 0 owners run. */
+        if (processed) {
+            vTaskDelay(1U);
+            continue;
+        }
+        /* A concurrent producer stores authoritative data before notifying.
+         * Periodic service also retries an unsuccessful snapshot publication. */
+        const TickType_t service_ticks = pdMS_TO_TICKS(HC_CONTROL_SERVICE_INTERVAL_MS);
 #if HC_DIAG_TEST_BLACK_FRAME_TX
         /* Retry transient snapshot contention only during the finite test. */
         if (black_pending) wait_notification_for(1U);
@@ -262,7 +295,7 @@ void hc_task_control_entry(void *parameters)
         if (dynamic_pending) wait_notification_for(pdMS_TO_TICKS(50U));
         else
 #endif
-        wait_notification();
+        wait_notification_for(service_ticks ? service_ticks : 1U);
     }
 }
 

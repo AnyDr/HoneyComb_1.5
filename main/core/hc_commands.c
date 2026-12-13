@@ -7,6 +7,9 @@
 
 #include "resource_config.h"
 #include "hc_tasks.h"
+#include "hc_snapshots.h"
+#include "hc_emergency.h"
+#include "hc_control_policy.h"
 
 static QueueHandle_t s_command_queue;
 static portMUX_TYPE s_stats_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -22,73 +25,92 @@ bool hc_commands_init(void)
     return s_command_queue != NULL;
 }
 
+static hc_command_result_t reject(hc_command_result_t result)
+{
+    portENTER_CRITICAL(&s_stats_lock);
+    ++s_stats.admission_rejected[result];
+    if (result == HC_COMMAND_RESULT_BUSY) ++s_stats.rejection_busy;
+    else ++s_stats.rejected_infrastructure;
+    portEXIT_CRITICAL(&s_stats_lock);
+    return result;
+}
+
 hc_command_result_t hc_commands_submit(const hc_command_t *command)
 {
+    if (!hc_command_valid(command))
+        return reject(HC_COMMAND_RESULT_INVALID_ARGUMENT);
+
+    const int64_t now = esp_timer_get_time();
     TaskHandle_t control = hc_tasks_get_control_handle();
-    if (command == NULL || control == NULL || s_command_queue == NULL) {
-        portENTER_CRITICAL(&s_stats_lock);
-        s_stats.rejected_infrastructure++;
-        portEXIT_CRITICAL(&s_stats_lock);
-        return HC_COMMAND_RESULT_REJECTED;
-    }
+    if (now < 0 || !control || !s_command_queue)
+        return reject(HC_COMMAND_RESULT_NOT_READY);
 
+    hc_emergency_state_t emergency;
+    if (!hc_emergency_get(&emergency))
+        return reject(HC_COMMAND_RESULT_NOT_READY);
+    if (emergency.latched && command->operation != HC_COMMAND_OP_POWER_OFF)
+        return reject(HC_COMMAND_RESULT_SAFETY_BLOCKED);
+
+    hc_control_state_t state;
+    if (!hc_snapshots_get_control(&state))
+        return reject(HC_COMMAND_RESULT_BUSY);
+    if (!state.valid || !state.settings_valid ||
+        (state.control_status != HC_SUBSYSTEM_READY && state.control_status != HC_SUBSYSTEM_DEGRADED))
+        return reject(HC_COMMAND_RESULT_NOT_READY);
+
+    /* Admission epoch is sampled before enqueue. A trip between this copy and
+     * enqueue cannot authorize execution: Control rechecks the generation and
+     * latch. No RTOS queue operation inside the emergency spinlock. */
     hc_command_t queued = *command;
-    if (queued.timestamp_us == 0) {
-        queued.timestamp_us = esp_timer_get_time();
-    }
-
+    queued.timestamp_us = now;
+    queued.emergency_generation = emergency.generation;
     if (xQueueSend(s_command_queue, &queued, 0) != pdPASS) {
         portENTER_CRITICAL(&s_stats_lock);
-        s_stats.rejection_busy++;
-        /* A failed send with zero wait implies the queue was full. */
         s_stats.approximate_high_water = HC_COMMAND_FIFO_LENGTH;
         portEXIT_CRITICAL(&s_stats_lock);
-        return HC_COMMAND_RESULT_BUSY;
+        return reject(HC_COMMAND_RESULT_BUSY);
     }
 
-    /* Sample outside the critical section: no RTOS API under app spinlocks.
-     * A consumer can run before this sample, so high-water is approximate. */
+    /* Approximate occupancy; a consumer may run before this sample. */
     const UBaseType_t occupancy = uxQueueMessagesWaiting(s_command_queue);
     portENTER_CRITICAL(&s_stats_lock);
-    s_stats.accepted++;
-    if (occupancy > s_stats.approximate_high_water) {
+    ++s_stats.accepted;
+    if (occupancy > s_stats.approximate_high_water)
         s_stats.approximate_high_water = occupancy;
-    }
     portEXIT_CRITICAL(&s_stats_lock);
 
     xTaskNotifyIndexed(control, HC_NOTIFY_INDEX, HC_NOTIFY_CONTROL_COMMAND, eSetBits);
     return HC_COMMAND_RESULT_ACCEPTED;
 }
 
+static bool control_owner(void)
+{
+    const TaskHandle_t owner = hc_tasks_get_notification_handle(HC_TASK_CONTROL);
+    return owner && xTaskGetCurrentTaskHandle() == owner;
+}
+
 bool hc_commands_receive(hc_command_t *command)
 {
-    if (command == NULL || s_command_queue == NULL) {
-        return false;
-    }
-    return xQueueReceive(s_command_queue, command, 0) == pdPASS;
+    return command && s_command_queue && control_owner() &&
+        xQueueReceive(s_command_queue, command, 0) == pdPASS;
 }
 
 bool hc_commands_record_completion(const hc_command_t *command,
                                    hc_command_result_t result)
 {
-    if (command == NULL || (result != HC_COMMAND_RESULT_UNSUPPORTED &&
-                            result != HC_COMMAND_RESULT_SAFETY_BLOCKED)) {
+    if (!command || !control_owner() || result <= HC_COMMAND_RESULT_ACCEPTED ||
+        result >= HC_COMMAND_RESULT_COUNT || result == HC_COMMAND_RESULT_REJECTED)
         return false;
-    }
     const hc_command_completion_t completion = {
-        .valid = true,
-        .source = command->source,
-        .identifier = command->identifier,
-        .operation = command->operation,
-        .result = result,
+        .valid = true, .source = command->source, .identifier = command->identifier,
+        .device_id = command->device_id, .session_id = command->session_id,
+        .operation = command->operation, .result = result,
         .timestamp_us = esp_timer_get_time(),
     };
     portENTER_CRITICAL(&s_stats_lock);
-    if (result == HC_COMMAND_RESULT_SAFETY_BLOCKED) {
-        s_stats.completed_safety_blocked++;
-    } else {
-        s_stats.completed_unsupported++;
-    }
+    ++s_stats.completions[result];
+    if (result == HC_COMMAND_RESULT_SAFETY_BLOCKED) ++s_stats.completed_safety_blocked;
+    if (result == HC_COMMAND_RESULT_UNSUPPORTED) ++s_stats.completed_unsupported;
     s_stats.last_completion = completion;
     portEXIT_CRITICAL(&s_stats_lock);
     return true;

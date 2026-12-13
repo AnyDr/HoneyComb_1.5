@@ -61,10 +61,12 @@ bool hc_snapshots_init(void)
     return xQueueOverwrite(s_render_mailbox, &render) == pdPASS;
 }
 
+static bool snapshot_owner(hc_task_id_t id);
+
 bool hc_snapshots_publish_control(const hc_control_state_t *snapshot)
 {
-    if (snapshot == NULL || s_snapshot_mutex == NULL ||
-        xSemaphoreTake(s_snapshot_mutex, portMAX_DELAY) != pdTRUE) {
+    if (!snapshot || !snapshot_owner(HC_TASK_CONTROL) || !s_snapshot_mutex ||
+        xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) {
         return false;
     }
     s_control = *snapshot;
@@ -75,7 +77,7 @@ bool hc_snapshots_publish_control(const hc_control_state_t *snapshot)
 bool hc_snapshots_get_control(hc_control_state_t *copy)
 {
     if (copy == NULL || s_snapshot_mutex == NULL ||
-        xSemaphoreTake(s_snapshot_mutex, portMAX_DELAY) != pdTRUE) {
+        xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) {
         return false;
     }
     *copy = s_control;

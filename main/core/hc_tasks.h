@@ -44,6 +44,8 @@ bool hc_tasks_mark_optional_failed(hc_task_id_t id);
 bool hc_tasks_mark_monitor_ready(void);
 /* HC_Safety only; functional state, separate from RELEASE/OPERATIONAL. */
 bool hc_tasks_mark_safety_status(hc_subsystem_status_t status);
+/* HC_Control only, separate from RELEASE/OPERATIONAL. */
+bool hc_tasks_mark_control_status(hc_subsystem_status_t status);
 bool hc_tasks_mark_optional_status(hc_task_id_t id, hc_subsystem_status_t status);
 /* Task-context only. A notification target may exist before RELEASE. */
 TaskHandle_t hc_tasks_get_notification_handle(hc_task_id_t id);

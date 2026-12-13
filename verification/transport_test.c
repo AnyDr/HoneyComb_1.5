@@ -762,6 +762,18 @@ bool hc_bootstrap_wait_task_release(hc_task_id_t id) { return id == HC_TASK_CONT
 bool hc_bootstrap_mark_operation(hc_task_id_t id) { return id == HC_TASK_CONTROL; }
 bool hc_tasks_mark_aborted(hc_task_id_t id) { assert(id == HC_TASK_CONTROL); control_aborted = true; return true; }
 void vTaskSuspend(TaskHandle_t task) { assert(!task && control_aborted); longjmp(control_exit, 1); }
+bool hc_snapshots_publish_control(const hc_control_state_t *s)
+{
+    assert(owner == &control_token && !lock_depth && s->settings_valid &&
+           s->standby && !s->measurement_context.valid);
+    return true;
+}
+bool hc_tasks_mark_control_status(hc_subsystem_status_t status)
+{
+    assert(owner == &control_token && status == HC_SUBSYSTEM_DEGRADED);
+    return true;
+}
+void vTaskDelay(TickType_t ticks) { (void)ticks; assert(false); }
 bool hc_commands_receive(hc_command_t *command) { (void)command; return false; }
 bool hc_commands_record_completion(const hc_command_t *command, hc_command_result_t result)
 { (void)command; (void)result; assert(false); return false; }
@@ -790,7 +802,10 @@ BaseType_t xTaskNotifyWaitIndexed(UBaseType_t index, uint32_t clear_on_entry,
                                  uint32_t clear_on_exit, uint32_t *value, TickType_t wait)
 {
     assert(owner == &control_token && index == HC_NOTIFY_INDEX && !clear_on_entry && clear_on_exit == UINT32_MAX);
-    if (wait == portMAX_DELAY) longjmp(control_exit, 1);
+    if (black_complete_logs || black_abort_logs) {
+        assert(wait == 5U);
+        longjmp(control_exit, 1);
+    }
     assert(wait == 1U);
     assert(now_us <= 300000);
     int64_t duplicate = -1;
@@ -893,7 +908,10 @@ BaseType_t xTaskNotifyWaitIndexed(UBaseType_t index, uint32_t clear_on_entry,
                                  uint32_t clear_on_exit, uint32_t *value, TickType_t wait)
 {
     assert(owner == &control_token && index == HC_NOTIFY_INDEX && !clear_on_entry && clear_on_exit == UINT32_MAX);
-    if (wait == portMAX_DELAY) longjmp(control_exit, 1);
+    if (static_complete_logs || static_abort_logs) {
+        assert(wait == 5U);
+        longjmp(control_exit, 1);
+    }
     assert(wait == 5U && now_us <= 4100000);
     int64_t duplicate = -1;
     assert(!hc_tx_admission_grant_static_test(&duplicate) && duplicate == -1);
