@@ -201,9 +201,9 @@ def main():
             subprocess.run(command + flags, check=True)
             check_output(subprocess.check_output([str(binary)], text=True),
                          0x7FF if mask is None else mask, details, profiling)
-        # Current tracked event-only profile, with no overrides.
+        # Current tracked Telemetry-only periodic profile, with no overrides.
         subprocess.run(command, check=True)
-        check_output(subprocess.check_output([str(binary)], text=True), 0, 0, 0)
+        check_output(subprocess.check_output([str(binary)], text=True), 1 << GROUP_FLAGS.index("HC_DIAG_TELEMETRY_ENABLED"), 0, 0)
         # Master off must also suppress explicitly enabled views.
         subprocess.run(command + ["-DHC_SYS_MONITOR_LOG_ENABLED=0"] +
                        [f"-D{name}=1" for name in GROUP_FLAGS], check=True)

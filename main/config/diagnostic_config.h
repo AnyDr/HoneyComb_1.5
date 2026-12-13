@@ -8,7 +8,7 @@
 #define HC_SYS_MONITOR_ENABLED 1
 #endif
 #ifndef HC_SYS_MONITOR_LOG_ENABLED
-#define HC_SYS_MONITOR_LOG_ENABLED 0
+#define HC_SYS_MONITOR_LOG_ENABLED 1
 #endif
 #ifndef HC_SYS_MONITOR_INIT_MEMORY
 #define HC_SYS_MONITOR_INIT_MEMORY 0
@@ -20,7 +20,7 @@
 #define HC_SYS_MONITOR_PROFILING 0
 #endif
 
-/* Periodic UART thematic groups (off for Encoder Commands qualification). */
+/* Periodic UART thematic groups (Telemetry only; Encoder Commands independent). */
 #ifndef HC_DIAG_SYSTEM_ENABLED
 #define HC_DIAG_SYSTEM_ENABLED 0
 #endif
@@ -40,7 +40,7 @@
 #define HC_DIAG_RENDER_TRANSPORT_ENABLED 0
 #endif
 #ifndef HC_DIAG_TELEMETRY_ENABLED
-#define HC_DIAG_TELEMETRY_ENABLED 0
+#define HC_DIAG_TELEMETRY_ENABLED 1
 #endif
 #ifndef HC_DIAG_SAFETY_ENABLED
 #define HC_DIAG_SAFETY_ENABLED 0

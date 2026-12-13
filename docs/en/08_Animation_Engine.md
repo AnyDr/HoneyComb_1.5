@@ -37,6 +37,8 @@ Every ported and new user effect is reviewed against five requirements before ac
 
 The review is mandatory for each effect. Static, discrete or deliberately abrupt semantics may make a criterion not applicable; explicitly justify N/A. Record each criterion's PASS/FAIL/N/A or pending evidence in Animation Catalogue Notes with evidence and rationale; report every unmet applicable requirement explicitly. No silent waiver or acceptance claim. Preserve effect identity and resource/Safety contracts. ANM-O03 governs timing/smoothing; visual regression/new effects remain ANM-O02/06.
 
+Final visual qualification uses available phones/cameras at supported 25/30/50/60 FPS and 120/240 FPS slow motion when available, at different brightness settings. Record device, capture mode, effect, parameter, brightness and observed flicker/artifacts; retain evidence. Unsupported capture modes are recorded as N/A, not PASS. Video does not replace electrical or timing measurements.
+
 ## 3. Catalogue and parameters
 
 | ID | Name | Primary parameter | Default | Target availability |
