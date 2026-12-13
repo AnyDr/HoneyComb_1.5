@@ -1,5 +1,7 @@
 #include "hc_emergency.h"
 
+#include <stddef.h>
+
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -27,6 +29,8 @@ static bool s_dynamic_granted;
 static int64_t s_dynamic_deadline_us;
 #endif
 static hc_render_fault_t s_render_fault;
+static hc_power_fault_t s_power_fault;
+static hc_shutdown_record_t s_shutdown;
 
 static bool owned_by(hc_task_id_t id)
 {
@@ -55,6 +59,8 @@ bool hc_emergency_init(void)
     s_tx_permission = false;
     s_tx_reserved = false;
     s_render_fault = (hc_render_fault_t){0};
+    s_power_fault = (hc_power_fault_t){0};
+    s_shutdown = (hc_shutdown_record_t){0};
     s_initialized = true;
     portEXIT_CRITICAL(&s_emergency_lock);
     return true;
@@ -113,7 +119,8 @@ bool hc_emergency_get(hc_emergency_state_t *copy)
  * same linearization point. The lock is never held across an SDK call. */
 static bool allowed_locked(void)
 {
-    return s_initialized && s_tx_permission && !s_emergency.latched && s_render_fault.count == 0U;
+    return s_initialized && s_tx_permission && !s_emergency.latched &&
+        s_render_fault.count == 0U && s_power_fault.count == 0U;
 }
 
 #if HC_DIAG_TEST_BLACK_FRAME_TX
@@ -130,7 +137,7 @@ bool hc_tx_admission_grant_black_test(int64_t *deadline_us)
     const int64_t deadline = now + HC_DIAG_BLACK_FRAME_WINDOW_US;
     portENTER_CRITICAL(&s_emergency_lock);
     const bool ok = s_initialized && !s_black_granted && !s_tx_permission &&
-        !s_tx_reserved && !s_emergency.latched && s_render_fault.count == 0U;
+        !s_tx_reserved && !s_emergency.latched && s_render_fault.count == 0U && !s_power_fault.count;
     if (ok) {
         s_black_granted = true;
         s_black_deadline_us = deadline;
@@ -158,7 +165,7 @@ bool hc_tx_admission_grant_static_test(int64_t *deadline_us)
     if (now < 0 || now > INT64_MAX - HC_DIAG_STATIC_WINDOW_US) return false;
     portENTER_CRITICAL(&s_emergency_lock);
     const bool ok = s_initialized && !s_static_granted && !s_tx_permission &&
-        !s_tx_reserved && !s_emergency.latched && !s_render_fault.count;
+        !s_tx_reserved && !s_emergency.latched && !s_render_fault.count && !s_power_fault.count;
     if (ok) {
         s_static_granted = true;
         s_static_deadline_us = now + HC_DIAG_STATIC_WINDOW_US;
@@ -208,7 +215,7 @@ bool hc_tx_admission_grant_dynamic_test(int64_t *deadline_us)
     if (now < 0 || now > INT64_MAX - HC_DIAG_DYNAMIC_WINDOW_US) return false;
     portENTER_CRITICAL(&s_emergency_lock);
     const bool ok = s_initialized && !s_dynamic_granted && !s_tx_permission &&
-        !s_tx_reserved && !s_emergency.latched && !s_render_fault.count;
+        !s_tx_reserved && !s_emergency.latched && !s_render_fault.count && !s_power_fault.count;
     if (ok) {
         s_dynamic_granted = true;
         s_dynamic_deadline_us = now + HC_DIAG_DYNAMIC_WINDOW_US;
@@ -319,6 +326,60 @@ bool hc_render_fault_get(hc_render_fault_t *copy)
     portENTER_CRITICAL(&s_emergency_lock);
     const bool ok = s_initialized;
     if (ok) *copy = s_render_fault;
+    portEXIT_CRITICAL(&s_emergency_lock);
+    return ok;
+}
+
+bool hc_power_fault_publish(uint32_t flags, int32_t error)
+{
+    if (!flags || !owned_by(HC_TASK_CONTROL)) return false;
+    const int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_emergency_lock);
+    const bool ok = s_initialized;
+    if (ok) {
+        s_tx_permission = false;
+        if (!s_power_fault.count) {
+            s_power_fault.first_error = error;
+            s_power_fault.first_timestamp_us = now;
+        }
+        s_power_fault.flags |= flags;
+        if (s_power_fault.count != UINT32_MAX) ++s_power_fault.count;
+    }
+    portEXIT_CRITICAL(&s_emergency_lock);
+    if (ok) {
+        notify_task(HC_TASK_RENDER, HC_NOTIFY_RENDER_REVOKE);
+        notify_task(HC_TASK_SAFETY, HC_NOTIFY_SAFETY_POWER_FAULT);
+    }
+    return ok;
+}
+
+bool hc_power_fault_get(hc_power_fault_t *copy)
+{
+    if (!copy) return false;
+    portENTER_CRITICAL(&s_emergency_lock);
+    const bool ok = s_initialized;
+    if (ok) *copy = s_power_fault;
+    portEXIT_CRITICAL(&s_emergency_lock);
+    return ok;
+}
+
+bool hc_shutdown_record_publish(const hc_shutdown_record_t *record)
+{
+    if (!record || !record->valid || !owned_by(HC_TASK_CONTROL)) return false;
+    portENTER_CRITICAL(&s_emergency_lock);
+    const bool ok = s_initialized;
+    if (ok) s_shutdown = *record;
+    portEXIT_CRITICAL(&s_emergency_lock);
+    if (ok) notify_task(HC_TASK_SAFETY, HC_NOTIFY_SAFETY_SHUTDOWN);
+    return ok;
+}
+
+bool hc_shutdown_record_get(hc_shutdown_record_t *copy)
+{
+    if (!copy) return false;
+    portENTER_CRITICAL(&s_emergency_lock);
+    const bool ok = s_initialized;
+    if (ok) *copy = s_shutdown;
     portEXIT_CRITICAL(&s_emergency_lock);
     return ok;
 }

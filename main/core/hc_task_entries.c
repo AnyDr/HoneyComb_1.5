@@ -7,6 +7,7 @@
 #include "hc_bootstrap.h"
 #include "hc_commands.h"
 #include "hc_control_policy.h"
+#include "hc_power.h"
 #include "hc_emergency.h"
 #include "hc_safety.h"
 #include "safety_config.h"
@@ -82,22 +83,6 @@ void hc_task_safety_entry(void *parameters)
         const TickType_t ticks = pdMS_TO_TICKS(HC_SAFETY_SERVICE_INTERVAL_MS);
         wait_notification_for(ticks ? ticks : 1U);
     }
-}
-
-static bool observe_emergency(uint32_t *handled_generation)
-{
-    hc_emergency_state_t emergency;
-    if (!hc_emergency_get(&emergency)) {
-        /* No functional Safety yet; unavailable state must not permit work. */
-        return true;
-    }
-    if (emergency.latched && emergency.generation != *handled_generation) {
-        *handled_generation = emergency.generation;
-        /* Control observes only; Safety owns its snapshot. */
-        ESP_LOGW(TAG, "Emergency latch observed by HC_Control generation=%lu",
-                 (unsigned long)emergency.generation);
-    }
-    return emergency.latched;
 }
 
 #if HC_DIAG_TEST_BLACK_FRAME_TX
@@ -221,8 +206,17 @@ void hc_task_control_entry(void *parameters)
     /* Isolated diagnostics do not establish normal lamp power context. */
     control.measurement_context.valid = false;
 #endif
+    hc_power_runtime_t power = {0};
+    hc_power_init(&power, &control, revoked);
     bool state_dirty = true;
-    uint32_t handled_emergency_generation = 0;
+    (void)hc_power_service(&power, &control);
+#if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY || HC_DIAG_TEST_DYNAMIC_30FPS
+    /* Even diagnostic startup messages must follow any pending protective OFF. */
+    while (control.power.phase == HC_POWER_PHASE_OFF_GATE_GUARD) {
+        wait_notification_for(1U);
+        (void)hc_power_service(&power, &control);
+    }
+#endif
 #if HC_DIAG_TEST_BLACK_FRAME_TX
     int64_t black_deadline = 0;
     bool black_pending = hc_tx_admission_grant_black_test(&black_deadline);
@@ -240,8 +234,8 @@ void hc_task_control_entry(void *parameters)
     else ESP_LOGE(TAG, "DYNAMIC 30FPS ABORT: grant denied; TX locked");
 #endif
     for (;;) {
-        /* Initial check also handles an emergency published before startup. */
-        (void)observe_emergency(&handled_emergency_generation);
+        /* Protective outputs precede optional copies, logs and ordinary commands. */
+        if (hc_power_service(&power, &control)) state_dirty = true;
         if (state_dirty) {
             if (hc_snapshots_publish_control(&control)) {
                 state_dirty = false;
@@ -249,6 +243,11 @@ void hc_task_control_entry(void *parameters)
             } else if (control.publication_errors != UINT32_MAX) {
                 ++control.publication_errors;
             }
+        }
+        if (control.power.phase == HC_POWER_PHASE_OFF_GATE_GUARD) {
+            /* One tick is not the guard itself: service checks monotonic time. */
+            wait_notification_for(1U);
+            continue;
         }
 #if HC_DIAG_TEST_BLACK_FRAME_TX
         if (black_pending) black_pending = black_test_poll(black_deadline);
@@ -261,7 +260,7 @@ void hc_task_control_entry(void *parameters)
         const int64_t batch_start = esp_timer_get_time();
         unsigned processed = 0;
         while (processed < HC_CONTROL_BATCH_COMMANDS && hc_commands_receive(&command)) {
-            (void)observe_emergency(&handled_emergency_generation);
+            if (hc_power_service(&power, &control)) state_dirty = true;
             hc_emergency_state_t emergency;
             const int64_t now = esp_timer_get_time();
             const hc_command_result_t result = hc_emergency_get(&emergency) ?
@@ -271,12 +270,22 @@ void hc_task_control_entry(void *parameters)
                 HC_COMMAND_RESULT_SAFETY_BLOCKED;
             (void)hc_commands_record_completion(&command, result);
             ++processed;
-            if (now < batch_start || esp_timer_get_time() - batch_start >= HC_CONTROL_BATCH_BUDGET_US)
+            if (control.power.phase == HC_POWER_PHASE_OFF_GATE_GUARD ||
+                now < batch_start || esp_timer_get_time() - batch_start >= HC_CONTROL_BATCH_BUDGET_US)
                 break;
         }
         /* A notification may already be pending under continuous FIFO load.
          * Actually block one tick after work; taskYIELD/notify alone is not
          * enough to let lower-priority Core 0 owners run. */
+        if (hc_power_service(&power, &control)) {
+            state_dirty = true;
+            /* Publish updated state on the next pass, before a long idle wait. */
+            continue;
+        }
+        if (control.power.phase == HC_POWER_PHASE_OFF_GATE_GUARD) {
+            wait_notification_for(1U);
+            continue;
+        }
         if (processed) {
             vTaskDelay(1U);
             continue;

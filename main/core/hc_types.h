@@ -55,6 +55,8 @@ typedef enum {
 #define HC_NOTIFY_RENDER_ACK      (1U << 7)
 #define HC_NOTIFY_CONTROL_RENDER_COMPLETION (1U << 8)
 #define HC_NOTIFY_SAFETY_TELEMETRY (1U << 9)
+#define HC_NOTIFY_SAFETY_POWER_FAULT (1U << 10)
+#define HC_NOTIFY_SAFETY_SHUTDOWN (1U << 11)
 
 typedef enum {
     HC_COMMAND_SOURCE_EC11 = 0,
@@ -117,6 +119,7 @@ typedef enum {
     HC_EMERGENCY_RENDER_FAULT,
     HC_EMERGENCY_OVERCURRENT,
     HC_EMERGENCY_OVERTEMPERATURE,
+    HC_EMERGENCY_POWER_FAULT,
     HC_EMERGENCY_REASON_COUNT
 } hc_emergency_reason_t;
 
@@ -155,6 +158,50 @@ typedef enum {
     HC_CONTEXT_STARTING, HC_CONTEXT_ACTIVE, HC_CONTEXT_STOPPING,
     HC_CONTEXT_EMERGENCY, HC_CONTEXT_FAULT
 } hc_power_context_state_t;
+
+typedef enum {
+    HC_POWER_PHASE_IDLE = 0,
+    HC_POWER_PHASE_ON_GATE_GUARD,
+    HC_POWER_PHASE_ON_OE_GUARD,
+    HC_POWER_PHASE_ON_VISUAL,
+    HC_POWER_PHASE_ON_USER_ENDPOINT,
+    HC_POWER_PHASE_OFF_DRAIN,
+    HC_POWER_PHASE_OFF_VISUAL,
+    HC_POWER_PHASE_OFF_BLACK_ENDPOINT,
+    HC_POWER_PHASE_OFF_GATE_GUARD
+} hc_power_phase_t;
+
+/* Command outcomes, not electrical feedback. */
+typedef enum {
+    HC_POWER_OUTPUT_UNKNOWN = 0,
+    HC_POWER_OUTPUT_LOW,
+    HC_POWER_OUTPUT_HIGH
+} hc_power_output_t;
+
+#define HC_POWER_BLOCK_RENDER_BACKEND (UINT32_C(1) << 0)
+#define HC_POWER_BLOCK_EMERGENCY      (UINT32_C(1) << 1)
+#define HC_POWER_BLOCK_OUTPUT_FAULT   (UINT32_C(1) << 2)
+#define HC_POWER_FAULT_ADMISSION     (UINT32_C(1) << 0)
+#define HC_POWER_FAULT_OE            (UINT32_C(1) << 1)
+#define HC_POWER_FAULT_GATE          (UINT32_C(1) << 2)
+#define HC_POWER_FAULT_DEADLINE      (UINT32_C(1) << 3)
+#define HC_POWER_FAULT_CLOCK         (UINT32_C(1) << 4)
+#define HC_POWER_FAULT_LATCH         (UINT32_C(1) << 5)
+
+typedef struct {
+    bool valid, complete, already_inactive;
+    bool oe_attempted, gate_attempted, oe_retry_attempted;
+    uint32_t generation, faults;
+    int64_t accepted_us, started_us, oe_command_us, gate_command_us, completed_us;
+    int32_t oe_error, gate_error, oe_retry_error;
+} hc_shutdown_record_t;
+
+typedef struct {
+    hc_power_phase_t phase;
+    hc_power_output_t gate, oe;
+    uint32_t start_blockers, faults;
+    int64_t phase_started_us;
+} hc_power_snapshot_t;
 
 typedef struct {
     uint64_t power_context_revision, power_completion_revision;
@@ -202,6 +249,7 @@ typedef struct {
     uint64_t desired_settings_revision;
     int64_t desired_settings_timestamp_us;
     uint32_t publication_errors;
+    hc_power_snapshot_t power;
 } hc_control_state_t;
 
 /* Native completed current batch. Availability, validity and historical
@@ -310,7 +358,7 @@ typedef struct {
 } hc_protection_channel_t;
 
 /* Frozen native data at the first protective decision. Output and recovery
- * results are not available until the corresponding Control/Recovery stages. */
+ * shutdown result is appended separately by Safety from the Control owner. */
 typedef struct {
     bool valid, current_valid, temperature_valid;
     int64_t accepted_us, current_sample_us, temperature_sample_us;
@@ -330,6 +378,7 @@ typedef struct {
     bool current_accelerated, temperature_accelerated;
     hc_protection_channel_t current, temperature;
     hc_safety_trip_t trip;
+    hc_shutdown_record_t shutdown;
     uint32_t emergency_generation, cause_flags;
     uint32_t cause_occurrences[HC_EMERGENCY_REASON_COUNT];
     uint32_t input_read_errors, publication_errors;

@@ -762,6 +762,14 @@ bool hc_bootstrap_wait_task_release(hc_task_id_t id) { return id == HC_TASK_CONT
 bool hc_bootstrap_mark_operation(hc_task_id_t id) { return id == HC_TASK_CONTROL; }
 bool hc_tasks_mark_aborted(hc_task_id_t id) { assert(id == HC_TASK_CONTROL); control_aborted = true; return true; }
 void vTaskSuspend(TaskHandle_t task) { assert(!task && control_aborted); longjmp(control_exit, 1); }
+/* The isolated diagnostic profiles start from accepted inactive commands.
+ * A latched trip in that state does not repeat either GPIO operation. */
+int gpio_set_level(int pin, uint32_t level)
+{
+    (void)pin; (void)level;
+    assert(false);
+    return ESP_FAIL;
+}
 bool hc_snapshots_publish_control(const hc_control_state_t *s)
 {
     assert(owner == &control_token && !lock_depth && s->settings_valid &&

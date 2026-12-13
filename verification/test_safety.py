@@ -221,6 +221,25 @@ int main(int argc, char **argv)
         assert(output.cause_flags == ((1U << HC_EMERGENCY_OVERCURRENT) | (1U << HC_EMERGENCY_OVERTEMPERATURE)));
         assert(control_notifications == 1 && render_notifications == 1);
         assert(output.trip.current_valid && output.trip.temperature_valid);
+    } else if (scenario == 6) {
+        owner = &tokens[HC_TASK_CONTROL];
+        busy = true;
+        assert(hc_power_fault_publish(HC_POWER_FAULT_GATE, -1));
+        service(1010000, false);
+        assert(latched() && control_notifications == 1 && render_notifications == 2);
+        busy = false;
+        service(1020000, false);
+        assert(output.reason == HC_EMERGENCY_POWER_FAULT && !output.shutdown.valid);
+        const hc_shutdown_record_t shutdown = {.valid = true, .complete = true,
+            .generation = 1, .faults = HC_POWER_FAULT_GATE, .gate_attempted = true,
+            .accepted_us = 1010000, .started_us = 1011000, .gate_command_us = 1021000,
+            .completed_us = 1021000, .gate_error = -1};
+        owner = &tokens[HC_TASK_CONTROL];
+        assert(hc_shutdown_record_publish(&shutdown));
+        service(1030000, false);
+        assert(output.shutdown.valid && output.shutdown.generation == output.emergency_generation &&
+               output.shutdown.complete && output.shutdown.gate_error == -1);
+        assert(output.trip.accepted_us == 1010000 && output.reason == HC_EMERGENCY_POWER_FAULT);
     } else assert(false);
     printf("PASS Safety scenario %d\n", scenario);
     return 0;
@@ -250,7 +269,7 @@ def main():
                        str(main_dir / "core/hc_emergency.c"),
                        str(main_dir / "core/hc_snapshots.c"), str(source),
                        "-o", str(binary)], check=True)
-        for scenario in range(6):
+        for scenario in range(7):
             subprocess.run([str(binary), str(scenario)], check=True)
 
 

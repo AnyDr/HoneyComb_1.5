@@ -7,6 +7,7 @@ idf_component_register(
         "core/hc_snapshots.c"
         "core/hc_emergency.c"
         "core/hc_safety.c"
+        "core/hc_power.c"
         "core/hc_task_entries.c"
         "diagnostics/hc_system_monitor.c"
         "geometry/led_geometry.c"

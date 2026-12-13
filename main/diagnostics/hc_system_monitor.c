@@ -627,11 +627,19 @@ static void report(const hc_system_snapshot_t *system)
     report_commands(m);
 #endif
 #if HC_DIAG_POWER_ENABLED
-    ESP_LOGI(TAG, "POWER Status=%s Standby=%s InactiveCommandsAccepted=%s LEDActivationAllowed=%s | FOUNDATION_ONLY",
+    ESP_LOGI(TAG, "POWER Status=%s Standby=%s BootInactiveCommandsAccepted=%s LEDActivationAllowed=%s",
              m->control_valid ? status_name(m->power_status) : "N/A",
              m->control_valid ? (m->standby ? "YES" : "NO") : "N/A",
              system->gpio_inactive_commands_confirmed ? "YES" : "NO",
              system->led_activation_allowed ? "YES" : "NO");
+    if (m->control_valid && m->control.settings_valid) {
+        const hc_power_snapshot_t *p = &m->control.power;
+        ESP_LOGI(TAG, "POWER State=%d Phase=%d Gate=%s /OE=%s (commanded) StartBlockers=0x%08" PRIx32 " Faults=0x%08" PRIx32,
+                 (int)m->control.measurement_context.power_state, (int)p->phase,
+                 p->gate == HC_POWER_OUTPUT_LOW ? "LOW" : p->gate == HC_POWER_OUTPUT_HIGH ? "HIGH" : "N/A",
+                 p->oe == HC_POWER_OUTPUT_LOW ? "LOW" : p->oe == HC_POWER_OUTPUT_HIGH ? "HIGH" : "N/A",
+                 p->start_blockers, p->faults);
+    } else ESP_LOGI(TAG, "POWER Outputs=N/A");
 #endif
 #if HC_DIAG_PRESENTATION_ENABLED
     report_presentation(m);
@@ -726,6 +734,23 @@ static void report(const hc_system_snapshot_t *system)
                 ESP_LOGI(TAG, "SAFETY Trip temperature=%d/16 C", (int)s->trip.temperature_q4);
             else ESP_LOGI(TAG, "SAFETY Trip temperature=N/A");
         }
+        const hc_shutdown_record_t *off = &s->shutdown;
+        if (off->valid) {
+            ESP_LOGI(TAG, "SAFETY Shutdown Generation=%" PRIu32 " Complete=%u AlreadyInactive=%u Faults=0x%08" PRIx32
+                     " Accepted=%" PRId64 "us Started=%" PRId64 "us",
+                     off->generation, (unsigned)off->complete, (unsigned)off->already_inactive,
+                     off->faults, off->accepted_us, off->started_us);
+            if (off->oe_attempted)
+                ESP_LOGI(TAG, "SAFETY Shutdown /OE HIGH at=%" PRId64 "us Error=%" PRId32, off->oe_command_us, off->oe_error);
+            else ESP_LOGI(TAG, "SAFETY Shutdown /OE command=N/A");
+            if (off->gate_attempted)
+                ESP_LOGI(TAG, "SAFETY Shutdown Gate LOW at=%" PRId64 "us Error=%" PRId32, off->gate_command_us, off->gate_error);
+            else ESP_LOGI(TAG, "SAFETY Shutdown Gate command=N/A");
+            if (off->oe_retry_attempted)
+                ESP_LOGI(TAG, "SAFETY Shutdown /OE best effort Error=%" PRId32, off->oe_retry_error);
+            if (off->complete)
+                ESP_LOGI(TAG, "SAFETY Shutdown Completed=%" PRId64 "us (software result only)", off->completed_us);
+        } else ESP_LOGI(TAG, "SAFETY Shutdown=N/A");
     }
 #endif
 #if HC_DIAG_INPUT_AUDIO_ENABLED

@@ -69,9 +69,9 @@ static inline uint8_t hc_brightness_step(uint8_t raw, int32_t steps)
     return hc_brightness_grid((unsigned)n);
 }
 
-/* M05.B has no production power/animation backend. Return a real terminal
- * disposition, never simulate ACTIVE, successful TX or a recovery grant.
- * M05.C/M06 extend the unavailable backend paths, not the admission rules. */
+/* Protective OFF is owned independently by hc_power_service. Normal
+ * power/animation endpoints are not available until M06; return a real
+ * terminal disposition, never simulate ACTIVE, TX or a recovery grant. */
 static inline hc_command_result_t hc_control_disposition(const hc_command_t *c,
     int64_t now, hc_power_context_state_t power, bool ready,
     bool latched, uint32_t generation)

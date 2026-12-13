@@ -24,7 +24,7 @@ typedef struct {
 static hc_telemetry_snapshot_t s_telemetry;
 static hc_safety_snapshot_t s_snapshot;
 static channel_runtime_t s_current, s_temperature;
-static uint32_t s_render_fault_count;
+static uint32_t s_render_fault_count, s_power_fault_count;
 static int64_t s_previous_service_us = -1;
 
 static void reset_confirmation(hc_protection_channel_t *c)
@@ -170,6 +170,10 @@ void hc_safety_service(void)
     if (hc_render_fault_get(&fault) && fault.count > s_render_fault_count) {
         if (hc_emergency_publish(HC_EMERGENCY_RENDER_FAULT)) s_render_fault_count = fault.count;
     }
+    hc_power_fault_t power_fault;
+    if (hc_power_fault_get(&power_fault) && power_fault.count > s_power_fault_count) {
+        if (hc_emergency_publish(HC_EMERGENCY_POWER_FAULT)) s_power_fault_count = power_fault.count;
+    }
     if (current_trip) (void)hc_emergency_publish(HC_EMERGENCY_OVERCURRENT);
     if (temperature_trip) (void)hc_emergency_publish(HC_EMERGENCY_OVERTEMPERATURE);
 
@@ -183,6 +187,9 @@ void hc_safety_service(void)
         for (unsigned i = 0; i < HC_EMERGENCY_REASON_COUNT; ++i)
             s_snapshot.cause_occurrences[i] = emergency.cause_occurrences[i];
         freeze_trip(&emergency);
+        hc_shutdown_record_t shutdown;
+        if (emergency.latched && hc_shutdown_record_get(&shutdown) && shutdown.valid &&
+            shutdown.generation == emergency.generation) s_snapshot.shutdown = shutdown;
     }
     s_snapshot.acquisition_request_valid = latch_valid && clock_valid;
     s_snapshot.current_accelerated = copied && c->enabled && c->initialized &&

@@ -69,4 +69,16 @@ typedef struct {
 bool hc_render_fault_publish(hc_render_fault_reason_t reason, int32_t error);
 bool hc_render_fault_get(hc_render_fault_t *copy);
 
+/* Control owns retained power faults and shutdown results. Both use the same
+ * short admission lock, not the snapshot mutex. Safety owns latch publication. */
+typedef struct {
+    uint32_t flags, count;
+    int32_t first_error;
+    int64_t first_timestamp_us;
+} hc_power_fault_t;
+bool hc_power_fault_publish(uint32_t flags, int32_t error);
+bool hc_power_fault_get(hc_power_fault_t *copy);
+bool hc_shutdown_record_publish(const hc_shutdown_record_t *record);
+bool hc_shutdown_record_get(hc_shutdown_record_t *copy);
+
 #endif

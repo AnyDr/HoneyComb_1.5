@@ -28,6 +28,7 @@ const char *esp_err_to_name(esp_err_t err);
 #define SOC_GPIO_VALID_GPIO_MASK UINT64_MAX
 #define SOC_GPIO_VALID_OUTPUT_GPIO_MASK (~(UINT64_C(0x3f) << 34))
 #define GPIO_IS_VALID_OUTPUT_GPIO(p) ((SOC_GPIO_VALID_OUTPUT_GPIO_MASK & (UINT64_C(1) << (p))) != 0)
+int gpio_set_level(int pin, uint32_t level);
 """,
     "driver/spi_common.h": """#pragma once
 #include <stdbool.h>
@@ -204,7 +205,7 @@ def main():
             subprocess.run(command + [f"-DHC_LED_DMA_BUFFER_COUNT={count}",
                                       "-DHC_DIAG_TEST_BLACK_FRAME_TX=1", "-ffunction-sections", "-fdata-sections",
                                       "-I", str(main_dir / "diagnostics"), "-Wl,--gc-sections"] +
-                           [str(p) for p in sources + [main_dir / "core/hc_task_entries.c"]] +
+                           [str(p) for p in sources + [main_dir / "core/hc_task_entries.c", main_dir / "core/hc_power.c"]] +
                            ["-o", str(binary)], check=True)
             for scenario in range(62, 79):
                 subprocess.run([str(binary), str(scenario)], check=True)
@@ -214,7 +215,7 @@ def main():
             subprocess.run(command + [f"-DHC_LED_DMA_BUFFER_COUNT={count}",
                                       "-DHC_DIAG_TEST_STATIC_DIRTY=1", "-ffunction-sections", "-fdata-sections",
                                       "-I", str(main_dir / "diagnostics"), "-Wl,--gc-sections"] +
-                           [str(p) for p in sources + [main_dir / "core/hc_task_entries.c"]] +
+                           [str(p) for p in sources + [main_dir / "core/hc_task_entries.c", main_dir / "core/hc_power.c"]] +
                            ["-o", str(binary)], check=True)
             for scenario in range(79, 96):
                 subprocess.run([str(binary), str(scenario)], check=True)
