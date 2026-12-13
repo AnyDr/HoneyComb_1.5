@@ -17,6 +17,7 @@
 #include "hc_current_sensor.h"
 #include "hc_temperature_sensor.h"
 #include "hc_telemetry_policy.h"
+#include "hc_energy_meter.h"
 #include "esp_timer.h"
 
 static const char *const TAG = "HC_FOUNDATION";
@@ -286,6 +287,7 @@ static bool telemetry_observe_inputs(hc_telemetry_snapshot_t *s)
     }
     const bool control_valid = copied && control.valid &&
         control.timestamp_us >= 0 && control.timestamp_us <= now;
+    hc_energy_meter_observe(control_valid ? &control.measurement_context : NULL);
     if (hc_current_sensor_observe(&s->current,
             control_valid ? &control.measurement_context : NULL,
             control_valid ? control.telemetry_refresh_revision : 0U))
@@ -316,6 +318,7 @@ void hc_task_telemetry_entry(void *parameters)
         park_aborted(HC_TASK_TELEMETRY);
     }
     snapshot.release_us = esp_timer_get_time();
+    hc_energy_meter_init(&snapshot.energy, snapshot.release_us);
     bool dirty = true;
     for (;;) {
         if (telemetry_observe_inputs(&snapshot)) dirty = true;
@@ -325,6 +328,7 @@ void hc_task_telemetry_entry(void *parameters)
             /* Capture the end context after, not before, the final ADC conversion. */
             if (telemetry_observe_inputs(&snapshot)) dirty = true;
             hc_current_sensor_close_context(&snapshot.current);
+            hc_energy_meter_accept(&snapshot.energy, &snapshot.current, esp_timer_get_time());
         }
         if (hc_temperature_sensor_service(&snapshot.temperature)) dirty = true;
         const int64_t now = esp_timer_get_time();

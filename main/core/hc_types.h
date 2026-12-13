@@ -209,11 +209,28 @@ typedef struct {
     bool acceleration_requested;
 } hc_temperature_channel_t;
 
+/* All accumulators retain the exact fractional numerator (denominator in
+ * energy_config.h); DC is a sensor-based estimate at nominal voltage. */
+typedef struct {
+    uint64_t uwh, remainder;
+} hc_energy_value_t;
+
+typedef struct {
+    hc_energy_value_t session, active, standby, unclassified, psu_loss, ac;
+    int64_t release_us;
+    uint64_t accounted_us, extrapolated_us, ac_accounted_us;
+    uint64_t last_attempt_sequence, intervals_accounted, intervals_skipped;
+    uint64_t peak_current_ua, peak_power_uw, psu_loss_uw, ac_power_uw;
+    bool initialized, peak_valid, dc_overflow, ac_overflow;
+    bool psu_model_qualified, ac_power_valid;
+} hc_energy_snapshot_t;
+
 typedef struct {
     uint64_t revision;
     int64_t timestamp_us;
     hc_current_channel_t current;
     hc_temperature_channel_t temperature;
+    hc_energy_snapshot_t energy;
     int64_t release_us;
     bool safety_request_valid;
     uint32_t publication_errors, input_read_errors;
@@ -341,6 +358,9 @@ typedef struct {
     uint32_t telemetry_publication_errors, telemetry_input_read_errors;
     hc_current_channel_t current;
     hc_temperature_channel_t temperature;
+    hc_energy_snapshot_t energy;
+    uint64_t energy_elapsed_us;
+    bool energy_time_valid;
     hc_emergency_reason_t emergency_reason;
     hc_subsystem_status_t control_status, power_status, renderer_status, transport_status;
     hc_subsystem_status_t telemetry_status, safety_status, communication_status;

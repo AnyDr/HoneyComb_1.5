@@ -18,6 +18,7 @@
 #include "current_sensor_config.h"
 #include "temperature_sensor_config.h"
 #include "hc_telemetry_policy.h"
+#include "energy_config.h"
 
 _Static_assert(sizeof(configRUN_TIME_COUNTER_TYPE) == 8U, "Monitor needs 64-bit runtime counters");
 _Static_assert(sizeof(StackType_t) == 1U, "Stack HWM units must be bytes on ESP32");
@@ -187,11 +188,19 @@ static void collect_subsystems(hc_monitor_metrics_t *m)
     m->current_fresh = false;
     m->temperature_valid = false;
     m->temperature_fresh = false;
+    m->energy_time_valid = false;
     if (m->telemetry_valid) {
         const int64_t now = esp_timer_get_time();
         m->telemetry_status = telemetry.telemetry_status;
         m->current = telemetry.current;
         m->temperature = telemetry.temperature;
+        m->energy = telemetry.energy;
+        if (m->energy.initialized && m->energy.release_us >= 0 && now >= m->energy.release_us) {
+            m->energy_elapsed_us = (uint64_t)(now - m->energy.release_us);
+            m->energy_time_valid = m->energy.accounted_us <= m->energy_elapsed_us &&
+                m->energy.extrapolated_us <= m->energy.accounted_us &&
+                m->energy.ac_accounted_us <= m->energy.accounted_us;
+        }
         m->telemetry_publication_errors = telemetry.publication_errors;
         m->telemetry_input_read_errors = telemetry.input_read_errors;
         m->telemetry_safety_request_valid = telemetry.safety_request_valid;
@@ -331,6 +340,59 @@ static void report_current_context(const char *which, const hc_measurement_conte
         ESP_LOGI(TAG, "TELEMETRY Current confirmed %s Rev=%" PRIu64 " Brightness=%u Effect=%u Parameter=%" PRId32,
                  which, c->confirmed_settings_revision, (unsigned)c->brightness,
                  (unsigned)c->effect_id, c->parameter);
+}
+
+/* Read-only display projection: whole micro-Wh are truncated, the exact
+ * fractional numerator remains in the owner snapshot. No integration here. */
+static void report_energy(const hc_monitor_metrics_t *m)
+{
+    const hc_energy_snapshot_t *e = &m->energy;
+    if (!m->telemetry_valid || !e->initialized) {
+        ESP_LOGI(TAG, "TELEMETRY Energy=N/A");
+        return;
+    }
+    ESP_LOGI(TAG, "TELEMETRY Energy DC session=%" PRIu64 "uWh active=%" PRIu64
+             "uWh standby=%" PRIu64 "uWh unclassified=%" PRIu64 "uWh Overflow=%u",
+             e->session.uwh, e->active.uwh, e->standby.uwh, e->unclassified.uwh,
+             (unsigned)e->dc_overflow);
+    ESP_LOGI(TAG, "TELEMETRY Energy intervals=%" PRIu64 " skipped=%" PRIu64
+             " accounted=%" PRIu64 "us extrapolated=%" PRIu64 "us",
+             e->intervals_accounted, e->intervals_skipped, e->accounted_us, e->extrapolated_us);
+    if (m->energy_time_valid && m->energy_elapsed_us) {
+        const double elapsed = (double)m->energy_elapsed_us;
+        ESP_LOGI(TAG, "TELEMETRY Energy elapsed=%" PRIu64 "us unaccounted=%" PRIu64
+                 "us DC coverage=%.1f%% AC coverage=%.1f%%",
+                 m->energy_elapsed_us, m->energy_elapsed_us - e->accounted_us,
+                 100.0 * (double)e->accounted_us / elapsed,
+                 100.0 * (double)e->ac_accounted_us / elapsed);
+    } else ESP_LOGI(TAG, "TELEMETRY Energy elapsed/unaccounted/coverage=N/A");
+    if (e->accounted_us) {
+        const double uwh = (double)e->session.uwh +
+            (double)e->session.remainder / (double)HC_ENERGY_DENOMINATOR;
+        ESP_LOGI(TAG, "TELEMETRY Energy AvgDC=%.3fW", uwh * 3600.0 / (double)e->accounted_us);
+    } else ESP_LOGI(TAG, "TELEMETRY Energy AvgDC=N/A");
+    if (e->peak_valid)
+        ESP_LOGI(TAG, "TELEMETRY Energy peak current=%" PRIu64 "uA peak DC=%" PRIu64 "uW (batch)",
+                 e->peak_current_ua, e->peak_power_uw);
+    else ESP_LOGI(TAG, "TELEMETRY Energy peaks=N/A");
+    if (!e->psu_model_qualified) {
+        ESP_LOGI(TAG, "TELEMETRY PSU Model=UNQUALIFIED Loss=N/A AC=N/A Efficiency=N/A PSU Energy=N/A AC Energy=N/A");
+        return;
+    }
+    if (e->ac_power_valid && m->current.quality.usable &&
+        e->last_attempt_sequence == m->current.latest_attempt.sequence) {
+        ESP_LOGI(TAG, "TELEMETRY PSU Loss=%" PRIu64 "uW AC=%" PRIu64 "uW (estimated)",
+                 e->psu_loss_uw, e->ac_power_uw);
+        if (e->ac_power_uw)
+            ESP_LOGI(TAG, "TELEMETRY PSU Efficiency=%.1f%% (estimated)",
+                     100.0 * (double)m->current.latest_attempt.power_uw / (double)e->ac_power_uw);
+        else ESP_LOGI(TAG, "TELEMETRY PSU Efficiency=N/A");
+    } else ESP_LOGI(TAG, "TELEMETRY PSU Loss=N/A AC=N/A Efficiency=N/A");
+    if (e->ac_accounted_us)
+        ESP_LOGI(TAG, "TELEMETRY PSU Energy=%" PRIu64 "uWh AC Energy=%" PRIu64
+                 "uWh AC accounted=%" PRIu64 "us Overflow=%u (estimated)",
+                 e->psu_loss.uwh, e->ac.uwh, e->ac_accounted_us, (unsigned)e->ac_overflow);
+    else ESP_LOGI(TAG, "TELEMETRY PSU Energy=N/A AC Energy=N/A Overflow=%u", (unsigned)e->ac_overflow);
 }
 #endif
 
@@ -568,6 +630,7 @@ static void report(const hc_system_snapshot_t *system)
                          m->temperature_age_us / 1000U, (unsigned)m->temperature_fresh);
         }
     }
+    report_energy(m);
 #endif
 #if HC_DIAG_SAFETY_ENABLED
     ESP_LOGI(TAG, "SAFETY Status=%s Latch=%s",

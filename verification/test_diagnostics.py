@@ -17,6 +17,7 @@ HARNESS = r'''
 #include <stdio.h>
 #include <string.h>
 #include "system_monitor_config.h"
+#include "energy_config.h"
 #include "resource_config.h"
 #include "hc_types.h"
 #include "hc_tasks.h"
@@ -68,6 +69,11 @@ int main(void)
         .available = true, .valid = true, .sampled_valid = true,
         .sequence = 2, .temperature_q4 = -162};
     m->temperature.last_success = m->temperature.latest_attempt;
+    m->energy = (hc_energy_snapshot_t){.initialized = true, .peak_valid = true,
+        .session.uwh = 1000000, .unclassified.uwh = 1000000, .accounted_us = 60000000,
+        .intervals_accounted = 12, .peak_power_uw = 60000000, .peak_current_ua = 5000000};
+    m->energy_time_valid = true;
+    m->energy_elapsed_us = 120000000;
     m->tasks[HC_TASK_INPUT].registry_valid = m->tasks[HC_TASK_INPUT].operational = true;
     m->tasks[HC_TASK_RENDER].runtime_valid = true;
     m->tasks[HC_TASK_RENDER].stack_hwm_bytes = 4032;
@@ -150,6 +156,11 @@ def check_output(output, mask, details, profiling):
         assert "Current context Complete=0 Changed=0 Settled=N/A" in valid
         assert "T=-10.1250C Q4=-162" in valid
         assert "T=" not in unavailable
+        assert "Energy DC session=1000000uWh active=0uWh standby=0uWh unclassified=1000000uWh Overflow=0" in valid
+        assert "unaccounted=60000000us DC coverage=50.0% AC coverage=0.0%" in valid
+        assert "Energy AvgDC=60.000W" in valid
+        assert "PSU Model=UNQUALIFIED Loss=N/A AC=N/A Efficiency=N/A PSU Energy=N/A AC Energy=N/A" in valid
+        assert "Energy=N/A" in unavailable
     if mask & (1 << 5):
         assert "RENDER fault first=" in valid
         assert "generate=N/A encode=N/A" in valid
