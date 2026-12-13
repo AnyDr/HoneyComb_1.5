@@ -11,6 +11,7 @@
 static hc_task_registry_entry_t s_registry[HC_TASK_COUNT];
 static portMUX_TYPE s_registry_lock = portMUX_INITIALIZER_UNLOCKED;
 static bool s_initialized;
+static hc_input_metrics_t s_input_metrics;
 
 static bool valid_id(hc_task_id_t id)
 {
@@ -66,12 +67,13 @@ bool hc_tasks_init(void)
     init_entry(HC_TASK_TELEMETRY, HC_TELEMETRY_TASK_NAME, HC_TELEMETRY_TASK_CORE,
                HC_TELEMETRY_TASK_PRIORITY, HC_TELEMETRY_TASK_STACK_BYTES, false);
     init_entry(HC_TASK_INPUT, HC_INPUT_TASK_NAME, HC_INPUT_TASK_CORE,
-               HC_INPUT_TASK_PRIORITY, HC_INPUT_TASK_STACK_BYTES, false);
+               HC_INPUT_TASK_PRIORITY, HC_INPUT_TASK_STACK_BYTES, true);
     init_entry(HC_TASK_MONITOR, HC_MONITOR_TASK_NAME, HC_MONITOR_TASK_CORE,
                HC_MONITOR_TASK_PRIORITY, HC_MONITOR_TASK_STACK_BYTES, true);
     init_entry(HC_TASK_RENDER, HC_RENDER_TASK_NAME, HC_RENDER_TASK_CORE,
                HC_RENDER_TASK_PRIORITY, HC_RENDER_TASK_STACK_BYTES, false);
     portENTER_CRITICAL(&s_registry_lock);
+    s_input_metrics = (hc_input_metrics_t){0};
     s_initialized = true;
     portEXIT_CRITICAL(&s_registry_lock);
     return true;
@@ -188,7 +190,7 @@ bool hc_tasks_mark_aborted(hc_task_id_t id)
 
 bool hc_tasks_mark_optional_status(hc_task_id_t id, hc_subsystem_status_t status)
 {
-    if (id != HC_TASK_MONITOR || (status != HC_SUBSYSTEM_DISABLED &&
+    if ((id != HC_TASK_MONITOR && id != HC_TASK_INPUT) || (status != HC_SUBSYSTEM_DISABLED &&
         status != HC_SUBSYSTEM_TIMEOUT && status != HC_SUBSYSTEM_FAILED)) {
         return false;
     }
@@ -241,6 +243,33 @@ bool hc_tasks_mark_safety_status(hc_subsystem_status_t status)
 bool hc_tasks_mark_control_status(hc_subsystem_status_t status)
 {
     return mark_functional_status(HC_TASK_CONTROL, status);
+}
+
+bool hc_tasks_mark_input_status(hc_subsystem_status_t status)
+{
+    return mark_functional_status(HC_TASK_INPUT, status);
+}
+
+bool hc_tasks_publish_input_metrics(const hc_input_metrics_t *metrics)
+{
+    if (!metrics) return false;
+    TaskHandle_t owner = xTaskGetCurrentTaskHandle();
+    portENTER_CRITICAL(&s_registry_lock);
+    bool ok = s_initialized && owner && owner == s_registry[HC_TASK_INPUT].handle &&
+              s_registry[HC_TASK_INPUT].operational;
+    if (ok) s_input_metrics = *metrics;
+    portEXIT_CRITICAL(&s_registry_lock);
+    return ok;
+}
+
+bool hc_tasks_get_input_metrics(hc_input_metrics_t *copy)
+{
+    if (!copy) return false;
+    portENTER_CRITICAL(&s_registry_lock);
+    bool ok = s_initialized && s_input_metrics.valid;
+    if (ok) *copy = s_input_metrics;
+    portEXIT_CRITICAL(&s_registry_lock);
+    return ok;
 }
 
 bool hc_tasks_mark_optional_failed(hc_task_id_t id)
@@ -358,7 +387,6 @@ bool hc_tasks_progress_failed(hc_task_id_t observer, hc_task_id_t target)
     hc_task_registry_entry_t o, t;
     if (!hc_tasks_get_entry(observer, &o) || !hc_tasks_get_entry(target, &t) ||
         !o.operational || o.handle != xTaskGetCurrentTaskHandle()) return true;
-    if (target == HC_TASK_INPUT) return false; /* No functional Input yet. */
     if (t.optional && t.startup_status == HC_STARTUP_DISABLED) return false;
     if (terminal_failure(t.startup_status)) return true;
     if (t.progress.wdt_required && t.progress.late_intervals) return true;

@@ -15,6 +15,7 @@
 #include "safety_config.h"
 #include "control_config.h"
 #include "power_config.h"
+#include "input_config.h"
 #include "hc_bootstrap.h"
 #include "sdkconfig.h"
 
@@ -103,7 +104,7 @@ void app_main(void)
         oe_preload == ESP_OK && oe_config == ESP_OK && oe_retain == ESP_OK;
 
     ESP_LOGI(TAG, "HoneyComb V%s", esp_app_get_description()->version);
-    ESP_LOGI(TAG, "M05.D RECOVERY / PROGRESS / TX LOCKED | Reset reason=%d", (int)esp_reset_reason());
+    ESP_LOGI(TAG, "SYSTEM CONTROL INPUT MIGRATION / TX LOCKED | Reset reason=%d", (int)esp_reset_reason());
     report_inactive_command("Gate", HC_GPIO_MOSFET_GATE, "LOW",
                             gate_preload, gate_config, gate_retain);
     report_inactive_command("/OE", HC_GPIO_LEVEL_SHIFTER_OE, "HIGH",
@@ -133,7 +134,7 @@ void app_main(void)
     ESP_LOGW(TAG, "Dynamic30FPS=1: isolated 60 s TX diagnostic after RELEASE; LED power/DATA must be disconnected");
 #endif
     if (gpio_commands_ok) {
-        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting M05.D recovery/progress foundation");
+        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting System Control input migration");
     } else {
         ESP_LOGE(TAG, "FOUNDATION_ONLY / GPIO_INIT_FAILED; electrical state unknown");
     }

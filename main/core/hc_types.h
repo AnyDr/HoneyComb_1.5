@@ -67,6 +67,7 @@ typedef enum {
 #define HC_NOTIFY_SAFETY_SHUTDOWN (1U << 11)
 #define HC_NOTIFY_SAFETY_RECOVERY (1U << 12)
 #define HC_NOTIFY_CONTROL_RECOVERY (1U << 13)
+#define HC_NOTIFY_INPUT_EMERGENCY (1U << 14)
 
 typedef enum {
     HC_COMMAND_SOURCE_EC11 = 0,
@@ -149,9 +150,30 @@ typedef struct {
         } parameter;
         hc_command_limit_t limit;
     } args;
-    int64_t timestamp_us; /* Assigned locally at submission, not sender time. */
-    uint32_t emergency_generation; /* Assigned at admission, never trusted from producer. */
+    /* At local ingress: observed event time (EC11 gesture start for toggle,
+     * VC-02 valid frame receipt) and observed emergency epoch. Admission
+     * validates these, then replaces them with authoritative receipt time/epoch.
+     * Network-supplied values are never trusted. */
+    int64_t timestamp_us;
+    uint32_t emergency_generation;
 } hc_command_t;
+
+/* Input-owned diagnostic record, copied through the existing registry lock.
+ * Interface availability is not proof of physical device presence. */
+typedef struct {
+    bool valid, encoder_available, voice_available, buzzer_available;
+    bool alarm_active, voice_frame_seen, last_admission_valid;
+    uint8_t mode, voice_last_id;
+    int64_t timestamp_us, voice_last_frame_us;
+    uint32_t steps, invalid_transitions, dropped_events, button_events;
+    uint32_t voice_valid, voice_invalid, voice_unknown, voice_errors, voice_flushes;
+    uint32_t local_accepted, local_rejected, voice_accepted, voice_rejected;
+    uint32_t last_identifier, voice_last_identifier;
+    hc_command_result_t last_admission, voice_last_admission;
+    bool voice_last_admission_valid;
+    int32_t encoder_error, voice_error, buzzer_error;
+} hc_input_metrics_t;
+
 
 typedef struct {
     uint32_t revision;
@@ -501,6 +523,8 @@ typedef struct {
     hc_monitor_cpu_t cpu[2];
     hc_monitor_heap_t internal_heap, dma_heap;
     hc_monitor_task_t tasks[HC_TASK_COUNT];
+    bool input_metrics_valid, input_progress_failed;
+    hc_input_metrics_t input_metrics;
     bool commands_valid;
     uint32_t queue_occupancy, queue_high_water;
     uint32_t commands_accepted, commands_busy, commands_rejected;
@@ -508,6 +532,7 @@ typedef struct {
     uint32_t command_results[HC_COMMAND_RESULT_COUNT];
     uint32_t admission_not_ready, admission_invalid, admission_safety_blocked;
     bool command_last_valid;
+    hc_command_source_t command_last_source;
     hc_command_operation_t command_last_operation;
     hc_command_result_t command_last_result;
     uint32_t command_last_identifier;

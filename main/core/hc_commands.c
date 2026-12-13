@@ -48,6 +48,17 @@ hc_command_result_t hc_commands_submit(const hc_command_t *command)
     hc_emergency_state_t emergency;
     if (!hc_emergency_get(&emergency))
         return reject(HC_COMMAND_RESULT_NOT_READY);
+    /* Local producers have observed an epoch before decoding the action.
+     * Never restamp a pre-trip gesture/frame as a new manual request. POWER_OFF
+     * is fail-safe but still obeys ordinary epoch/queue policy. */
+    if (command->source != HC_COMMAND_SOURCE_ESPNOW) {
+        if (command->emergency_generation != emergency.generation ||
+            command->timestamp_us < 0 || command->timestamp_us > now ||
+            (emergency.generation != 0 && command->timestamp_us <= emergency.timestamp_us))
+            return reject(HC_COMMAND_RESULT_SAFETY_BLOCKED);
+        /* Long press begins 1500 ms before submission; TTL starts at receipt,
+         * not at the start of the physical gesture. */
+    }
     if (emergency.latched && command->operation != HC_COMMAND_OP_POWER_OFF &&
         (!hc_command_manual_recovery(command) || now <= emergency.timestamp_us))
         return reject(HC_COMMAND_RESULT_SAFETY_BLOCKED);

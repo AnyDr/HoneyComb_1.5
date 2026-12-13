@@ -9,6 +9,10 @@ idf_component_register(
         "core/hc_safety.c"
         "core/hc_power.c"
         "core/hc_task_entries.c"
+        "input/hc_encoder.c"
+        "input/hc_vc02.c"
+        "input/hc_buzzer.c"
+        "input/hc_input.c"
         "diagnostics/hc_system_monitor.c"
         "geometry/led_geometry.c"
         "render/hc_led_frame.c"
@@ -20,6 +24,6 @@ idf_component_register(
         "telemetry/hc_ds18b20.c"
         "telemetry/hc_temperature_sensor.c"
         "telemetry/hc_energy_meter.c"
-    INCLUDE_DIRS "." "config" "core" "diagnostics" "geometry" "render" "transport" "telemetry"
-    PRIV_REQUIRES esp_adc esp_driver_gpio esp_driver_spi esp_driver_uart esp_app_format esp_timer log heap esp_system esp_hw_support
+    INCLUDE_DIRS "." "config" "core" "diagnostics" "geometry" "render" "transport" "telemetry" "input"
+    PRIV_REQUIRES esp_adc esp_driver_gpio esp_driver_spi esp_driver_uart esp_driver_ledc esp_app_format esp_timer log heap esp_system esp_hw_support
 )

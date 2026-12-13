@@ -115,8 +115,7 @@ static void recovery_ipc_tests(void)
     c.timestamp_us = ++now;
     c.origin = HC_COMMAND_ORIGIN_AUTOMATION; assert(!hc_recovery_request(&c));
     c.origin = HC_COMMAND_ORIGIN_MANUAL; c.source = HC_COMMAND_SOURCE_VC02;
-    assert(!hc_recovery_request(&c));
-    c.source = HC_COMMAND_SOURCE_EC11;
+    /* Valid new voice ON uses the same authorization as a local toggle. */
     assert(hc_recovery_request(&c) && !hc_recovery_request(&c));
     assert(!hc_recovery_resolve(&c, 0)); /* wrong owner */
     owner = HC_TASK_SAFETY;

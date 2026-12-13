@@ -14,6 +14,7 @@
 #include "safety_config.h"
 #include "hc_snapshots.h"
 #include "hc_tasks.h"
+#include "hc_input.h"
 #include "hc_system_monitor.h"
 #include "hc_led_render.h"
 #include "hc_render_schedule.h"
@@ -54,21 +55,6 @@ static void wait_notification_for(TickType_t ticks)
      * pending. Clear observed bits on exit; authoritative state is rechecked. */
     (void)xTaskNotifyWaitIndexed(HC_NOTIFY_INDEX, 0U, UINT32_MAX,
                                  &notification, ticks);
-}
-
-static void wait_notification(void)
-{
-    wait_notification_for(portMAX_DELAY);
-}
-
-static void idle_foundation(hc_task_id_t id)
-{
-    if (!acknowledge_release(id)) {
-        park_aborted(id);
-    }
-    for (;;) {
-        wait_notification();
-    }
 }
 
 void hc_task_safety_entry(void *parameters)
@@ -461,7 +447,14 @@ void hc_task_telemetry_entry(void *parameters)
 void hc_task_input_entry(void *parameters)
 {
     (void)parameters;
-    idle_foundation(HC_TASK_INPUT);
+    if (!acknowledge_release(HC_TASK_INPUT)) park_aborted(HC_TASK_INPUT);
+    hc_input_init();
+    (void)hc_tasks_progress_start(HC_TASK_INPUT);
+    for (;;) {
+        hc_input_service();
+        (void)hc_tasks_progress_complete(HC_TASK_INPUT);
+        wait_notification_for(pdMS_TO_TICKS(HC_INPUT_SERVICE_INTERVAL_MS));
+    }
 }
 
 void hc_task_monitor_entry(void *parameters)

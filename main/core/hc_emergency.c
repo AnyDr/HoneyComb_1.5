@@ -119,6 +119,7 @@ bool hc_emergency_publish(hc_emergency_reason_t reason)
     if (first) {
         notify_task(HC_TASK_CONTROL, HC_NOTIFY_CONTROL_EMERGENCY);
         notify_task(HC_TASK_RENDER, HC_NOTIFY_RENDER_REVOKE);
+        notify_task(HC_TASK_INPUT, HC_NOTIFY_INPUT_EMERGENCY);
     }
     return true;
 }

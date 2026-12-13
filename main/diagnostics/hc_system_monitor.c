@@ -158,6 +158,8 @@ static void collect_task(hc_task_id_t id, hc_monitor_task_t *out)
 
 static void collect_subsystems(hc_monitor_metrics_t *m)
 {
+    m->input_metrics_valid = hc_tasks_get_input_metrics(&m->input_metrics);
+    m->input_progress_failed = hc_tasks_progress_failed(HC_TASK_MONITOR, HC_TASK_INPUT);
     hc_command_stats_t cmd;
     m->commands_valid = hc_commands_get_stats(&cmd);
     if (m->commands_valid) {
@@ -174,6 +176,7 @@ static void collect_subsystems(hc_monitor_metrics_t *m)
         m->admission_invalid = cmd.admission_rejected[HC_COMMAND_RESULT_INVALID_ARGUMENT];
         m->admission_safety_blocked = cmd.admission_rejected[HC_COMMAND_RESULT_SAFETY_BLOCKED];
         m->command_last_valid = cmd.last_completion.valid;
+        m->command_last_source = cmd.last_completion.source;
         m->command_last_operation = cmd.last_completion.operation;
         m->command_last_result = cmd.last_completion.result;
         m->command_last_identifier = cmd.last_completion.identifier;
@@ -591,8 +594,9 @@ static void report_commands(const hc_monitor_metrics_t *m)
                  r[HC_COMMAND_RESULT_BUSY], r[HC_COMMAND_RESULT_FAULT_BLOCKED],
                  r[HC_COMMAND_RESULT_INTERRUPTED], r[HC_COMMAND_RESULT_FAILED]);
         if (m->command_last_valid)
-            ESP_LOGI(TAG, "CMD Last ID=%" PRIu32 " Operation=%d Result=%d",
-                m->command_last_identifier, (int)m->command_last_operation, (int)m->command_last_result);
+            ESP_LOGI(TAG, "CMD Last ID=%" PRIu32 " Operation=%d Result=%d Source=%d",
+                m->command_last_identifier, (int)m->command_last_operation, (int)m->command_last_result,
+                (int)m->command_last_source);
         else ESP_LOGI(TAG, "CMD Last=N/A");
     } else ESP_LOGI(TAG, "CMD N/A");
 }
@@ -779,8 +783,40 @@ static void report(const hc_system_snapshot_t *system)
 #endif
 #if HC_DIAG_INPUT_AUDIO_ENABLED
     const hc_monitor_task_t *input = &m->tasks[HC_TASK_INPUT];
-    ESP_LOGI(TAG, "INPUT TaskOperational=%s EC11/VC-02/Buzzer=N/A",
-             input->registry_valid ? (input->operational ? "YES" : "NO") : "N/A");
+    const char *operational = input->registry_valid ? (input->operational ? "YES" : "NO") : "N/A";
+    ESP_LOGI(TAG, "INPUT TaskOperational=%s ProgressFault=%u", operational,
+             (unsigned)m->input_progress_failed);
+    if (m->input_metrics_valid) {
+        const hc_input_metrics_t *v = &m->input_metrics;
+        if (v->timestamp_us >= 0 && system->timestamp_us >= v->timestamp_us)
+            ESP_LOGI(TAG, "INPUT MetricsAge=%" PRIu64 "us", (uint64_t)(system->timestamp_us - v->timestamp_us));
+        else ESP_LOGI(TAG, "INPUT MetricsAge=N/A");
+        ESP_LOGI(TAG, "INPUT EC11=%s VC02=%s Buzzer=%s Mode=%u Alarm=%u",
+            v->encoder_available ? "READY" : "UNAVAILABLE",
+            v->voice_available ? "READY" : "UNAVAILABLE",
+            v->buzzer_available ? "READY" : "UNAVAILABLE",
+            (unsigned)v->mode, (unsigned)v->alarm_active);
+        ESP_LOGI(TAG, "INPUT EC11 Steps=%" PRIu32 " Invalid=%" PRIu32 " Dropped=%" PRIu32
+            " ButtonEvents=%" PRIu32 " Accepted=%" PRIu32 " Rejected=%" PRIu32 " Error=%" PRId32,
+            v->steps, v->invalid_transitions, v->dropped_events, v->button_events,
+            v->local_accepted, v->local_rejected, v->encoder_error);
+        if (v->last_admission_valid)
+            ESP_LOGI(TAG, "INPUT EC11 LastCommand=%" PRIu32 " Admission=%u",
+                v->last_identifier, (unsigned)v->last_admission);
+        ESP_LOGI(TAG, "INPUT VC02 Valid=%" PRIu32 " Invalid=%" PRIu32 " Unknown=%" PRIu32
+            " UARTError=%" PRIu32 " Flush=%" PRIu32 " Accepted=%" PRIu32
+            " Rejected=%" PRIu32 " Error=%" PRId32 " BuzzerError=%" PRId32,
+            v->voice_valid, v->voice_invalid, v->voice_unknown, v->voice_errors,
+            v->voice_flushes, v->voice_accepted, v->voice_rejected, v->voice_error, v->buzzer_error);
+        if (v->voice_last_admission_valid)
+            ESP_LOGI(TAG, "INPUT VC02 LastCommand=%" PRIu32 " FrameID=0x%02x Admission=%u",
+                v->voice_last_identifier, (unsigned)v->voice_last_id, (unsigned)v->voice_last_admission);
+        if (v->voice_frame_seen && v->voice_last_frame_us >= 0 &&
+            system->timestamp_us >= v->voice_last_frame_us)
+            ESP_LOGI(TAG, "INPUT VC02 LastFrameAge=%" PRIu64 "us",
+                (uint64_t)(system->timestamp_us - v->voice_last_frame_us));
+        else ESP_LOGI(TAG, "INPUT VC02 LastFrameAge=N/A");
+    } else ESP_LOGI(TAG, "INPUT EC11/VC02/Buzzer=N/A");
 #endif
 #if HC_DIAG_COMMUNICATION_ENABLED
     ESP_LOGI(TAG, "COMM ESP-NOW=%s Metrics=%s", status_name(m->communication_status),

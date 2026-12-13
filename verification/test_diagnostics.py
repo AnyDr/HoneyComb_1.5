@@ -142,7 +142,7 @@ def check_output(output, mask, details, profiling):
         (5, "FPS target/actual=30.000/30.000", "RENDER transport/metrics=N/A"),
         (6, "Current=VALID Temp=VALID", "Current=N/A Temp=N/A"),
         (7, "Latch=SET", "Latch=N/A"),
-        (8, "TaskOperational=YES EC11/VC-02/Buzzer=N/A", "TaskOperational=N/A"),
+        (8, "TaskOperational=YES ProgressFault=0", "TaskOperational=N/A"),
         (9, "ESP-NOW=UNIMPLEMENTED Metrics=N/A", "Metrics=N/A"),
         (10, "RenderMailbox=VALID RenderSnapshot=VALID", "RenderMailbox=N/A RenderSnapshot=N/A"),
     ):

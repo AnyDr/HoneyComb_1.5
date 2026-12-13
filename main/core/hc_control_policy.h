@@ -23,8 +23,9 @@ static inline bool hc_command_valid(const hc_command_t *c)
     case HC_COMMAND_OP_NEXT_ANIMATION:
     case HC_COMMAND_OP_PREVIOUS_ANIMATION:
     case HC_COMMAND_OP_ADJUST_PRIMARY_PARAMETER:
-    case HC_COMMAND_OP_OTA_START:
         return true;
+    case HC_COMMAND_OP_OTA_START:
+        return c->source == HC_COMMAND_SOURCE_ESPNOW;
     case HC_COMMAND_OP_SET_BRIGHTNESS:
         return c->args.raw >= 0 && c->args.raw <= UINT8_MAX;
     case HC_COMMAND_OP_SELECT_ANIMATION:
@@ -39,11 +40,13 @@ static inline bool hc_command_valid(const hc_command_t *c)
     }
 }
 
-/* V1.0 manual ON/toggle; VC-02 is not qualified for post-trip intent yet. */
+/* All authorized manual sources share Recovery; local epoch/rearm checks
+ * precede receipt stamping in hc_commands_submit. */
 static inline bool hc_command_manual_recovery(const hc_command_t *c)
 {
     return hc_command_valid(c) && c->origin == HC_COMMAND_ORIGIN_MANUAL &&
-        (c->source == HC_COMMAND_SOURCE_EC11 || c->source == HC_COMMAND_SOURCE_ESPNOW) &&
+        (c->source == HC_COMMAND_SOURCE_EC11 || c->source == HC_COMMAND_SOURCE_VC02 ||
+         c->source == HC_COMMAND_SOURCE_ESPNOW) &&
         (c->operation == HC_COMMAND_OP_POWER_ON || c->operation == HC_COMMAND_OP_POWER_TOGGLE);
 }
 

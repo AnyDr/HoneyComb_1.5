@@ -63,6 +63,11 @@
 #define HC_TEMPERATURE_ENABLED 1
 #endif
 
+/* Encoder raw AB logging is independent of functional detent decoding. */
+#ifndef HC_ENCODER_RAW_AB_LOG
+#define HC_ENCODER_RAW_AB_LOG 0
+#endif
+
 /* Render & Transport: active RAM-only benchmark, once after RELEASE.
  * Enable only for an isolated, separately authorized hardware test.
  * No TX grant, no LED power activation; disabled test code is excluded. */
@@ -116,6 +121,7 @@ HC_CHECK_DIAG_BOOL(HC_DIAG_SAFETY_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_INPUT_AUDIO_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_COMMUNICATION_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_IPC_ENABLED);
+HC_CHECK_DIAG_BOOL(HC_ENCODER_RAW_AB_LOG);
 HC_CHECK_DIAG_BOOL(HC_CURRENT_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_TEMPERATURE_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_TEST_HEADLESS_RENDER);
