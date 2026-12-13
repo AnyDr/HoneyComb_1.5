@@ -112,6 +112,20 @@ int main(void)
     safety_notifications = 0;
     assert(hc_snapshots_publish_telemetry(&sensor) && !safety_notifications);
     task = &other;
+    safety_input.acquisition_request_valid = true;
+    safety_input.current_accelerated = true;
+    assert(!hc_snapshots_publish_safety(&safety_input));
+    task = &safety;
+    busy = true;
+    assert(!hc_snapshots_publish_safety(&safety_input));
+    assert(!hc_snapshots_get_safety(&safety_input));
+    busy = false;
+    assert(hc_snapshots_publish_safety(&safety_input));
+    task = &telemetry;
+    hc_safety_snapshot_t safety_copy = {0};
+    assert(hc_snapshots_get_telemetry_inputs(&control_input, &safety_copy));
+    assert(safety_copy.acquisition_request_valid && safety_copy.current_accelerated);
+    task = &other;
     assert(hc_snapshots_get_telemetry(&read) && read.revision == 1 &&
            read.current.latest_attempt.current_ua == -15200 &&
            read.temperature.latest_attempt.sequence == 2 && !read.temperature.latest_attempt.valid &&

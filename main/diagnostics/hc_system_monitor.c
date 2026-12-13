@@ -216,14 +216,17 @@ static void collect_subsystems(hc_monitor_metrics_t *m)
         if (m->temperature_valid)
             m->temperature_age_us = (uint64_t)(now - telemetry.temperature.latest_attempt.sampled_us);
     }
-    hc_safety_snapshot_t safety;
-    m->safety_valid = hc_snapshots_get_safety(&safety);
-    if (m->safety_valid) m->safety_status = safety.safety_status;
+    m->safety_valid = hc_snapshots_get_safety(&m->safety) &&
+        m->safety.revision != 0 && m->safety.timestamp_us >= 0 &&
+        m->safety.timestamp_us <= esp_timer_get_time();
+    if (m->safety_valid) m->safety_status = m->safety.safety_status;
     hc_emergency_state_t emergency;
     m->emergency_valid = hc_emergency_get(&emergency);
     if (m->emergency_valid) {
         m->emergency_latched = emergency.latched;
         m->emergency_reason = emergency.reason;
+        m->emergency_generation = emergency.generation;
+        m->emergency_cause_flags = emergency.cause_flags;
     }
     m->communication_status = HC_SUBSYSTEM_UNIMPLEMENTED;
     /* Independently published owner metrics, not Control's mailbox. Native
@@ -289,6 +292,31 @@ static const char *status_name(hc_subsystem_status_t status)
     }
 }
 
+#endif
+
+#if HC_DIAG_SAFETY_ENABLED
+static const char *protection_name(hc_protection_condition_t condition)
+{
+    switch (condition) {
+    case HC_PROTECTION_NORMAL: return "NORMAL";
+    case HC_PROTECTION_WARNING: return "WARNING";
+    case HC_PROTECTION_PENDING: return "PENDING";
+    case HC_PROTECTION_CONFIRMED: return "CONFIRMED";
+    case HC_PROTECTION_UNAVAILABLE: return "UNAVAILABLE";
+    default: return "UNKNOWN";
+    }
+}
+
+static void report_protection_channel(const char *name, const hc_protection_channel_t *c,
+                                      bool request_valid, bool requested)
+{
+    ESP_LOGI(TAG, "SAFETY %s Condition=%s Health=%d Qualified=%u Warning=%u Pending=%u "
+             "Samples=%" PRIu32 " ConfirmationUs=%" PRIu64 " LastSeq=%" PRIu64 " Requested=%s",
+             name, protection_name(c->condition), (int)c->quality.health,
+             (unsigned)c->qualified, (unsigned)c->warning, (unsigned)c->pending,
+             c->confirming_samples, c->confirmation_us, c->last_sequence,
+             request_valid ? (requested ? "ACCELERATED" : "NORMAL") : "N/A");
+}
 #endif
 
 #if HC_DIAG_TELEMETRY_ENABLED
@@ -633,9 +661,34 @@ static void report(const hc_system_snapshot_t *system)
     report_energy(m);
 #endif
 #if HC_DIAG_SAFETY_ENABLED
-    ESP_LOGI(TAG, "SAFETY Status=%s Latch=%s",
+    const hc_safety_snapshot_t *s = &m->safety;
+    const char *protection = "N/A";
+    if (m->emergency_valid && m->emergency_latched) protection = "RED";
+    else if (m->emergency_valid && m->safety_valid)
+        protection = s->safety_status == HC_SUBSYSTEM_READY &&
+            !s->current.warning && !s->temperature.warning ? "GREEN" : "YELLOW";
+    ESP_LOGI(TAG, "SAFETY Status=%s Latch=%s Protection=%s",
              m->safety_valid ? status_name(m->safety_status) : "N/A",
-             m->emergency_valid ? (m->emergency_latched ? "SET" : "CLEAR") : "N/A");
+             m->emergency_valid ? (m->emergency_latched ? "SET" : "CLEAR") : "N/A", protection);
+    if (m->emergency_valid)
+        ESP_LOGI(TAG, "SAFETY Generation=%" PRIu32 " FirstCause=%d Flags=0x%08" PRIx32,
+                 m->emergency_generation, (int)m->emergency_reason, m->emergency_cause_flags);
+    if (m->safety_valid) {
+        report_protection_channel("Current", &s->current, s->acquisition_request_valid, s->current_accelerated);
+        report_protection_channel("Temperature", &s->temperature, s->acquisition_request_valid, s->temperature_accelerated);
+        ESP_LOGI(TAG, "SAFETY ServiceIntervalUs=%" PRIu64 " Max=%" PRIu64
+                 " InputReadErrors=%" PRIu32 " PublicationErrors=%" PRIu32,
+                 s->service_interval_us, s->max_service_interval_us,
+                 s->input_read_errors, s->publication_errors);
+        if (s->trip.valid) {
+            if (s->trip.current_valid)
+                ESP_LOGI(TAG, "SAFETY Trip current=%" PRId64 " uA", s->trip.current_ua);
+            else ESP_LOGI(TAG, "SAFETY Trip current=N/A");
+            if (s->trip.temperature_valid)
+                ESP_LOGI(TAG, "SAFETY Trip temperature=%d/16 C", (int)s->trip.temperature_q4);
+            else ESP_LOGI(TAG, "SAFETY Trip temperature=N/A");
+        }
+    }
 #endif
 #if HC_DIAG_INPUT_AUDIO_ENABLED
     const hc_monitor_task_t *input = &m->tasks[HC_TASK_INPUT];

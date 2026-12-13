@@ -132,6 +132,7 @@ Eleven logical views: System, Control, Commands, Power, Presentation, Render & T
 | Animation layer profiling | Off; explicit debug profile | Per-effect layer timing, bounded overhead, NORMAL default | Approved, planned; ANM-O05/08 |
 | Control / Render / Encode / DMA profiling | Off detailed profiling | Measure bounded latency/overhead; basic metrics independent | Planned; CTL-O04/07/09, LED-O05 |
 | Communication diagnostics | Basic when active; detailed off | Link status (ONLINE after authenticated short catalogue-summary probe), loss, independent catalogue synchronization status, no credentials logged | Approved, planned; COM-O09 |
+| Functional Safety (M05.A) | Always active after RELEASE; 10 ms configured service | Native current/temperature, independent Warning/confirmation, acquisition requests, retained first/additional cause, zero-wait Safety snapshot. Existing HC_DIAG_SAFETY_ENABLED controls formatting only. No new disable flag, task, queue or timer; no production activation. Initial thresholds/gaps in safety_config.h; existing acquisition timing remains in sensor configs. | Source implemented; partial native evaluator host evidence; full integration/Build/runtime pending; SAF-O01/02/03/06 |
 | Fault injection | Off; controlled test build or host | Isolate load; no Safety bypass, separately approved hardware tests | Planned; MCU-O03, SAF-O01–07, CTL-O01–09 |
 | Watchdog / Core Dump diagnostics | Protective mechanisms active | Verify reset/retention with matching artifacts; no auto ON or erase | Approved target; MCU-O03/05 |
 

@@ -73,13 +73,6 @@ BaseType_t xTaskNotifyIndexedFromISR(TaskHandle_t task, UBaseType_t index, uint3
     *woken = pdTRUE;
     return xTaskNotifyIndexed(task, index, bits, action);
 }
-bool hc_snapshots_publish_safety(const hc_safety_snapshot_t *snapshot)
-{
-    assert(lock_depth == 0 && snapshot->emergency_latched);
-    assert(control_notifications & HC_NOTIFY_CONTROL_EMERGENCY);
-    assert(render_notifications & HC_NOTIFY_RENDER_REVOKE);
-    return true;
-}
 static int timer_token;
 static bool timer_created, timer_active, timer_start_error, snapshot_busy;
 static uint64_t timer_due, render_ack;
@@ -472,6 +465,10 @@ static void tx_scenario(void)
         owner = &owner_token;
         hc_emergency_state_t latch;
         assert(hc_emergency_get(&latch) && latch.latched && latch.reason == HC_EMERGENCY_RENDER_FAULT);
+        assert(latch.cause_flags == ((1U << HC_EMERGENCY_RENDER_FAULT) | (1U << HC_EMERGENCY_UNIMPLEMENTED)));
+        assert(latch.cause_occurrences[HC_EMERGENCY_RENDER_FAULT] == 1U &&
+               latch.cause_occurrences[HC_EMERGENCY_UNIMPLEMENTED] == 1U);
+        assert(!hc_emergency_publish(HC_EMERGENCY_OVERCURRENT)); /* wrong owner */
     }
     if (scenario == 26 || scenario == 27 || scenario == 30 || scenario == 31) {
         assert(!hc_tx_admission_allowed() && !hc_tx_admission_reserve());

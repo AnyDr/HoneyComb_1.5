@@ -59,7 +59,7 @@ flowchart TD
     F -->|Repair and reset| B
 ```
 
-Power phases have finite deadlines per chapter 02; emergency does not wait for them. The system-transition working brightness is independent of the stored user brightness; exact zero-brightness transition behavior is agreed before implementation.
+Power phases have finite deadlines per chapter 02; emergency does not wait for presentation or DMA. Capture system-transition working brightness from stored user brightness at admission, without modifying settings. Zero brightness remains dark in ON/OFF as in V1.0, while mandatory frame completion and the power sequence remain required. Implement permanent Control contracts in M05; actual Animation Engine and visual transitions are integrated in M06, without a temporary engine or registry.
 
 ## 3. Boot and initialization
 

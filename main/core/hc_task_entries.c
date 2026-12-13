@@ -7,6 +7,8 @@
 #include "hc_bootstrap.h"
 #include "hc_commands.h"
 #include "hc_emergency.h"
+#include "hc_safety.h"
+#include "safety_config.h"
 #include "hc_snapshots.h"
 #include "hc_tasks.h"
 #include "hc_system_monitor.h"
@@ -72,15 +74,12 @@ void hc_task_safety_entry(void *parameters)
     if (!acknowledge_release(HC_TASK_SAFETY)) {
         park_aborted(HC_TASK_SAFETY);
     }
-    bool reported = false;
     for (;;) {
-        /* Retained Render fault is authoritative even if notification coalesces.
-         * This is only the fault-to-latch path, not functional Safety (M05). */
-        hc_render_fault_t fault;
-        if (!reported && hc_render_fault_get(&fault) && fault.count != 0U) {
-            reported = hc_emergency_publish(HC_EMERGENCY_RENDER_FAULT);
-        }
-        wait_notification();
+        hc_safety_service();
+        /* Notifications wake early; absence of notifications cannot stop the
+         * protection checks. No independent timer or additional task. */
+        const TickType_t ticks = pdMS_TO_TICKS(HC_SAFETY_SERVICE_INTERVAL_MS);
+        wait_notification_for(ticks ? ticks : 1U);
     }
 }
 

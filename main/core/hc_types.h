@@ -80,7 +80,10 @@ typedef enum {
 typedef enum {
     HC_EMERGENCY_NONE = 0,
     HC_EMERGENCY_UNIMPLEMENTED,
-    HC_EMERGENCY_RENDER_FAULT
+    HC_EMERGENCY_RENDER_FAULT,
+    HC_EMERGENCY_OVERCURRENT,
+    HC_EMERGENCY_OVERTEMPERATURE,
+    HC_EMERGENCY_REASON_COUNT
 } hc_emergency_reason_t;
 
 typedef struct {
@@ -237,6 +240,34 @@ typedef struct {
     hc_subsystem_status_t telemetry_status;
 } hc_telemetry_snapshot_t;
 
+typedef enum {
+    HC_PROTECTION_UNAVAILABLE = 0,
+    HC_PROTECTION_NORMAL,
+    HC_PROTECTION_WARNING,
+    HC_PROTECTION_PENDING,
+    HC_PROTECTION_CONFIRMED
+} hc_protection_condition_t;
+
+typedef struct {
+    hc_sensor_quality_t quality;
+    hc_protection_condition_t condition;
+    bool warning, pending, confirmed, qualified;
+    uint32_t confirming_samples;
+    uint64_t confirmation_us, last_sequence;
+    int64_t last_sample_us, last_completion_us;
+} hc_protection_channel_t;
+
+/* Frozen native data at the first protective decision. Output and recovery
+ * results are not available until the corresponding Control/Recovery stages. */
+typedef struct {
+    bool valid, current_valid, temperature_valid;
+    int64_t accepted_us, current_sample_us, temperature_sample_us;
+    int64_t current_ua;
+    int16_t temperature_q4;
+    hc_sensor_quality_t current_quality, temperature_quality;
+    bool current_extrapolated, current_context_changed;
+} hc_safety_trip_t;
+
 typedef struct {
     int64_t timestamp_us;
     uint32_t revision;
@@ -245,6 +276,12 @@ typedef struct {
     hc_subsystem_status_t safety_status;
     bool acquisition_request_valid;
     bool current_accelerated, temperature_accelerated;
+    hc_protection_channel_t current, temperature;
+    hc_safety_trip_t trip;
+    uint32_t emergency_generation, cause_flags;
+    uint32_t cause_occurrences[HC_EMERGENCY_REASON_COUNT];
+    uint32_t input_read_errors, publication_errors;
+    uint64_t service_interval_us, max_service_interval_us;
 } hc_safety_snapshot_t;
 
 typedef enum { HC_FRAME_USER = 0, HC_FRAME_SYSTEM, HC_FRAME_BLACK } hc_frame_kind_t;
@@ -362,6 +399,8 @@ typedef struct {
     uint64_t energy_elapsed_us;
     bool energy_time_valid;
     hc_emergency_reason_t emergency_reason;
+    uint32_t emergency_generation, emergency_cause_flags;
+    hc_safety_snapshot_t safety;
     hc_subsystem_status_t control_status, power_status, renderer_status, transport_status;
     hc_subsystem_status_t telemetry_status, safety_status, communication_status;
     /* Render diagnostics copied independently of the Control mailbox. */

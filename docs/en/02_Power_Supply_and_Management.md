@@ -89,7 +89,23 @@ ON/OFF execute mandatory system visual transitions tied to power events. They re
 
 ON: circle → flash → blend; OFF: blend → flash → contraction to darkness. Repeated ON/OFF in the corresponding state or current transition is idempotent (NO_CHANGE with actual state, not completion of an unfinished transition); an opposite ordinary command during a transition returns BUSY. POWER_TOGGLE is EC11-only. EC11, VC-02 and ESP-NOW have equal rank; link loss does not change power automatically. Safety preempts any transition, prohibits new transfers independently of FIFO and does not wait for visual transition, black frame, DMA or sound. On /OE failure, attempt Gate OFF without waiting for the normal guard; GPIO/SPI failures enter FAULT with best-effort shutdown. Render retains in-flight DMA until completion; permission check and SPI submission are synchronized; reauthorization requires quiescence. Recovery after a trip is manual, without automatic activation after reset or network restoration. Command and completion contract: [06 — Command & State Management](06_Command_and_State_Management.md).
 
-Power phases have finite monotonic deadlines independent of task progress and the 100 ms SPI transaction timeout. Initial upper bounds for STARTING, STOPPING, mandatory completion and emergency output-command latency are defined and approved before implementation; measured latency qualifies them. Expiry is F3 with best-effort protective off, not a delayed retry or successful transition. TX admission/revocation follows chapter 03; an already admitted submission may finish after revocation. User brightness zero guarantees black user frames; system transitions use their separately defined working brightness without changing user settings. Their zero-user-brightness behavior is fixed before implementation (CTL-O02).
+Power phases have finite monotonic deadlines independent of task progress and the 100 ms SPI transaction timeout. Initial approved budgets (ms) are:
+
+| Phase / operation | Minimum guard / nominal duration | Upper budget |
+| --- | ---: | ---: |
+| Gate ON to /OE LOW | 100 | 200 |
+| /OE LOW to TX grant | 1 | 50 |
+| ON / OFF visual transition | 1400 / 1320 | Within overall phase |
+| Drain already admitted TX on OFF | — | 150 |
+| Mandatory endpoint completion | — | 250 |
+| /OE HIGH to Gate LOW | 10 | 100 |
+| STARTING / STOPPING overall | — | 2500 each |
+| Emergency acceptance to /OE HIGH command | Immediate service | 50 |
+| Emergency acceptance to Gate LOW command (overall) | Same minimum 10 ms after successful /OE HIGH | 300 |
+
+The 150 ms drain and 250 ms endpoint budgets do not extend the 100 ms SPI transaction timeout. The 300 ms emergency budget is an upper software deadline, not an intentional delay or a measured physical safety limit. Reuse the same off sequence with emergency bypass of presentation/DMA waits; no extra timer or duplicate FSM solely to meet these initial targets. On /OE command failure attempt Gate LOW immediately. Expiry is F3 with best-effort protective off even after deadline, never a delayed retry or successful transition. Qualify actual timing; adjust centralized initial budgets with owner agreement when measurements justify it rather than adding unnecessary mechanisms. TX admission/revocation follows chapter 03; an already admitted submission may finish after revocation.
+
+User brightness zero guarantees black user frames. As in V1.0, capture working brightness from stored user brightness at the transition admission; if zero, ON/OFF remain dark, with mandatory frame endpoints and power sequence unchanged. At nonzero brightness use the approved transition scaling and clamp, without changing user settings (CTL-O02).
 
 ## 5. Protection
 

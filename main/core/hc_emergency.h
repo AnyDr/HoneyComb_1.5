@@ -12,6 +12,8 @@ typedef struct {
     uint32_t generation;
     int64_t timestamp_us;
     hc_emergency_reason_t reason;
+    uint32_t cause_flags;
+    uint32_t cause_occurrences[HC_EMERGENCY_REASON_COUNT];
 } hc_emergency_state_t;
 
 bool hc_emergency_init(void);

@@ -221,8 +221,8 @@ bool hc_snapshots_get_telemetry_inputs(hc_control_state_t *control, hc_safety_sn
 
 bool hc_snapshots_publish_safety(const hc_safety_snapshot_t *snapshot)
 {
-    if (snapshot == NULL || s_snapshot_mutex == NULL ||
-        xSemaphoreTake(s_snapshot_mutex, portMAX_DELAY) != pdTRUE) {
+    if (!snapshot || !snapshot_owner(HC_TASK_SAFETY) || !s_snapshot_mutex ||
+        xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) {
         return false;
     }
     s_safety = *snapshot;
@@ -233,7 +233,7 @@ bool hc_snapshots_publish_safety(const hc_safety_snapshot_t *snapshot)
 bool hc_snapshots_get_safety(hc_safety_snapshot_t *copy)
 {
     if (copy == NULL || s_snapshot_mutex == NULL ||
-        xSemaphoreTake(s_snapshot_mutex, portMAX_DELAY) != pdTRUE) {
+        xSemaphoreTake(s_snapshot_mutex, 0) != pdTRUE) {
         return false;
     }
     *copy = s_safety;

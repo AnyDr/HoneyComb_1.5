@@ -4,8 +4,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#include "hc_snapshots.h"
 #include "hc_tasks.h"
+
+_Static_assert(HC_EMERGENCY_REASON_COUNT <= 32, "Emergency cause mask width");
 
 static portMUX_TYPE s_emergency_lock = portMUX_INITIALIZER_UNLOCKED;
 static hc_emergency_state_t s_emergency;
@@ -61,44 +62,36 @@ bool hc_emergency_init(void)
 
 bool hc_emergency_publish(hc_emergency_reason_t reason)
 {
-    /* Safety-owned task-context API. No ISR or external producer may use it. */
-    if (reason == HC_EMERGENCY_NONE) {
-        return false;
-    }
+    /* Safety owns the latch; no diagnostic mutex or I/O on this path. */
+    if (reason <= HC_EMERGENCY_NONE || reason >= HC_EMERGENCY_REASON_COUNT ||
+        !owned_by(HC_TASK_SAFETY)) return false;
     const int64_t now = esp_timer_get_time();
-    hc_emergency_state_t state;
+    if (now < 0) return false;
     portENTER_CRITICAL(&s_emergency_lock);
     const bool ok = s_initialized;
+    bool first = false;
     if (ok) {
         if (!s_emergency.latched) {
+            first = true;
             s_emergency.latched = true;
             s_emergency.generation++;
             s_emergency.timestamp_us = now;
             s_emergency.reason = reason;
         }
+        s_emergency.cause_flags |= UINT32_C(1) << (unsigned)reason;
+        if (s_emergency.cause_occurrences[reason] != UINT32_MAX)
+            ++s_emergency.cause_occurrences[reason];
         s_tx_permission = false; /* Do not release an existing reservation. */
-        state = s_emergency;
     }
     portEXIT_CRITICAL(&s_emergency_lock);
-    if (!ok) {
-        return false;
+    if (!ok) return false;
+
+    /* Only the new emergency wakes both owners; subsequent causes are retained
+     * without restarting the shutdown. Render faults also close admission locally. */
+    if (first) {
+        notify_task(HC_TASK_CONTROL, HC_NOTIFY_CONTROL_EMERGENCY);
+        notify_task(HC_TASK_RENDER, HC_NOTIFY_RENDER_REVOKE);
     }
-
-    /* Notify both owners before any diagnostic mutex. Existing DMA ownership
-     * is retained until its matching result, irrespective of the latch. */
-    notify_task(HC_TASK_CONTROL, HC_NOTIFY_CONTROL_EMERGENCY);
-    notify_task(HC_TASK_RENDER, HC_NOTIFY_RENDER_REVOKE);
-
-    /* A diagnostic projection of the authoritative latch, written by Safety
-     * through this API. Never delay the Control notification on this mutex. */
-    const hc_safety_snapshot_t snapshot = {
-        .timestamp_us = state.timestamp_us,
-        .revision = state.generation,
-        .emergency_latched = state.latched,
-        .reason = state.reason,
-        .safety_status = HC_SUBSYSTEM_UNIMPLEMENTED,
-    };
-    (void)hc_snapshots_publish_safety(&snapshot);
     return true;
 }
 
