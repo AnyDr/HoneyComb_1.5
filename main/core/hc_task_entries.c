@@ -6,6 +6,7 @@
 
 #include "hc_bootstrap.h"
 #include "hc_commands.h"
+#include "hc_event_diagnostics.h"
 #include "hc_control_policy.h"
 #include "hc_recovery_policy.h"
 #include "hc_power.h"
@@ -185,6 +186,41 @@ static bool dynamic_test_poll(int64_t deadline)
 }
 #endif
 
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED && !HC_DIAG_ACTIVE_PROFILE
+/* Observe owner state after service, never before protective output commands.
+ * No per-frame logs: emit only a new confirmed settings revision or first
+ * user endpoint after activation. All observations are software metadata. */
+static void trace_control(const hc_control_state_t *c)
+{
+    static bool seen, presented;
+    static hc_power_context_state_t previous_state;
+    static hc_power_snapshot_t previous;
+    static bool previous_tx;
+    static uint64_t confirmed;
+    const hc_measurement_context_t *m = &c->measurement_context;
+    const bool tx = hc_tx_admission_allowed();
+    if (!seen || previous_state != m->power_state || previous.phase != c->power.phase ||
+        previous.gate != c->power.gate || previous.oe != c->power.oe ||
+        previous.faults != c->power.faults || previous_tx != tx) {
+        (void)hc_event_diag_push(&(hc_event_diag_t){.timestamp_us = esp_timer_get_time(), .kind = HC_EVENT_POWER,
+            .data.power = {.before = seen ? previous_state : HC_CONTEXT_UNKNOWN,
+                .after = m->power_state, .phase = c->power.phase,
+                .gate = c->power.gate, .oe = c->power.oe, .faults = c->power.faults, .tx_allowed = tx}});
+        previous_state = m->power_state;
+        previous = c->power;
+        previous_tx = tx;
+        seen = true;
+    }
+    if (m->presentation_valid && (!presented || confirmed != m->confirmed_settings_revision)) {
+        (void)hc_event_diag_push(&(hc_event_diag_t){.timestamp_us = esp_timer_get_time(), .kind = HC_EVENT_PRESENTATION,
+            .data.presentation = {.revision = m->confirmed_settings_revision, .effect = m->effect_id,
+                .parameter = m->parameter, .brightness = m->brightness}});
+        confirmed = m->confirmed_settings_revision;
+    }
+    presented = m->presentation_valid;
+}
+#endif
+
 void hc_task_control_entry(void *parameters)
 {
     (void)parameters;
@@ -237,6 +273,9 @@ void hc_task_control_entry(void *parameters)
         if (hc_power_update_readiness(&power, &control, view)) state_dirty = true;
         if (hc_power_normal_service(&power, &control, view)) state_dirty = true;
         if (hc_power_service(&power, &control)) state_dirty = true;
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+        trace_control(&control);
+#endif
         if (transition_pending) {
             hc_emergency_state_t e;
             hc_command_result_t outcome = HC_COMMAND_RESULT_ACCEPTED;
@@ -461,8 +500,20 @@ void hc_task_control_entry(void *parameters)
                             next.timestamp_us = now;
                             if (hc_power_publish_user(&power, &next, candidate.selected != settings.selected,
                                                       emergency.generation, emergency.admission_epoch)) {
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+                                hc_event_diag_t event = {.kind = HC_EVENT_SETTINGS,
+                                    .data.settings = {.revision = next.desired_settings_revision,
+                                        .id = command.identifier, .source = command.source,
+                                        .before_brightness = control.desired_brightness, .after_brightness = next.desired_brightness,
+                                        .before_effect = control.desired_animation_id, .after_effect = next.desired_animation_id,
+                                        .before_parameter = control.desired_parameter, .after_parameter = next.desired_parameter}};
+#endif
                                 settings = candidate;
                                 control = next;
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+                                event.timestamp_us = esp_timer_get_time();
+                                (void)hc_event_diag_push(&event);
+#endif
                                 result = HC_COMMAND_RESULT_EXECUTED;
                             } else {
                                 hc_emergency_state_t e;
@@ -495,10 +546,16 @@ void hc_task_control_entry(void *parameters)
          * enough to let lower-priority Core 0 owners run. */
         if (hc_power_service(&power, &control)) {
             state_dirty = true;
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED && !HC_DIAG_ACTIVE_PROFILE
+            trace_control(&control);
+#endif
             (void)hc_tasks_progress_complete(HC_TASK_CONTROL);
             /* Publish updated state on the next pass, before a long idle wait. */
             continue;
         }
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED && !HC_DIAG_ACTIVE_PROFILE
+        trace_control(&control);
+#endif
         (void)hc_tasks_progress_complete(HC_TASK_CONTROL);
         if (control.power.phase == HC_POWER_PHASE_OFF_GATE_GUARD) {
             wait_notification_for(1U);

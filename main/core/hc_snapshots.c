@@ -262,7 +262,7 @@ bool hc_snapshots_publish_system(const hc_system_snapshot_t *snapshot)
         return false;
     }
     s_system = *snapshot;
-    s_system.led_activation_allowed = false; /* Foundation-only invariant. */
+    s_system.led_activation_allowed = false; /* Legacy bootstrap field, not runtime TX admission. */
     xSemaphoreGive(s_snapshot_mutex);
     return true;
 }

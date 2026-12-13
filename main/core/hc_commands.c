@@ -10,6 +10,7 @@
 #include "hc_snapshots.h"
 #include "hc_emergency.h"
 #include "hc_control_policy.h"
+#include "hc_event_diagnostics.h"
 
 static QueueHandle_t s_command_queue;
 static portMUX_TYPE s_stats_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -25,29 +26,34 @@ bool hc_commands_init(void)
     return s_command_queue != NULL;
 }
 
-static hc_command_result_t reject(hc_command_result_t result)
+static hc_command_result_t reject(const hc_command_t *command, hc_command_result_t result)
 {
     portENTER_CRITICAL(&s_stats_lock);
     ++s_stats.admission_rejected[result];
     if (result == HC_COMMAND_RESULT_BUSY) ++s_stats.rejection_busy;
     else ++s_stats.rejected_infrastructure;
     portEXIT_CRITICAL(&s_stats_lock);
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+    hc_event_diag_command(HC_EVENT_ADMISSION, command, result, esp_timer_get_time());
+#else
+    (void)command;
+#endif
     return result;
 }
 
 hc_command_result_t hc_commands_submit(const hc_command_t *command)
 {
     if (!hc_command_valid(command))
-        return reject(HC_COMMAND_RESULT_INVALID_ARGUMENT);
+        return reject(command, HC_COMMAND_RESULT_INVALID_ARGUMENT);
 
     const int64_t now = esp_timer_get_time();
     TaskHandle_t control = hc_tasks_get_control_handle();
     if (now < 0 || !control || !s_command_queue)
-        return reject(HC_COMMAND_RESULT_NOT_READY);
+        return reject(command, HC_COMMAND_RESULT_NOT_READY);
 
     hc_emergency_state_t emergency;
     if (!hc_emergency_get(&emergency))
-        return reject(HC_COMMAND_RESULT_NOT_READY);
+        return reject(command, HC_COMMAND_RESULT_NOT_READY);
     /* Local producers have observed an epoch before decoding the action.
      * Never restamp a pre-trip gesture/frame as a new manual request. POWER_OFF
      * is fail-safe but still obeys ordinary epoch/queue policy. */
@@ -56,23 +62,23 @@ hc_command_result_t hc_commands_submit(const hc_command_t *command)
             command->admission_epoch != emergency.admission_epoch ||
             command->timestamp_us < 0 || command->timestamp_us > now ||
             (emergency.generation != 0 && command->timestamp_us <= emergency.timestamp_us))
-            return reject(HC_COMMAND_RESULT_SAFETY_BLOCKED);
+            return reject(command, HC_COMMAND_RESULT_SAFETY_BLOCKED);
         /* Long press begins 1500 ms before submission; TTL starts at receipt,
          * not at the start of the physical gesture. */
     }
     if (emergency.latched && command->operation != HC_COMMAND_OP_POWER_OFF &&
         (!hc_command_manual_recovery(command) || now <= emergency.timestamp_us))
-        return reject(HC_COMMAND_RESULT_SAFETY_BLOCKED);
+        return reject(command, HC_COMMAND_RESULT_SAFETY_BLOCKED);
 
     if (!hc_tasks_mandatory_progress_ready())
-        return reject(HC_COMMAND_RESULT_NOT_READY);
+        return reject(command, HC_COMMAND_RESULT_NOT_READY);
 
     hc_control_state_t state;
     if (!hc_snapshots_get_control(&state))
-        return reject(HC_COMMAND_RESULT_BUSY);
+        return reject(command, HC_COMMAND_RESULT_BUSY);
     if (!state.valid || !state.settings_valid ||
         (state.control_status != HC_SUBSYSTEM_READY && state.control_status != HC_SUBSYSTEM_DEGRADED))
-        return reject(HC_COMMAND_RESULT_NOT_READY);
+        return reject(command, HC_COMMAND_RESULT_NOT_READY);
 
     /* Admission epoch is sampled before enqueue. A trip between this copy and
      * enqueue cannot authorize execution: Control rechecks the generation and
@@ -85,7 +91,7 @@ hc_command_result_t hc_commands_submit(const hc_command_t *command)
         portENTER_CRITICAL(&s_stats_lock);
         s_stats.approximate_high_water = HC_COMMAND_FIFO_LENGTH;
         portEXIT_CRITICAL(&s_stats_lock);
-        return reject(HC_COMMAND_RESULT_BUSY);
+        return reject(command, HC_COMMAND_RESULT_BUSY);
     }
 
     /* Approximate occupancy; a consumer may run before this sample. */
@@ -96,6 +102,9 @@ hc_command_result_t hc_commands_submit(const hc_command_t *command)
         s_stats.approximate_high_water = occupancy;
     portEXIT_CRITICAL(&s_stats_lock);
 
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+    hc_event_diag_command(HC_EVENT_ADMISSION, &queued, HC_COMMAND_RESULT_ACCEPTED, now);
+#endif
     xTaskNotifyIndexed(control, HC_NOTIFY_INDEX, HC_NOTIFY_CONTROL_COMMAND, eSetBits);
     return HC_COMMAND_RESULT_ACCEPTED;
 }
@@ -130,6 +139,9 @@ bool hc_commands_record_completion(const hc_command_t *command,
     if (result == HC_COMMAND_RESULT_UNSUPPORTED) ++s_stats.completed_unsupported;
     s_stats.last_completion = completion;
     portEXIT_CRITICAL(&s_stats_lock);
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+    hc_event_diag_command(HC_EVENT_COMPLETION, command, result, completion.timestamp_us);
+#endif
     return true;
 }
 

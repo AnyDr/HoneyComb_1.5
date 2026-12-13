@@ -14,6 +14,7 @@ HARNESS = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include "hc_tasks.h"
+#include "hc_event_diagnostics.h"
 #include "hc_emergency.h"
 #include "hc_control_policy.h"
 #include "hc_recovery_policy.h"
@@ -237,6 +238,29 @@ static void recovery_policy_tests(void)
     assert(BLOCK() == 0);
 #undef BLOCK
 }
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+static void event_ring_tests(void)
+{
+    assert(hc_tasks_init());
+    release(HC_TASK_CONTROL); release(HC_TASK_MONITOR);
+    owner = HC_TASK_CONTROL;
+    for (unsigned i = 0; i < HC_EVENT_DIAG_CAPACITY; ++i)
+        assert(hc_event_diag_push(&(hc_event_diag_t){.kind = HC_EVENT_BUTTON, .timestamp_us = i}));
+    assert(!hc_event_diag_push(&(hc_event_diag_t){.kind = HC_EVENT_MODE}));
+    hc_event_diag_t e;
+    uint32_t dropped = 0;
+    assert(!hc_event_diag_take(&e, &dropped));
+    owner = HC_TASK_MONITOR;
+    for (unsigned i = 0; i < HC_EVENT_DIAG_CAPACITY; ++i)
+        assert(hc_event_diag_take(&e, &dropped) && e.timestamp_us == i && dropped == 1);
+    assert(!hc_event_diag_take(&e, &dropped) && dropped == 1);
+    owner = HC_TASK_CONTROL;
+    assert(hc_event_diag_push(&(hc_event_diag_t){.kind = HC_EVENT_ROTATION, .timestamp_us = 100}));
+    owner = HC_TASK_MONITOR;
+    assert(hc_event_diag_take(&e, &dropped) && e.timestamp_us == 100 && dropped == 1);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     assert(argc == 2);
@@ -244,6 +268,9 @@ int main(int argc, char **argv)
     if (scenario < 3) progress_tests(scenario);
     else if (scenario == 3) recovery_ipc_tests();
     else if (scenario == 4) recovery_policy_tests();
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+    else if (scenario == 5) event_ring_tests();
+#endif
     else assert(false);
     printf("PASS recovery/progress scenario %d\n", scenario);
     return 0;
@@ -268,11 +295,12 @@ def main():
         command = [args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
         for path in (fixture, main_dir / "config", main_dir / "core", main_dir / "telemetry"):
             command.extend(["-I", str(path)])
-        subprocess.run(command + [str(main_dir / "core/hc_tasks.c"),
-                       str(main_dir / "core/hc_emergency.c"), str(source),
-                       "-o", str(binary)], check=True)
-        for scenario in range(5):
-            subprocess.run([str(binary), str(scenario)], check=True)
+        for enabled in (0, 1):
+            subprocess.run(command + [f"-DHC_DIAG_ENCODER_COMMANDS_ENABLED={enabled}",
+                           str(main_dir / "core/hc_tasks.c"), str(main_dir / "core/hc_emergency.c"),
+                           str(source), "-o", str(binary)], check=True)
+            for scenario in range(5 + enabled):
+                subprocess.run([str(binary), str(scenario)], check=True)
 
 
 if __name__ == "__main__":

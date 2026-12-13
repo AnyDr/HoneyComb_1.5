@@ -7,6 +7,7 @@
 #include "esp_err.h"
 #include "task_config.h"
 #include "system_monitor_config.h"
+#include "hc_event_diagnostics.h"
 
 static hc_task_registry_entry_t s_registry[HC_TASK_COUNT];
 static portMUX_TYPE s_registry_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -14,6 +15,11 @@ static bool s_initialized;
 static hc_input_metrics_t s_input_metrics;
 static hc_input_feedback_t s_feedback;
 static uint32_t s_feedback_dropped;
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+static hc_event_diag_t s_events[HC_EVENT_DIAG_CAPACITY];
+static unsigned s_event_read, s_event_count;
+static uint32_t s_event_dropped;
+#endif
 
 static bool valid_id(hc_task_id_t id)
 {
@@ -76,6 +82,10 @@ bool hc_tasks_init(void)
                HC_RENDER_TASK_PRIORITY, HC_RENDER_TASK_STACK_BYTES, false);
     portENTER_CRITICAL(&s_registry_lock);
     s_input_metrics = (hc_input_metrics_t){0};
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+    s_event_read = s_event_count = 0;
+    s_event_dropped = 0;
+#endif
     s_initialized = true;
     portEXIT_CRITICAL(&s_registry_lock);
     return true;
@@ -470,3 +480,46 @@ bool hc_tasks_mandatory_progress_ready(void)
     }
     return ready;
 }
+
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+bool hc_event_diag_push(const hc_event_diag_t *event)
+{
+    if (!event) return false;
+    TaskHandle_t monitor = NULL;
+    bool stored = false;
+    portENTER_CRITICAL(&s_registry_lock);
+    if (s_initialized) {
+        const hc_task_registry_entry_t *m = &s_registry[HC_TASK_MONITOR];
+        if (m->handle && !terminal_failure(m->startup_status)) {
+            monitor = m->handle;
+            if (s_event_count < HC_EVENT_DIAG_CAPACITY) {
+                s_events[(s_event_read + s_event_count) % HC_EVENT_DIAG_CAPACITY] = *event;
+                ++s_event_count;
+                stored = true;
+            } else if (s_event_dropped != UINT32_MAX) ++s_event_dropped;
+        } else if (s_event_dropped != UINT32_MAX) ++s_event_dropped;
+    }
+    portEXIT_CRITICAL(&s_registry_lock);
+    if (monitor) (void)xTaskNotifyIndexed(monitor, HC_NOTIFY_INDEX, HC_EVENT_DIAG_NOTIFY, eSetBits);
+    return stored;
+}
+
+bool hc_event_diag_take(hc_event_diag_t *event, uint32_t *dropped)
+{
+    if (!event || !dropped) return false;
+    const TaskHandle_t owner = xTaskGetCurrentTaskHandle();
+    bool taken = false;
+    portENTER_CRITICAL(&s_registry_lock);
+    if (s_initialized && owner && owner == s_registry[HC_TASK_MONITOR].handle) {
+        *dropped = s_event_dropped;
+        if (s_event_count) {
+            *event = s_events[s_event_read];
+            s_event_read = (s_event_read + 1U) % HC_EVENT_DIAG_CAPACITY;
+            --s_event_count;
+            taken = true;
+        }
+    }
+    portEXIT_CRITICAL(&s_registry_lock);
+    return taken;
+}
+#endif

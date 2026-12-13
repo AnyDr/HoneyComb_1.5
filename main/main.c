@@ -105,7 +105,7 @@ void app_main(void)
         oe_preload == ESP_OK && oe_config == ESP_OK && oe_retain == ESP_OK;
 
     ESP_LOGI(TAG, "HoneyComb V%s", esp_app_get_description()->version);
-    ESP_LOGI(TAG, "SYSTEM CONTROL INPUT MIGRATION / TX LOCKED | Reset reason=%d", (int)esp_reset_reason());
+    ESP_LOGI(TAG, "SYSTEM CONTROL / BOOT TX LOCKED | Reset reason=%d", (int)esp_reset_reason());
     report_inactive_command("Gate", HC_GPIO_MOSFET_GATE, "LOW",
                             gate_preload, gate_config, gate_retain);
     report_inactive_command("/OE", HC_GPIO_LEVEL_SHIFTER_OE, "HIGH",
@@ -124,9 +124,9 @@ void app_main(void)
     ESP_LOGI(TAG, "WDT effective IWDT=%dms both cores; TWDT=%ds panic=%d idle CPU0/1=%d/%d",
         CONFIG_ESP_INT_WDT_TIMEOUT_MS, CONFIG_ESP_TASK_WDT_TIMEOUT_S, CONFIG_ESP_TASK_WDT_PANIC,
         CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0, CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1);
-    ESP_LOGW(TAG, "Functional subsystems pending: normal ON/OFF frame endpoints and final recovery commit, PSU qualification, "
-                  "animation sources/production TX grant, Input, ESP-NOW");
-    ESP_LOGW(TAG, "LED activation prohibited; SPI/DMA initialized; TX admission locked");
+    ESP_LOGI(TAG, "DIAG EncoderCommands=%d (requires Monitor)", HC_DIAG_ENCODER_COMMANDS_ENABLED);
+    ESP_LOGW(TAG, "Qualification pending: electrical protection, PSU model, remaining animations and ESP-NOW");
+    ESP_LOGI(TAG, "Boot TX locked; functional power state reported by its owner");
 #if HC_DIAG_TEST_BLACK_FRAME_TX
     ESP_LOGW(TAG, "BlackFrameTX=1: isolated one-shot diagnostic after RELEASE; LED power/DATA must be disconnected");
 #elif HC_DIAG_TEST_STATIC_DIRTY
@@ -135,7 +135,7 @@ void app_main(void)
     ESP_LOGW(TAG, "Dynamic30FPS=1: isolated 60 s TX diagnostic after RELEASE; LED power/DATA must be disconnected");
 #endif
     if (gpio_commands_ok) {
-        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting System Control input migration");
+        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting System Control");
     } else {
         ESP_LOGE(TAG, "FOUNDATION_ONLY / GPIO_INIT_FAILED; electrical state unknown");
     }

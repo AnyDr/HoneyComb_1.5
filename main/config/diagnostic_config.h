@@ -63,6 +63,13 @@
 #define HC_TEMPERATURE_ENABLED 1
 #endif
 
+/* Encoder commands: semantic input, command/results, power, presentation
+ * and result audio events; independent of periodic UART report selection.
+ * Uses existing Monitor for output; no event storage when Monitor is off. */
+#ifndef HC_DIAG_ENCODER_COMMANDS_ENABLED
+#define HC_DIAG_ENCODER_COMMANDS_ENABLED 1
+#endif
+
 /* Encoder raw AB logging is independent of functional detent decoding. */
 #ifndef HC_ENCODER_RAW_AB_LOG
 #define HC_ENCODER_RAW_AB_LOG 0
@@ -125,6 +132,7 @@ HC_CHECK_DIAG_BOOL(HC_DIAG_INPUT_AUDIO_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_COMMUNICATION_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_IPC_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_ENCODER_RAW_AB_LOG);
+HC_CHECK_DIAG_BOOL(HC_DIAG_ENCODER_COMMANDS_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_CURRENT_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_TEMPERATURE_ENABLED);
 HC_CHECK_DIAG_BOOL(HC_DIAG_TEST_HEADLESS_RENDER);

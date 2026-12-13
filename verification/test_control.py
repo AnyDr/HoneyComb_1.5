@@ -18,6 +18,7 @@ HARNESS = r'''
 #include "hc_emergency.h"
 #include "hc_snapshots.h"
 #include "hc_tasks.h"
+#include "hc_event_diagnostics.h"
 #include "freertos/queue.h"
 #include "resource_config.h"
 
@@ -29,6 +30,15 @@ static int64_t now = 1000000;
 static bool ready = true, copy_busy, trip_on_send;
 static hc_emergency_state_t emergency;
 static hc_control_state_t state;
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+static unsigned event_count;
+static hc_event_diag_t last_event;
+bool hc_event_diag_push(const hc_event_diag_t *event)
+{
+    assert(!lock_depth && event && (event->kind == HC_EVENT_ADMISSION || event->kind == HC_EVENT_COMPLETION));
+    ++event_count; last_event = *event; return true;
+}
+#endif
 
 int64_t esp_timer_get_time(void) { assert(!lock_depth); return now; }
 TaskHandle_t xTaskGetCurrentTaskHandle(void) { return owner; }
@@ -224,6 +234,12 @@ static void queue_test(void)
 int main(void)
 {
     brightness(); policy(); queue_test();
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+    assert(event_count && last_event.kind == HC_EVENT_ADMISSION &&
+           last_event.data.command.source == HC_COMMAND_SOURCE_VC02 &&
+           last_event.data.command.operation == HC_COMMAND_OP_POWER_ON &&
+           last_event.data.command.result == HC_COMMAND_RESULT_ACCEPTED);
+#endif
     puts("PASS: Control policy, 256 raw values x 81 steps, extreme arithmetic, typed validation, TTL, FIFO, ownership and emergency generation");
     return 0;
 }
@@ -247,9 +263,11 @@ def main():
         command = [args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
         for path in (fixture, main_dir / "config", main_dir / "core"):
             command.extend(["-I", str(path)])
-        subprocess.run(command + [str(main_dir / "core/hc_commands.c"), str(source),
-                       "-o", str(binary)], check=True)
-        subprocess.run([str(binary)], check=True)
+        for enabled in (0, 1):
+            subprocess.run(command + [f"-DHC_DIAG_ENCODER_COMMANDS_ENABLED={enabled}",
+                           str(main_dir / "core/hc_commands.c"), str(source),
+                           "-o", str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,11 @@
 #include "hc_emergency.h"
 #include "hc_snapshots.h"
 #include "hc_tasks.h"
+#include "hc_event_diagnostics.h"
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED
+#include "animation_registry.h"
+#include "hc_encoder.h"
+#endif
 #include "resource_config.h"
 #include "hc_render_schedule.h"
 #include "current_sensor_config.h"
@@ -649,11 +654,11 @@ static void report(const hc_system_snapshot_t *system)
     report_commands(m);
 #endif
 #if HC_DIAG_POWER_ENABLED
-    ESP_LOGI(TAG, "POWER Status=%s Standby=%s BootInactiveCommandsAccepted=%s LEDActivationAllowed=%s",
+    ESP_LOGI(TAG, "POWER Status=%s Standby=%s BootInactiveCommandsAccepted=%s TXAdmissionSnapshot=%s",
              m->control_valid ? status_name(m->power_status) : "N/A",
              m->control_valid ? (m->standby ? "YES" : "NO") : "N/A",
              system->gpio_inactive_commands_confirmed ? "YES" : "NO",
-             system->led_activation_allowed ? "YES" : "NO");
+             m->render_metrics_valid ? (m->render_tx_permission ? "PERMITTED" : "LOCKED") : "N/A");
     if (m->control_valid && m->control.settings_valid) {
         const hc_power_snapshot_t *p = &m->control.power;
         ESP_LOGI(TAG, "POWER State=%d Phase=%d Gate=%s /OE=%s (commanded) StartBlockers=0x%08" PRIx32 " Faults=0x%08" PRIx32,
@@ -835,17 +840,193 @@ static void report(const hc_system_snapshot_t *system)
 }
 #endif
 
-/* Absolute monotonic deadlines; do not generate catch-up bursts after a
- * delayed sample or slow UART. At least one tick of sleep, then recheck. */
+/* Absolute monotonic deadlines also constrain event draining. */
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED
+static const char *event_mode(unsigned n)
+{
+    static const char *const names[] = {"BRIGHTNESS", "ANIMATION", "PARAMETER"};
+    return n < sizeof(names)/sizeof(names[0]) ? names[n] : "UNKNOWN";
+}
+static const char *event_source(unsigned n)
+{
+    static const char *const names[] = {"EC11", "VC02", "ESPNOW", "UNKNOWN"};
+    return n < sizeof(names)/sizeof(names[0]) ? names[n] : "UNKNOWN";
+}
+static const char *event_operation(unsigned n)
+{
+    static const char *const names[] = {"NONE", "POWER_TOGGLE", "ADJUST_BRIGHTNESS", "POWER_ON",
+        "POWER_OFF", "SELECT_ANIMATION", "NEXT_ANIMATION", "PREVIOUS_ANIMATION",
+        "ADJUST_ANIMATION_PARAMETER", "SET_ANIMATION_PARAMETER", "SET_BRIGHTNESS",
+        "STEP_BRIGHTNESS", "ADJUST_PRIMARY_PARAMETER", "SET_PRIMARY_PARAMETER_LIMIT", "OTA_START"};
+    return n < sizeof(names)/sizeof(names[0]) ? names[n] : "UNKNOWN";
+}
+static const char *event_result(unsigned n)
+{
+    static const char *const names[] = {"ACCEPTED", "EXECUTED", "BUSY", "REJECTED",
+        "SAFETY_BLOCKED", "UNSUPPORTED", "NO_CHANGE", "NOT_READY", "INVALID_ARGUMENT",
+        "INVALID_STATE", "EXPIRED", "FAULT_BLOCKED", "INTERRUPTED", "FAILED"};
+    return n < sizeof(names)/sizeof(names[0]) ? names[n] : "UNKNOWN";
+}
+static const char *event_state(unsigned n)
+{
+    static const char *const names[] = {"UNKNOWN", "BOOT", "STANDBY", "STARTING", "ACTIVE",
+        "STOPPING", "EMERGENCY", "FAULT"};
+    return n < sizeof(names)/sizeof(names[0]) ? names[n] : "UNKNOWN";
+}
+static const char *event_phase(unsigned n)
+{
+    static const char *const names[] = {"IDLE", "ON_GATE_GUARD", "ON_OE_GUARD", "ON_VISUAL",
+        "ON_USER_ENDPOINT", "OFF_DRAIN", "OFF_VISUAL", "OFF_BLACK_ENDPOINT", "OFF_GATE_GUARD"};
+    return n < sizeof(names)/sizeof(names[0]) ? names[n] : "UNKNOWN";
+}
+static const char *event_output(hc_power_output_t v)
+{
+    return v == HC_POWER_OUTPUT_LOW ? "LOW" : v == HC_POWER_OUTPUT_HIGH ? "HIGH" : "N/A";
+}
+static const char *event_effect(uint16_t id)
+{
+    const hc_animation_descriptor_t *d;
+    return hc_animation_registry_find(id, &d) == ESP_OK ? d->name : "UNKNOWN";
+}
+static void report_event(const hc_event_diag_t *e)
+{
+    const int64_t t = e->timestamp_us;
+    switch (e->kind) {
+    case HC_EVENT_BUTTON: {
+        const uint8_t b = e->data.button.bits;
+        ESP_LOGI("HC_INPUT", "t=%" PRId64 "us EC11%s%s%s%s%s Mode=%s Active=%u", t,
+            b & HC_ENCODER_BUTTON_PRESS ? " PRESS" : "", b & HC_ENCODER_BUTTON_RELEASE ? " RELEASE" : "",
+            b & HC_ENCODER_POWER_TOGGLE ? " LONG_PRESS" : "", b & HC_ENCODER_SINGLE_CLICK ? " SINGLE_CLICK" : "",
+            b & HC_ENCODER_DOUBLE_CLICK ? " DOUBLE_CLICK" : "", event_mode(e->data.button.mode), (unsigned)e->data.button.active);
+        break;
+    }
+    case HC_EVENT_ROTATION:
+        ESP_LOGI("HC_INPUT", "t=%" PRId64 "us EC11 Step=%+d Mode=%s %s", t, (int)e->data.rotation.steps,
+            event_mode(e->data.rotation.mode), e->data.rotation.eligible ? "COMMAND" : "IGNORED (inactive/stale)");
+        break;
+    case HC_EVENT_MODE:
+        ESP_LOGI("HC_INPUT", "t=%" PRId64 "us Mode %s -> %s%s", t, event_mode(e->data.mode.before),
+            event_mode(e->data.mode.after), e->data.mode.audible ? "" : " (silent reset)");
+        break;
+    case HC_EVENT_ADMISSION:
+    case HC_EVENT_COMPLETION: {
+        char args[72] = "";
+        if (!e->data.command.args_valid) {
+            (void)snprintf(args, sizeof(args), " Args=N/A");
+        } else switch (e->data.command.operation) {
+        case HC_COMMAND_OP_ADJUST_BRIGHTNESS:
+        case HC_COMMAND_OP_SET_BRIGHTNESS:
+            (void)snprintf(args, sizeof(args), " Raw=%" PRId32, e->data.command.value); break;
+        case HC_COMMAND_OP_STEP_BRIGHTNESS:
+        case HC_COMMAND_OP_ADJUST_PRIMARY_PARAMETER:
+            (void)snprintf(args, sizeof(args), " Steps=%+" PRId32, e->data.command.value); break;
+        case HC_COMMAND_OP_SELECT_ANIMATION:
+            (void)snprintf(args, sizeof(args), " Effect=0x%04x", (unsigned)e->data.command.animation); break;
+        case HC_COMMAND_OP_ADJUST_ANIMATION_PARAMETER:
+        case HC_COMMAND_OP_SET_ANIMATION_PARAMETER:
+            (void)snprintf(args, sizeof(args), " Effect=0x%04x Parameter=%u %s=%" PRId32,
+                (unsigned)e->data.command.animation, (unsigned)e->data.command.parameter,
+                e->data.command.operation == HC_COMMAND_OP_ADJUST_ANIMATION_PARAMETER ? "Steps" : "Value",
+                e->data.command.value); break;
+        case HC_COMMAND_OP_SET_PRIMARY_PARAMETER_LIMIT:
+            (void)snprintf(args, sizeof(args), " Limit=%s",
+                e->data.command.value == HC_COMMAND_LIMIT_MIN ? "MIN" : "MAX"); break;
+        default: break;
+        }
+        ESP_LOGI("HC_CMD", "t=%" PRId64 "us %s ID=%" PRIu32 " %s %s%s Result=%s",
+            t, e->kind == HC_EVENT_ADMISSION ? "ADMISSION" : "COMPLETION", e->data.command.id,
+            event_source(e->data.command.source), event_operation(e->data.command.operation), args,
+            event_result(e->data.command.result));
+        break;
+    }
+    case HC_EVENT_SETTINGS: {
+        const hc_animation_descriptor_t *d;
+        const hc_animation_parameter_descriptor_t *p = NULL;
+        if (hc_animation_registry_find(e->data.settings.after_effect, &d) == ESP_OK && d->parameter_count == 1U)
+            p = d->parameters;
+        if (e->data.settings.before_effect != e->data.settings.after_effect)
+            ESP_LOGI("HC_CMD", "t=%" PRId64 "us %s ID=%" PRIu32 " DesiredRev=%" PRIu64 " Effect %s -> %s | %s=%" PRId32 " %s Brightness=%u",
+                t, event_source(e->data.settings.source), e->data.settings.id, e->data.settings.revision,
+                event_effect(e->data.settings.before_effect), event_effect(e->data.settings.after_effect),
+                p ? p->name : "Parameter", e->data.settings.after_parameter, p ? p->units : "",
+                (unsigned)e->data.settings.after_brightness);
+        else if (e->data.settings.before_brightness != e->data.settings.after_brightness)
+            ESP_LOGI("HC_CMD", "t=%" PRId64 "us %s ID=%" PRIu32 " DesiredRev=%" PRIu64 " Brightness %u -> %u (raw)",
+                t, event_source(e->data.settings.source), e->data.settings.id, e->data.settings.revision,
+                (unsigned)e->data.settings.before_brightness, (unsigned)e->data.settings.after_brightness);
+        else
+            ESP_LOGI("HC_CMD", "t=%" PRId64 "us %s ID=%" PRIu32 " DesiredRev=%" PRIu64 " %s | %s %" PRId32 " -> %" PRId32 " %s",
+                t, event_source(e->data.settings.source), e->data.settings.id, e->data.settings.revision,
+                event_effect(e->data.settings.after_effect), p ? p->name : "Parameter",
+                e->data.settings.before_parameter, e->data.settings.after_parameter, p ? p->units : "");
+        break;
+    }
+    case HC_EVENT_POWER:
+        ESP_LOGI("HC_POWER", "t=%" PRId64 "us %s -> %s Phase=%s Gate=%s /OE=%s (commanded) TX=%s Faults=0x%08" PRIx32,
+            t, event_state(e->data.power.before), event_state(e->data.power.after), event_phase(e->data.power.phase),
+            event_output(e->data.power.gate), event_output(e->data.power.oe),
+            e->data.power.tx_allowed ? "PERMITTED" : "LOCKED", e->data.power.faults);
+        break;
+    case HC_EVENT_PRESENTATION:
+        ESP_LOGI("HC_RENDER", "t=%" PRId64 "us SettingsRev=%" PRIu64 " CONFIRMED (DMA) Brightness=%u Effect=%s Parameter=%" PRId32,
+            t, e->data.presentation.revision, (unsigned)e->data.presentation.brightness,
+            event_effect(e->data.presentation.effect), e->data.presentation.parameter);
+        break;
+    case HC_EVENT_AUDIO: {
+        static const char *const names[] = {"NONE", "ROTATION", "LIMIT", "ACTIVE", "STANDBY"};
+        const unsigned n = e->data.audio.event;
+        ESP_LOGI("HC_INPUT", "t=%" PRId64 "us Feedback=%s Request=%s", t,
+            n < sizeof(names)/sizeof(names[0]) ? names[n] : "UNKNOWN", e->data.audio.accepted ? "ACCEPTED" : "DROPPED");
+        break;
+    }
+    }
+}
+
+/* Limit each batch so even sustained input cannot starve the periodic sample.
+ * UART formatting runs only in the lowest-priority existing Monitor task. */
+static bool drain_events(uint64_t deadline)
+{
+    static uint32_t last_dropped;
+    for (unsigned i = 0; i < 8U; ++i) {
+        if ((uint64_t)esp_timer_get_time() >= deadline) return false;
+        hc_event_diag_t event;
+        uint32_t dropped = last_dropped;
+        const bool got = hc_event_diag_take(&event, &dropped);
+        if (dropped != last_dropped) {
+            ESP_LOGW(TAG, "EncoderCommands dropped=%" PRIu32 " (total)", dropped);
+            last_dropped = dropped;
+        }
+        if (!got) return false;
+        report_event(&event);
+    }
+    return true;
+}
+#endif
+
 static void wait_until(uint64_t deadline)
 {
     for (;;) {
         const uint64_t now = (uint64_t)esp_timer_get_time();
         if (now >= deadline) return;
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED
+        if (drain_events(deadline)) {
+            vTaskDelay(1U);
+            continue;
+        }
+        const uint64_t after = (uint64_t)esp_timer_get_time();
+        if (after >= deadline) return;
+        const uint64_t remaining = deadline - after;
+#else
         const uint64_t remaining = deadline - now;
+#endif
         uint64_t ticks = remaining / HC_TICK_US + (remaining % HC_TICK_US != 0U);
         if (ticks >= portMAX_DELAY) ticks = portMAX_DELAY - 1U;
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED
+        uint32_t notification;
+        (void)xTaskNotifyWaitIndexed(HC_NOTIFY_INDEX, 0U, UINT32_MAX, &notification, (TickType_t)ticks);
+#else
         vTaskDelay((TickType_t)ticks);
+#endif
     }
 }
 

@@ -183,7 +183,7 @@ static bool abort_created_tasks(const char *reason, hc_subsystem_status_t monito
 
 bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
 {
-    ESP_LOGI(TAG, "SYSTEM CONTROL INPUT MIGRATION / TX LOCKED");
+    ESP_LOGI(TAG, "SYSTEM CONTROL / BOOT TX LOCKED");
     if (!gpio_inactive_commands_ok) {
         ESP_LOGE(TAG, "FOUNDATION startup aborted: inactive GPIO initialization failed");
         return false;
@@ -308,14 +308,10 @@ bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
         (monitor_allowed ? HC_MONITOR_RELEASE_BIT : 0U) |
         (input_allowed ? HC_INPUT_RELEASE_BIT : 0U));
     ESP_LOGI(TAG, "Foundation startup barrier passed; RELEASE granted");
-#if HC_DIAG_TEST_BLACK_FRAME_TX
-    ESP_LOGW(TAG, "Functional lamp operation not implemented; isolated one-shot TX diagnostic selected");
-#elif HC_DIAG_TEST_STATIC_DIRTY
-    ESP_LOGW(TAG, "Functional lamp operation not implemented; isolated static TX diagnostic selected");
+#if HC_DIAG_ACTIVE_PROFILE
+    ESP_LOGW(TAG, "Isolated diagnostic profile; normal lamp power dispatch disabled");
 #else
-    ESP_LOGW(TAG, "Functional lamp operation not implemented; SPI/DMA initialized without TX");
+    ESP_LOGI(TAG, "System Control released; functional readiness and power state are owner-reported");
 #endif
-    ESP_LOGW(TAG, "LED activation prohibited");
-    ESP_LOGI(TAG, "STANDBY / FOUNDATION_ONLY");
     return true;
 }

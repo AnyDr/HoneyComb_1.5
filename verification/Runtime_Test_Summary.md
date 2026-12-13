@@ -1,8 +1,8 @@
 # HoneyComb V1.5 — Runtime Test Summary
 
-Repository: `AnyDr/HoneyComb_1.5` · Source checkpoint: `f0baa0f5af1aefeab18f6704a055284433d39ebc` · Evidence through M05.E partial thermal protection runtime (13 December 2026). M05.A source checkpoint: `7cfe1270a96235cc30ffe9b088b9b0c7dc9e1f6b`.
+Repository: `AnyDr/HoneyComb_1.5` · Source checkpoint: `f0baa0f5af1aefeab18f6704a055284433d39ebc` · Evidence through M06/M07 nominal software runtime (13 December 2026). M05.A source checkpoint: `7cfe1270a96235cc30ffe9b088b9b0c7dc9e1f6b`.
 
-Scope: compact working summary of the twenty-five supplied ESP32 runtime logs. Existing accepted results are retained; this is not a new qualification run. Verification Matrix remains the authoritative project evidence register. Append later tests to the same tables, without repeating accepted tests.
+Scope: compact working summary of supplied ESP32 runtime logs. Existing accepted results are retained; this is not a new qualification run. Verification Matrix remains the authoritative project evidence register. Append later tests to the same tables, without repeating accepted tests.
 
 ## 1. Runtime results
 
@@ -33,6 +33,7 @@ Scope: compact working summary of the twenty-five supplied ESP32 runtime logs. E
 | M05.C nominal | `7229e8c90` | 40 | 9 | PASS (nominal scope) | Power STANDBY/IDLE, commanded inactive, no trips |
 | M05.D nominal | `a09dd7e9c` | 35 | 8 | PASS (nominal scope) | Effective watchdog, four registered tasks, no late intervals |
 | M05.E thermal | N/A (boot not in excerpt) | 530 | 61 full + 1 partial | PASS (thermal/STANDBY scope only) | Physical sensor heating, latch, 467 us already-inactive response, cooling without clear |
+| M06/M07 System Control | `53ed7eb2d` | 40 | 9 | PARTIAL nominal software | ON/OFF, seven brightness steps by revisions/counters, 92 matching returns; event diagnostic gap |
 
 ## 2. Resources & stability
 
@@ -179,3 +180,8 @@ Owner directs remaining tests after implementation of the complete architecture.
 - Physical isolation, backup, electrical waveform, optical output, independent sensor accuracy, full-load safety, integrated protective fault response and ACTIVE context are not demonstrated by these logs. Nominal Safety and software STANDBY context are demonstrated. Nominal Telemetry acquisition, Energy Meter arithmetic and mixed software integration are demonstrated within the recorded scope.
 - Matching ELF/BIN/MAP, effective sdkconfig, exact local Git HEAD and physical verification records are absent from this archive. Host/build-only evidence remains in Verification Matrix; it is not reconstructed from runtime logs.
 - Dynamic Double Buffer nominal runtime accepted. M04.A nominal acquisition accepted, accuracy open. M04.B nominal acquisition and M04.C nominal scheduling accepted; M04.D nominal and mixed software integration PASS. ADC accuracy under TX remains open (TEL-O01); no more nominal repeat needed. Owner accepted M04 and paused development on 13 December 2026. M05.A/A.1 through M05.D nominal scopes accepted; M05.E actual thermal/STANDBY protection partial PASS; remaining tests deferred by owner to M09, next combined M06/M07 System Control using actual V1.0 code/tests before remaining effects, see PROJECT_STATUS. No additional nominal repetition required. Integrated protective faults, ACTIVE context, ESP-NOW and electrical qualification remain open. Profile A selected; alternate Profile B cancelled. Electrical waveform/chain and logging checks remain pending. Owner deferred target revoke/timeout/quarantine and remaining integrated faults to M09 qualification. No new hardware authorization. Latest integrated host regression not reported. Double Buffer selected; revisit single buffer only for actual resource constraints.
+
+
+## M06/M07 System Control nominal software excerpt
+
+Operator reported successful Build: image 377501 B (exact padded BIN not supplied), Flash Code 210754 B, Flash Data 82028 B, IRAM 73447 B, DRAM 33632 B, RTC SLOW 56 B. Log ELF prefix 53ed7eb2d, 40 s/9 Monitor samples, SHA256 aed1a36e6d1e171a1fdb2128c4848e876d10027b9a711857a90a014f02a3487e. All active diagnostic profiles off; boot RELEASE, four mandatory TWDT subscriptions, READY/GREEN after acquisition. At 20 s ACTIVE, 35 s STOPPING, 40 s STANDBY, 2 power completions, 9 accepted/executed EC11 commands, 9 feedback requests accepted, 9 detents/0 invalid/0 dropped, 10 button events. Brightness desired revision 1->8, final raw 30/255, White Light; 92 prepared/submitted/completed/returned, no misses/drops/transport faults, all two slots FREE and TX LOCKED at end, no publication/progress faults. Final heap free/min/largest 224144/217304/110592 B, HWM S/C/T/I/M/R 2096/2168/1296/1024/1736/3976 B, main HWM 1516 B, Monitor max collection 1668 us, no missed reports. Existing 21572 B retained core dump at boot; no new panic in excerpt. No matching local Git HEAD, complete build artifacts, physical isolation, PWM/GPIO timing or optical/electrical measurements supplied. Partial nominal software evidence, not full acceptance. User-reported diagnostics regression: no event-by-event encoder/command logs, stale bootstrap status; source correction tracked in PROJECT_STATUS. Audio request acceptance counters do not measure actual sound timing. No physical or integrated fault qualification inferred.

@@ -64,7 +64,7 @@ Input plays nine ordinary patterns from chapter 06 and emergency alarm from chap
 
 ## 5. Diagnostics
 
-Input & Audio thematic group, no additional task or mandatory separate snapshot. Status/progress/service time/misses; EC11 mode/steps/invalid/dropped/button events; VC-02 valid/invalid/unknown frames, UART errors/recovery, last valid frame age; buzzer availability/pattern/priority/dropped/errors. Silence or lack of motion does not prove failure. Raw AB, standby input debug, UART frame debug and buzzer diagnostics off by default. Explicit isolated standby diagnostics without LED activation, headless render separate. No Safety/TX permission bypass. Exact new symbols after implementation; see Diagnostic Configuration.
+Input & Audio thematic group, no additional task or mandatory separate snapshot. Status/progress/service time/misses; EC11 mode/steps/invalid/dropped/button events; VC-02 valid/invalid/unknown frames, UART errors/recovery, last valid frame age; buzzer availability/pattern/priority/dropped/errors. Silence or lack of motion does not prove failure. Encoder Commands (`HC_DIAG_ENCODER_COMMANDS_ENABLED`) logs semantic press/release, recognized clicks/long press, signed detents including inactive/stale suppression, and mode changes through the shared bounded Monitor event stream (chapter 06). Feedback request acceptance is logged, not measured PWM duration. Raw AB, isolated standby command execution, UART frame debug and detailed buzzer diagnostics are separate and off by default. Explicit isolated standby diagnostics without LED activation, headless render separate. No Safety/TX permission bypass. Exact new symbols after implementation; see Diagnostic Configuration.
 
 ## 6. Registers and sources
 

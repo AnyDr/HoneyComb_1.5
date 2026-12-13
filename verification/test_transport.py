@@ -186,7 +186,7 @@ def main():
             target = fixture / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(content, encoding="utf-8")
-        command = [args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror"]
+        command = [args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-DHC_DIAG_ENCODER_COMMANDS_ENABLED=0"]
         for path in (fixture, main_dir / "config", main_dir / "render", main_dir / "transport", main_dir / "core", main_dir / "telemetry", main_dir / "input", main_dir, main_dir / "geometry", main_dir / "animations"):
             command.extend(["-I", str(path)])
         sources = [main_dir / "transport/hc_led_transport.c", main_dir / "render/hc_led_render.c",

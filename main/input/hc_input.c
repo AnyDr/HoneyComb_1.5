@@ -6,6 +6,7 @@
 #include "hc_emergency.h"
 #include "hc_snapshots.h"
 #include "hc_tasks.h"
+#include "hc_event_diagnostics.h"
 #include "esp_timer.h"
 #include "esp_log.h"
 
@@ -50,6 +51,10 @@ static void submit(hc_command_operation_t op, int32_t raw, int64_t event_us)
 static void set_mode(uint8_t mode, int64_t now, bool audible)
 {
     if (s_metrics.mode == mode) return;
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+    (void)hc_event_diag_push(&(hc_event_diag_t){.timestamp_us = now, .kind = HC_EVENT_MODE,
+        .data.mode = {.before = s_metrics.mode, .after = mode, .audible = audible}});
+#endif
     s_metrics.mode = mode;
     s_input_epoch_us = now;
     hc_encoder_cancel_clicks();
@@ -75,7 +80,13 @@ static void service_encoder(const hc_emergency_state_t *e, int64_t now)
     if (e->latched) set_mode(MODE_BRIGHTNESS, now, false);
     if (!active) hc_encoder_cancel_clicks();
     const uint8_t events = hc_encoder_poll_button();
-    if (events) increment(&s_metrics.button_events);
+    if (events) {
+        increment(&s_metrics.button_events);
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+        (void)hc_event_diag_push(&(hc_event_diag_t){.timestamp_us = now, .kind = HC_EVENT_BUTTON,
+            .data.button = {.bits = events, .mode = s_metrics.mode, .active = active}});
+#endif
+    }
     if (events & HC_ENCODER_POWER_TOGGLE) {
         submit(HC_COMMAND_OP_POWER_TOGGLE, 0, hc_encoder_gesture_start_us());
         s_last_interaction_us = now;
@@ -98,6 +109,11 @@ static void service_encoder(const hc_emergency_state_t *e, int64_t now)
         if (event.invalid) increment(&s_metrics.invalid_transitions);
         if (event.steps != 1 && event.steps != -1) continue;
         increment(&s_metrics.steps);
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+        (void)hc_event_diag_push(&(hc_event_diag_t){.timestamp_us = event.time_us, .kind = HC_EVENT_ROTATION,
+            .data.rotation = {.steps = event.steps, .mode = s_metrics.mode,
+                              .eligible = active && event.time_us > s_input_epoch_us}});
+#endif
         if (!active || event.time_us <= s_input_epoch_us) continue;
         switch (s_metrics.mode) {
         case MODE_BRIGHTNESS:
@@ -176,6 +192,10 @@ void hc_input_service(void)
             }
         }
         increment(accepted ? &s_metrics.feedback_accepted : &s_metrics.feedback_rejected);
+#if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
+        (void)hc_event_diag_push(&(hc_event_diag_t){.timestamp_us = esp_timer_get_time(), .kind = HC_EVENT_AUDIO,
+            .data.audio = {.event = feedback.event, .accepted = accepted}});
+#endif
     }
     hc_buzzer_service();
     hc_buzzer_emergency_status_t alarm;
