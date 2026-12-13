@@ -7,6 +7,7 @@
 #include "freertos/task.h"
 
 #include "hc_tasks.h"
+#include "hc_control_policy.h"
 
 _Static_assert(HC_EMERGENCY_REASON_COUNT <= 32, "Emergency cause mask width");
 
@@ -31,6 +32,24 @@ static int64_t s_dynamic_deadline_us;
 static hc_render_fault_t s_render_fault;
 static hc_power_fault_t s_power_fault;
 static hc_shutdown_record_t s_shutdown;
+static hc_recovery_record_t s_recovery;
+
+/* Under s_emergency_lock only. Counters track distinct status transitions,
+ * not repeated polling or repeated fault notification. */
+static void recovery_status_locked(hc_recovery_status_t status)
+{
+    if (s_recovery.status == status) return;
+    s_recovery.status = status;
+    uint32_t *count = NULL;
+    switch (status) {
+    case HC_RECOVERY_PENDING: count = &s_recovery.requests; break;
+    case HC_RECOVERY_DENIED: count = &s_recovery.denied; break;
+    case HC_RECOVERY_PROVISIONAL: count = &s_recovery.provisional; break;
+    case HC_RECOVERY_CANCELLED: count = &s_recovery.cancelled; break;
+    default: break;
+    }
+    if (count && *count != UINT32_MAX) ++*count;
+}
 
 static bool owned_by(hc_task_id_t id)
 {
@@ -61,6 +80,7 @@ bool hc_emergency_init(void)
     s_render_fault = (hc_render_fault_t){0};
     s_power_fault = (hc_power_fault_t){0};
     s_shutdown = (hc_shutdown_record_t){0};
+    s_recovery = (hc_recovery_record_t){0};
     s_initialized = true;
     portEXIT_CRITICAL(&s_emergency_lock);
     return true;
@@ -88,6 +108,8 @@ bool hc_emergency_publish(hc_emergency_reason_t reason)
         if (s_emergency.cause_occurrences[reason] != UINT32_MAX)
             ++s_emergency.cause_occurrences[reason];
         s_tx_permission = false; /* Do not release an existing reservation. */
+        if (s_recovery.status == HC_RECOVERY_PENDING || s_recovery.status == HC_RECOVERY_PROVISIONAL)
+            recovery_status_locked(HC_RECOVERY_CANCELLED);
     }
     portEXIT_CRITICAL(&s_emergency_lock);
     if (!ok) return false;
@@ -305,6 +327,8 @@ bool hc_render_fault_publish(hc_render_fault_reason_t reason, int32_t error)
     const bool ok = s_initialized;
     if (ok) {
         s_tx_permission = false;
+        if (s_recovery.status == HC_RECOVERY_PENDING || s_recovery.status == HC_RECOVERY_PROVISIONAL)
+            recovery_status_locked(HC_RECOVERY_CANCELLED);
         if (s_render_fault.count == 0U) {
             s_render_fault.first_reason = reason;
             s_render_fault.first_error = error;
@@ -343,6 +367,8 @@ bool hc_power_fault_publish(uint32_t flags, int32_t error)
             s_power_fault.first_timestamp_us = now;
         }
         s_power_fault.flags |= flags;
+        if (s_recovery.status == HC_RECOVERY_PENDING || s_recovery.status == HC_RECOVERY_PROVISIONAL)
+            recovery_status_locked(HC_RECOVERY_CANCELLED);
         if (s_power_fault.count != UINT32_MAX) ++s_power_fault.count;
     }
     portEXIT_CRITICAL(&s_emergency_lock);
@@ -380,6 +406,91 @@ bool hc_shutdown_record_get(hc_shutdown_record_t *copy)
     portENTER_CRITICAL(&s_emergency_lock);
     const bool ok = s_initialized;
     if (ok) *copy = s_shutdown;
+    portEXIT_CRITICAL(&s_emergency_lock);
+    return ok;
+}
+
+/* Receipt timestamp and identity are assigned by the trusted local ingress.
+ * The same command cannot be replayed as a new authorization. */
+static bool recovery_same(const hc_command_t *c)
+{
+    const hc_command_t *r = &s_recovery.command;
+    return c->source == r->source && c->device_id == r->device_id &&
+        c->session_id == r->session_id && c->identifier == r->identifier &&
+        c->timestamp_us == r->timestamp_us && c->operation == r->operation &&
+        c->origin == r->origin && c->emergency_generation == r->emergency_generation;
+}
+
+static bool recovery_live_locked(const hc_command_t *c, int64_t now)
+{
+    return s_initialized && s_emergency.latched &&
+        hc_command_manual_recovery(c) &&
+        c->emergency_generation == s_emergency.generation &&
+        c->timestamp_us > s_emergency.timestamp_us && now >= c->timestamp_us &&
+        now - c->timestamp_us < HC_COMMAND_TTL_US &&
+        !s_render_fault.count && !s_power_fault.count;
+}
+
+bool hc_recovery_request(const hc_command_t *c)
+{
+    if (!c || !owned_by(HC_TASK_CONTROL)) return false;
+    const int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_emergency_lock);
+    const bool ok = recovery_live_locked(c, now) &&
+        s_recovery.status != HC_RECOVERY_PENDING &&
+        s_recovery.status != HC_RECOVERY_PROVISIONAL &&
+        (s_recovery.status == HC_RECOVERY_NONE ||
+         c->timestamp_us > s_recovery.command.timestamp_us);
+    if (ok) {
+        s_recovery.command = *c;
+        s_recovery.blockers = 0;
+        recovery_status_locked(HC_RECOVERY_PENDING);
+    }
+    portEXIT_CRITICAL(&s_emergency_lock);
+    if (ok) notify_task(HC_TASK_SAFETY, HC_NOTIFY_SAFETY_RECOVERY);
+    return ok;
+}
+
+bool hc_recovery_get(hc_recovery_record_t *copy)
+{
+    if (!copy) return false;
+    const int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_emergency_lock);
+    const bool ok = s_initialized;
+    if (ok) {
+        *copy = s_recovery;
+        if ((copy->status == HC_RECOVERY_PENDING || copy->status == HC_RECOVERY_PROVISIONAL) &&
+            !recovery_live_locked(&copy->command, now)) copy->status = HC_RECOVERY_CANCELLED;
+    }
+    portEXIT_CRITICAL(&s_emergency_lock);
+    return ok;
+}
+
+bool hc_recovery_resolve(const hc_command_t *c, uint32_t blockers)
+{
+    if (!c || !owned_by(HC_TASK_SAFETY)) return false;
+    const int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_emergency_lock);
+    const bool ok = s_initialized && recovery_same(c) &&
+        (s_recovery.status == HC_RECOVERY_PENDING || s_recovery.status == HC_RECOVERY_PROVISIONAL);
+    if (ok) {
+        s_recovery.blockers = blockers;
+        recovery_status_locked(!recovery_live_locked(c, now) ||
+            (!blockers && (s_tx_permission || s_tx_reserved)) ? HC_RECOVERY_CANCELLED :
+            blockers ? HC_RECOVERY_DENIED : HC_RECOVERY_PROVISIONAL);
+    }
+    portEXIT_CRITICAL(&s_emergency_lock);
+    if (ok) notify_task(HC_TASK_CONTROL, HC_NOTIFY_CONTROL_RECOVERY);
+    return ok;
+}
+
+bool hc_recovery_cancel(const hc_command_t *c)
+{
+    if (!c || !owned_by(HC_TASK_CONTROL)) return false;
+    portENTER_CRITICAL(&s_emergency_lock);
+    const bool ok = s_initialized && recovery_same(c) && s_recovery.status != HC_RECOVERY_NONE;
+    if (ok && (s_recovery.status == HC_RECOVERY_PENDING || s_recovery.status == HC_RECOVERY_PROVISIONAL))
+        recovery_status_locked(HC_RECOVERY_CANCELLED);
     portEXIT_CRITICAL(&s_emergency_lock);
     return ok;
 }

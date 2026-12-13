@@ -48,8 +48,12 @@ hc_command_result_t hc_commands_submit(const hc_command_t *command)
     hc_emergency_state_t emergency;
     if (!hc_emergency_get(&emergency))
         return reject(HC_COMMAND_RESULT_NOT_READY);
-    if (emergency.latched && command->operation != HC_COMMAND_OP_POWER_OFF)
+    if (emergency.latched && command->operation != HC_COMMAND_OP_POWER_OFF &&
+        (!hc_command_manual_recovery(command) || now <= emergency.timestamp_us))
         return reject(HC_COMMAND_RESULT_SAFETY_BLOCKED);
+
+    if (!hc_tasks_mandatory_progress_ready())
+        return reject(HC_COMMAND_RESULT_NOT_READY);
 
     hc_control_state_t state;
     if (!hc_snapshots_get_control(&state))

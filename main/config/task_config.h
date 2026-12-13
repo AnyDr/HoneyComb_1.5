@@ -45,6 +45,13 @@
 #define HC_INPUT_SERVICE_INTERVAL_MS     10U
 #define HC_TELEMETRY_SERVICE_INTERVAL_MS 10U
 #define HC_RENDER_TARGET_FPS             30U
+#define HC_SAFETY_PROGRESS_TIMEOUT_US    100000U
+#define HC_CONTROL_PROGRESS_TIMEOUT_US   250000U
+#define HC_TELEMETRY_PROGRESS_TIMEOUT_US 250000U
+#define HC_RENDER_PROGRESS_TIMEOUT_US    250000U
+#define HC_INPUT_PROGRESS_TIMEOUT_US     250000U
+#define HC_MONITOR_PROGRESS_TIMEOUT_US   15000000U
+#define HC_COMM_PROGRESS_TIMEOUT_US      1000000U /* M08 */
 /* Monitor period has one definition in system_monitor_config.h.
  * Sensor measurement intervals differ from Telemetry's service interval.
  * Future render scheduling uses high-resolution deadlines, not tick rounding.

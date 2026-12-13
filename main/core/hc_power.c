@@ -188,6 +188,10 @@ bool hc_power_service(hc_power_runtime_t *r, hc_control_state_t *c)
     const int64_t now = esp_timer_get_time();
     const uint32_t revision = c->revision;
     const uint32_t old_faults = c->power.faults;
+    if (hc_tasks_progress_failed(HC_TASK_CONTROL, HC_TASK_SAFETY))
+        fault(c, HC_POWER_FAULT_SAFETY_PROGRESS);
+    if (hc_tasks_progress_failed(HC_TASK_CONTROL, HC_TASK_CONTROL))
+        fault(c, HC_POWER_FAULT_CONTROL_PROGRESS);
     if (now < 0 || (r->last_service_us >= 0 && now < r->last_service_us))
         fault(c, HC_POWER_FAULT_CLOCK);
     else r->last_service_us = now;

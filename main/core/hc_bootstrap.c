@@ -179,7 +179,7 @@ static bool abort_created_tasks(const char *reason, hc_subsystem_status_t monito
 
 bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
 {
-    ESP_LOGI(TAG, "M05.C PROTECTIVE OFF / TX LOCKED");
+    ESP_LOGI(TAG, "M05.D RECOVERY / PROGRESS / TX LOCKED");
     if (!gpio_inactive_commands_ok) {
         ESP_LOGE(TAG, "FOUNDATION startup aborted: inactive GPIO initialization failed");
         return false;

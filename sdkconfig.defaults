@@ -27,12 +27,17 @@ CONFIG_ESP_CONSOLE_UART_DEFAULT=y
 CONFIG_BOOTLOADER_WDT_ENABLE=y
 CONFIG_ESP_INT_WDT=y
 CONFIG_ESP_INT_WDT_CHECK_CPU1=y
+CONFIG_ESP_INT_WDT_TIMEOUT_MS=300
 CONFIG_ESP_TASK_WDT_EN=y
 CONFIG_ESP_TASK_WDT_INIT=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_ESP_TASK_WDT_TIMEOUT_S=5
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0=y
+CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1=y
 CONFIG_ESP_BROWNOUT_DET=y
 CONFIG_FREERTOS_CHECK_STACKOVERFLOW_CANARY=y
-# SDK watchdog timeouts/default idle-task coverage are not task qualification.
-# Application task registration/progress monitoring belongs to later work.
+# Four functional owners subscribe after RELEASE. Effective sdkconfig and
+# runtime registration/progress are checked separately from these defaults.
 
 CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 CONFIG_FREERTOS_USE_TRACE_FACILITY=y

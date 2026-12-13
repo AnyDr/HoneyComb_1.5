@@ -30,9 +30,20 @@ typedef struct {
     hc_subsystem_status_t subsystem_status;
     bool render_revision_valid;
     uint32_t render_revision;
+    hc_task_progress_t progress;
 } hc_task_registry_entry_t;
 
 bool hc_tasks_init(void);
+/* After RELEASE, owner registers once; after a completed service pass the
+ * same owner records progress and feeds its own TWDT. No SDK call under lock. */
+bool hc_tasks_progress_start(hc_task_id_t id);
+bool hc_tasks_progress_complete(hc_task_id_t id);
+uint32_t hc_tasks_progress_timeout_us(hc_task_id_t id);
+/* Observer checks deadline relative to its own RELEASE when target has not
+ * yet reported; registration failure is immediate, startup scheduling is not. */
+bool hc_tasks_progress_failed(hc_task_id_t observer, hc_task_id_t target);
+bool hc_tasks_mandatory_progress_ready(void);
+
 bool hc_tasks_get_entry(hc_task_id_t id, hc_task_registry_entry_t *copy);
 bool hc_tasks_mark_created(hc_task_id_t id, TaskHandle_t handle);
 bool hc_tasks_mark_entry_started(hc_task_id_t id);

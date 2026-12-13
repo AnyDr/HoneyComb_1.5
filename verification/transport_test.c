@@ -754,6 +754,11 @@ static void headless_scenario(void)
 #if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY
 /* Exercise the actual Control task entry with a deterministic cooperative
  * scheduler. SDK, bootstrap barrier and snapshot mutex are host fixtures. */
+bool hc_tasks_progress_start(hc_task_id_t id) { assert(id == HC_TASK_CONTROL); return true; }
+bool hc_tasks_progress_complete(hc_task_id_t id) { assert(id == HC_TASK_CONTROL); return true; }
+bool hc_tasks_progress_failed(hc_task_id_t observer, hc_task_id_t target)
+{ assert(observer == HC_TASK_CONTROL); (void)target; return false; }
+bool hc_tasks_mandatory_progress_ready(void) { return true; }
 bool hc_tasks_mark_entry_started(hc_task_id_t id) { return id == HC_TASK_CONTROL; }
 bool hc_bootstrap_acknowledge_task(hc_task_id_t id) { return id == HC_TASK_CONTROL; }
 bool hc_bootstrap_wait_prepare(hc_task_id_t id) { return id == HC_TASK_CONTROL; }

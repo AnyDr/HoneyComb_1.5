@@ -23,6 +23,8 @@ HARNESS = r'''
 #include "esp_err.h"
 
 static int tokens[HC_TASK_COUNT], lock_depth;
+bool hc_tasks_progress_failed(hc_task_id_t observer, hc_task_id_t target)
+{ assert(observer == HC_TASK_CONTROL); (void)target; return false; }
 static TaskHandle_t owner = &tokens[HC_TASK_CONTROL];
 static int64_t now = 1000000;
 static unsigned calls, fail_mask;

@@ -143,6 +143,7 @@ static void collect_task(hc_task_id_t id, hc_monitor_task_t *out)
     out->stack_bytes = entry.config.stack_bytes;
     out->startup_status = entry.startup_status;
     out->subsystem_status = entry.subsystem_status;
+    out->progress = entry.progress;
     if (!entry.creation_succeeded || entry.handle == NULL) return;
     /* Foundation retains TCBs even for parked tasks; no task deletion. */
     TaskStatus_t status;
@@ -605,6 +606,21 @@ static void report(const hc_system_snapshot_t *system)
      * emergency notifications and retained faults do not consult these switches. */
 #if HC_DIAG_SYSTEM_ENABLED
     report_system(m);
+    for (unsigned i = 0; i < HC_TASK_COUNT; ++i) {
+        const hc_monitor_task_t *t = &m->tasks[i];
+        const hc_task_progress_t *p = &t->progress;
+        const hc_task_config_t *cfg = hc_tasks_get_config((hc_task_id_t)i);
+        const char *name = cfg ? cfg->name : "N/A";
+        const char *wdt = !p->wdt_required ? "N/A" :
+            !p->wdt_attempted ? "PENDING" : p->wdt_registered && !p->wdt_error ? "REGISTERED" : "FAILED";
+        if (p->valid && p->timestamp_us >= 0 && system->timestamp_us >= p->timestamp_us)
+            ESP_LOGI(TAG, "PROGRESS %s TWDT=%s Error=%" PRId32 " Age=%" PRIu64 "us Count=%" PRIu32
+                " Max=%" PRIu32 "us LateIntervals=%" PRIu32 " Deadline=%" PRIu32 "us",
+                name, wdt, p->wdt_error, (uint64_t)(system->timestamp_us - p->timestamp_us),
+                p->count, p->max_interval_us, p->late_intervals,
+                hc_tasks_progress_timeout_us((hc_task_id_t)i));
+        else ESP_LOGI(TAG, "PROGRESS %s TWDT=%s Error=%" PRId32 " Age=N/A", name, wdt, p->wdt_error);
+    }
 #endif
 #if HC_DIAG_CONTROL_ENABLED
     ESP_LOGI(TAG, "CONTROL Status=%s",
@@ -734,6 +750,14 @@ static void report(const hc_system_snapshot_t *system)
                 ESP_LOGI(TAG, "SAFETY Trip temperature=%d/16 C", (int)s->trip.temperature_q4);
             else ESP_LOGI(TAG, "SAFETY Trip temperature=N/A");
         }
+        ESP_LOGI(TAG, "SAFETY ProgressFaults=0x%08" PRIx32 " Optional=0x%08" PRIx32,
+                 s->progress_faults, s->optional_progress_faults);
+        if (s->emergency_latched)
+            ESP_LOGI(TAG, "SAFETY Recovery Eligible=%u Blockers=0x%08" PRIx32
+                " Requests=%" PRIu32 " Denied=%" PRIu32 " Provisional=%" PRIu32 " Cancelled=%" PRIu32,
+                (unsigned)s->recovery_eligible, s->recovery_blockers, s->recovery_requests,
+                s->recovery_denied, s->recovery_provisional, s->recovery_cancelled);
+        else ESP_LOGI(TAG, "SAFETY Recovery=N/A (no retained latch)");
         const hc_shutdown_record_t *off = &s->shutdown;
         if (off->valid) {
             ESP_LOGI(TAG, "SAFETY Shutdown Generation=%" PRIu32 " Complete=%u AlreadyInactive=%u Faults=0x%08" PRIx32
@@ -819,6 +843,9 @@ void hc_system_monitor_run(void)
             for (hc_task_id_t id = HC_TASK_SAFETY; id < HC_TASK_COUNT; ++id)
                 collect_task(id, &m->tasks[id]);
             collect_subsystems(m);
+            /* Collection completed; publication and UART formatting are not
+             * prerequisites for owner progress. */
+            (void)hc_tasks_progress_complete(HC_TASK_MONITOR);
             /* This sample is visible only after successful publication. */
             if (m->tasks[HC_TASK_MONITOR].operational) {
                 m->tasks[HC_TASK_MONITOR].subsystem_status = HC_SUBSYSTEM_READY;

@@ -17,6 +17,14 @@ typedef enum {
     HC_TASK_COUNT
 } hc_task_id_t;
 
+/* Owner-written progress, independent of optional Monitor/logging. */
+typedef struct {
+    int64_t timestamp_us;
+    uint32_t count, max_interval_us, late_intervals;
+    int32_t wdt_error;
+    bool valid, wdt_required, wdt_attempted, wdt_registered;
+} hc_task_progress_t;
+
 typedef enum {
     HC_STARTUP_IDLE = 0,
     HC_STARTUP_CREATED,
@@ -57,6 +65,8 @@ typedef enum {
 #define HC_NOTIFY_SAFETY_TELEMETRY (1U << 9)
 #define HC_NOTIFY_SAFETY_POWER_FAULT (1U << 10)
 #define HC_NOTIFY_SAFETY_SHUTDOWN (1U << 11)
+#define HC_NOTIFY_SAFETY_RECOVERY (1U << 12)
+#define HC_NOTIFY_CONTROL_RECOVERY (1U << 13)
 
 typedef enum {
     HC_COMMAND_SOURCE_EC11 = 0,
@@ -120,6 +130,7 @@ typedef enum {
     HC_EMERGENCY_OVERCURRENT,
     HC_EMERGENCY_OVERTEMPERATURE,
     HC_EMERGENCY_POWER_FAULT,
+    HC_EMERGENCY_TASK_PROGRESS,
     HC_EMERGENCY_REASON_COUNT
 } hc_emergency_reason_t;
 
@@ -187,6 +198,8 @@ typedef enum {
 #define HC_POWER_FAULT_DEADLINE      (UINT32_C(1) << 3)
 #define HC_POWER_FAULT_CLOCK         (UINT32_C(1) << 4)
 #define HC_POWER_FAULT_LATCH         (UINT32_C(1) << 5)
+#define HC_POWER_FAULT_SAFETY_PROGRESS (UINT32_C(1) << 6)
+#define HC_POWER_FAULT_CONTROL_PROGRESS (UINT32_C(1) << 7)
 
 typedef struct {
     bool valid, complete, already_inactive;
@@ -383,6 +396,10 @@ typedef struct {
     uint32_t cause_occurrences[HC_EMERGENCY_REASON_COUNT];
     uint32_t input_read_errors, publication_errors;
     uint64_t service_interval_us, max_service_interval_us;
+    uint32_t progress_faults, optional_progress_faults;
+    uint32_t recovery_blockers;
+    uint32_t recovery_requests, recovery_denied, recovery_provisional, recovery_cancelled;
+    bool recovery_eligible;
 } hc_safety_snapshot_t;
 
 typedef enum { HC_FRAME_USER = 0, HC_FRAME_SYSTEM, HC_FRAME_BLACK } hc_frame_kind_t;
@@ -459,6 +476,7 @@ typedef struct {
     hc_startup_status_t startup_status;
     hc_subsystem_status_t subsystem_status;
     hc_stack_status_t stack_status;
+    hc_task_progress_t progress;
 } hc_monitor_task_t;
 
 typedef struct {

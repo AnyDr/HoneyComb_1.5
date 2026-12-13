@@ -97,6 +97,13 @@ void mock_log(const char *tag, const char *fmt, ...) __attribute__((format(print
 #define ESP_LOGI(...) mock_log(__VA_ARGS__)
 #define ESP_LOGW(...) mock_log(__VA_ARGS__)
 """,
+    "esp_task_wdt.h": """#pragma once
+#include "esp_err.h"
+#include "freertos/task.h"
+esp_err_t esp_task_wdt_add(TaskHandle_t task);
+esp_err_t esp_task_wdt_status(TaskHandle_t task);
+esp_err_t esp_task_wdt_reset(void);
+""",
     "esp_timer.h": """#pragma once
 #include <stdint.h>
 #include "esp_err.h"

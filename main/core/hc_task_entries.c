@@ -7,6 +7,7 @@
 #include "hc_bootstrap.h"
 #include "hc_commands.h"
 #include "hc_control_policy.h"
+#include "hc_recovery_policy.h"
 #include "hc_power.h"
 #include "hc_emergency.h"
 #include "hc_safety.h"
@@ -76,8 +77,10 @@ void hc_task_safety_entry(void *parameters)
     if (!acknowledge_release(HC_TASK_SAFETY)) {
         park_aborted(HC_TASK_SAFETY);
     }
+    (void)hc_tasks_progress_start(HC_TASK_SAFETY);
     for (;;) {
         hc_safety_service();
+        (void)hc_tasks_progress_complete(HC_TASK_SAFETY);
         /* Notifications wake early; absence of notifications cannot stop the
          * protection checks. No independent timer or additional task. */
         const TickType_t ticks = pdMS_TO_TICKS(HC_SAFETY_SERVICE_INTERVAL_MS);
@@ -199,6 +202,7 @@ void hc_task_control_entry(void *parameters)
     if (!acknowledge_release(HC_TASK_CONTROL)) {
         park_aborted(HC_TASK_CONTROL);
     }
+    (void)hc_tasks_progress_start(HC_TASK_CONTROL);
     /* No production grant path. Bootstrap accepted both inactive commands. */
     const bool revoked = hc_tx_admission_revoke();
     hc_control_state_t control = hc_control_initial_state(esp_timer_get_time(), revoked);
@@ -210,28 +214,20 @@ void hc_task_control_entry(void *parameters)
     hc_power_init(&power, &control, revoked);
     bool state_dirty = true;
     (void)hc_power_service(&power, &control);
+    bool recovery_pending = false;
+    hc_command_t recovery_command = {0};
 #if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY || HC_DIAG_TEST_DYNAMIC_30FPS
-    /* Even diagnostic startup messages must follow any pending protective OFF. */
-    while (control.power.phase == HC_POWER_PHASE_OFF_GATE_GUARD) {
-        wait_notification_for(1U);
-        (void)hc_power_service(&power, &control);
-    }
+    bool diagnostic_decided = false;
 #endif
 #if HC_DIAG_TEST_BLACK_FRAME_TX
     int64_t black_deadline = 0;
-    bool black_pending = hc_tx_admission_grant_black_test(&black_deadline);
-    if (black_pending) ESP_LOGI(TAG, "BLACK TX START: isolated diagnostic, one reservation, 250 ms window");
-    else ESP_LOGE(TAG, "BLACK TX ABORT: grant denied; TX locked");
+    bool black_pending = false;
 #elif HC_DIAG_TEST_STATIC_DIRTY
     int64_t static_deadline = 0;
-    bool static_pending = hc_tx_admission_grant_static_test(&static_deadline);
-    if (static_pending) ESP_LOGI(TAG, "STATIC DIRTY START: isolated 3 s test, 3 reservations, 4 s window");
-    else ESP_LOGE(TAG, "STATIC DIRTY ABORT: grant denied; TX locked");
+    bool static_pending = false;
 #elif HC_DIAG_TEST_DYNAMIC_30FPS
     int64_t dynamic_deadline = 0;
-    bool dynamic_pending = hc_tx_admission_grant_dynamic_test(&dynamic_deadline);
-    if (dynamic_pending) ESP_LOGI(TAG, "DYNAMIC 30FPS START: isolated 60 s diagnostic; LED activation prohibited");
-    else ESP_LOGE(TAG, "DYNAMIC 30FPS ABORT: grant denied; TX locked");
+    bool dynamic_pending = false;
 #endif
     for (;;) {
         /* Protective outputs precede optional copies, logs and ordinary commands. */
@@ -246,9 +242,53 @@ void hc_task_control_entry(void *parameters)
         }
         if (control.power.phase == HC_POWER_PHASE_OFF_GATE_GUARD) {
             /* One tick is not the guard itself: service checks monotonic time. */
+            (void)hc_tasks_progress_complete(HC_TASK_CONTROL);
             wait_notification_for(1U);
             continue;
         }
+        if (recovery_pending) {
+            hc_recovery_record_t record;
+            const int64_t recovery_now = esp_timer_get_time();
+            if (recovery_now < recovery_command.timestamp_us ||
+                recovery_now - recovery_command.timestamp_us >= HC_COMMAND_TTL_US) {
+                (void)hc_recovery_cancel(&recovery_command);
+                (void)hc_commands_record_completion(&recovery_command, HC_COMMAND_RESULT_EXPIRED);
+                recovery_pending = false;
+            } else if (hc_recovery_get(&record) && record.status != HC_RECOVERY_PENDING) {
+                /* No actual ON backend/commit path yet. Even a provisional
+                 * authorization cannot clear the latch or energize outputs. */
+                const hc_command_result_t result = record.status == HC_RECOVERY_CANCELLED ?
+                    HC_COMMAND_RESULT_SAFETY_BLOCKED :
+                    (record.blockers & ~HC_RECOVERY_BLOCK_BACKEND) ?
+                    HC_COMMAND_RESULT_SAFETY_BLOCKED : HC_COMMAND_RESULT_NOT_READY;
+                (void)hc_recovery_cancel(&recovery_command);
+                (void)hc_commands_record_completion(&recovery_command, result);
+                recovery_pending = false;
+            }
+        }
+#if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY || HC_DIAG_TEST_DYNAMIC_30FPS
+        /* No diagnostic grant before all mandatory owners register and
+         * complete their first service. Retain the original one-shot grant. */
+        const bool diagnostic_blocked = control.power.faults ||
+            (control.power.start_blockers & HC_POWER_BLOCK_EMERGENCY);
+        const bool diagnostic_ready = !diagnostic_blocked && hc_tasks_mandatory_progress_ready();
+        if (!diagnostic_decided && (diagnostic_ready || diagnostic_blocked)) {
+            diagnostic_decided = true;
+#if HC_DIAG_TEST_BLACK_FRAME_TX
+            black_pending = diagnostic_ready && hc_tx_admission_grant_black_test(&black_deadline);
+            if (black_pending) ESP_LOGI(TAG, "BLACK TX START: isolated diagnostic, one reservation, 250 ms window");
+            else ESP_LOGE(TAG, "BLACK TX ABORT: grant denied; TX locked");
+#elif HC_DIAG_TEST_STATIC_DIRTY
+            static_pending = diagnostic_ready && hc_tx_admission_grant_static_test(&static_deadline);
+            if (static_pending) ESP_LOGI(TAG, "STATIC DIRTY START: isolated 3 s test, 3 reservations, 4 s window");
+            else ESP_LOGE(TAG, "STATIC DIRTY ABORT: grant denied; TX locked");
+#elif HC_DIAG_TEST_DYNAMIC_30FPS
+            dynamic_pending = diagnostic_ready && hc_tx_admission_grant_dynamic_test(&dynamic_deadline);
+            if (dynamic_pending) ESP_LOGI(TAG, "DYNAMIC 30FPS START: isolated 60 s diagnostic; LED activation prohibited");
+            else ESP_LOGE(TAG, "DYNAMIC 30FPS ABORT: grant denied; TX locked");
+#endif
+        }
+#endif
 #if HC_DIAG_TEST_BLACK_FRAME_TX
         if (black_pending) black_pending = black_test_poll(black_deadline);
 #elif HC_DIAG_TEST_STATIC_DIRTY
@@ -263,12 +303,34 @@ void hc_task_control_entry(void *parameters)
             if (hc_power_service(&power, &control)) state_dirty = true;
             hc_emergency_state_t emergency;
             const int64_t now = esp_timer_get_time();
-            const hc_command_result_t result = hc_emergency_get(&emergency) ?
+            const bool valid = hc_emergency_get(&emergency);
+            hc_command_result_t result = valid ?
                 hc_control_disposition(&command, now, control.measurement_context.power_state,
                     !state_dirty && control.control_status != HC_SUBSYSTEM_FAILED,
                     emergency.latched, emergency.generation) :
                 HC_COMMAND_RESULT_SAFETY_BLOCKED;
-            (void)hc_commands_record_completion(&command, result);
+            bool deferred = false;
+            if (command.operation == HC_COMMAND_OP_POWER_OFF && recovery_pending &&
+                valid && command.emergency_generation == emergency.generation &&
+                now >= command.timestamp_us && now - command.timestamp_us < HC_COMMAND_TTL_US) {
+                (void)hc_recovery_cancel(&recovery_command);
+                (void)hc_commands_record_completion(&recovery_command, HC_COMMAND_RESULT_INTERRUPTED);
+                recovery_pending = false;
+            }
+            if (valid && emergency.latched && hc_command_manual_recovery(&command) &&
+                command.emergency_generation == emergency.generation &&
+                command.timestamp_us > emergency.timestamp_us && now >= command.timestamp_us) {
+                if (now - command.timestamp_us >= HC_COMMAND_TTL_US)
+                    result = HC_COMMAND_RESULT_EXPIRED;
+                else if (recovery_pending) result = HC_COMMAND_RESULT_BUSY;
+                else if (!state_dirty && control.standby && !control.power.faults &&
+                    control.power.phase == HC_POWER_PHASE_IDLE &&
+                    hc_recovery_request(&command)) {
+                    recovery_command = command;
+                    recovery_pending = deferred = true;
+                }
+            }
+            if (!deferred) (void)hc_commands_record_completion(&command, result);
             ++processed;
             if (control.power.phase == HC_POWER_PHASE_OFF_GATE_GUARD ||
                 now < batch_start || esp_timer_get_time() - batch_start >= HC_CONTROL_BATCH_BUDGET_US)
@@ -279,9 +341,11 @@ void hc_task_control_entry(void *parameters)
          * enough to let lower-priority Core 0 owners run. */
         if (hc_power_service(&power, &control)) {
             state_dirty = true;
+            (void)hc_tasks_progress_complete(HC_TASK_CONTROL);
             /* Publish updated state on the next pass, before a long idle wait. */
             continue;
         }
+        (void)hc_tasks_progress_complete(HC_TASK_CONTROL);
         if (control.power.phase == HC_POWER_PHASE_OFF_GATE_GUARD) {
             wait_notification_for(1U);
             continue;
@@ -358,6 +422,7 @@ void hc_task_telemetry_entry(void *parameters)
         !hc_bootstrap_mark_operation(HC_TASK_TELEMETRY)) {
         park_aborted(HC_TASK_TELEMETRY);
     }
+    (void)hc_tasks_progress_start(HC_TASK_TELEMETRY);
     snapshot.release_us = esp_timer_get_time();
     hc_energy_meter_init(&snapshot.energy, snapshot.release_us);
     bool dirty = true;
@@ -388,6 +453,7 @@ void hc_task_telemetry_entry(void *parameters)
             if (hc_snapshots_publish_telemetry(&snapshot)) dirty = false;
             else if (snapshot.publication_errors != UINT32_MAX) ++snapshot.publication_errors;
         }
+        (void)hc_tasks_progress_complete(HC_TASK_TELEMETRY);
         wait_notification_for(pdMS_TO_TICKS(HC_TELEMETRY_SERVICE_INTERVAL_MS));
     }
 }
@@ -436,6 +502,7 @@ void hc_task_render_entry(void *parameters)
         hc_led_render_abort();
         park_aborted(HC_TASK_RENDER);
     }
+    (void)hc_tasks_progress_start(HC_TASK_RENDER);
     bool seen = false;
     uint32_t last_revision = 0;
     for (;;) {
@@ -453,7 +520,10 @@ void hc_task_render_entry(void *parameters)
          * If the timer fails, admission closes and a bounded fallback services
          * uncertain DMA and publishes diagnostics without busy-spin. */
         (void)hc_led_render_service();
-        wait_notification_for(hc_led_render_arm_wake() ? portMAX_DELAY :
-                              pdMS_TO_TICKS(HC_RENDER_PROGRESS_CHECK_US / 1000U));
+        (void)hc_led_render_arm_wake();
+        (void)hc_tasks_progress_complete(HC_TASK_RENDER);
+        /* Existing high-resolution wake remains the early trigger. A finite
+         * fallback also verifies legitimate idle/static waits. */
+        wait_notification_for(pdMS_TO_TICKS(HC_RENDER_PROGRESS_CHECK_US / 1000U));
     }
 }

@@ -39,6 +39,14 @@ static inline bool hc_command_valid(const hc_command_t *c)
     }
 }
 
+/* V1.0 manual ON/toggle; VC-02 is not qualified for post-trip intent yet. */
+static inline bool hc_command_manual_recovery(const hc_command_t *c)
+{
+    return hc_command_valid(c) && c->origin == HC_COMMAND_ORIGIN_MANUAL &&
+        (c->source == HC_COMMAND_SOURCE_EC11 || c->source == HC_COMMAND_SOURCE_ESPNOW) &&
+        (c->operation == HC_COMMAND_OP_POWER_ON || c->operation == HC_COMMAND_OP_POWER_TOGGLE);
+}
+
 static inline uint8_t hc_brightness_adjust(uint8_t raw, int32_t delta)
 {
     const int64_t value = (int64_t)raw + delta;

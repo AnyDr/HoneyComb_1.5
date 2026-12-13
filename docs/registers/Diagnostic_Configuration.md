@@ -54,13 +54,13 @@ Source: [sdkconfig.defaults](../../sdkconfig.defaults); ESP-IDF 5.5.1 ESP32 Kcon
 | CONFIG_BOOTLOADER_WDT_ENABLE | y | y | Boot watchdog; not application progress. |
 | CONFIG_ESP_INT_WDT | y | y | Interrupt watchdog. |
 | CONFIG_ESP_INT_WDT_CHECK_CPU1 | y | y | Both cores. |
-| CONFIG_ESP_INT_WDT_TIMEOUT_MS | SDK default 300 without PSRAM | 300 | Initial target; qualify actual config. |
+| CONFIG_ESP_INT_WDT_TIMEOUT_MS | 300 | 300 | Explicit M05.D defaults; target compile guard and effective config check. |
 | CONFIG_ESP_TASK_WDT_EN | y | y | TWDT support. |
 | CONFIG_ESP_TASK_WDT_INIT | y | y | SDK initialization. |
-| CONFIG_ESP_TASK_WDT_PANIC | SDK default n | y | Explicit fatal panic; current defaults do not explicitly set it. |
-| CONFIG_ESP_TASK_WDT_TIMEOUT_S | SDK default 5 | 5 | Initial 5000 ms timeout, not functional progress deadline. |
-| CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0 | SDK default y | y | Idle supervision. |
-| CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 | SDK default y | y | Idle supervision. |
+| CONFIG_ESP_TASK_WDT_PANIC | y | y | M05.D explicit fatal panic; update generated sdkconfig, target compile guard. |
+| CONFIG_ESP_TASK_WDT_TIMEOUT_S | 5 | 5 | Initial 5000 ms timeout, not functional progress deadline. |
+| CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0 | y | y | Idle supervision. |
+| CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1 | y | y | Idle supervision. |
 | CONFIG_ESP_BROWNOUT_DET | y | y | MCU supply detector, not LED rail monitoring. |
 | CONFIG_FREERTOS_CHECK_STACKOVERFLOW_CANARY | y | y | Stack overflow checking. |
 | CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS | y | y | Scheduler runtime counters. |
@@ -135,6 +135,8 @@ Eleven logical views: System, Control, Commands, Power, Presentation, Render & T
 | Communication diagnostics | Basic when active; detailed off | Link status (ONLINE after authenticated short catalogue-summary probe), loss, independent catalogue synchronization status, no credentials logged | Approved, planned; COM-O09 |
 | Functional Control (M05.B) | Always active after RELEASE; 50 ms idle wait; TTL 1000 ms; batch 4 / 1000 us | Existing Control and Commands views report desired defaults/revision, context validity, zero-wait publication failures, FIFO/admission and terminal result counters, last operation/result. No new diagnostic flag, queue, CLI or production activation. Initial budgets/defaults in control_config.h; no effect registry until M06. | Source and partial native mock tests PASS; M05.B nominal Build/runtime accepted; full formatter/transport/snapshot regression and loaded commands pending; CTL-O01/03/04/05/06/07/09 |
 | Protective Power OFF (M05.C) | Always active after RELEASE; monotonic 10–100 ms off guard; emergency command budgets 50/300 ms | Existing Control owner; Gate LOW and /OE HIGH command outcomes, phase/start blockers/faults, matching-generation shutdown timestamps/attempted GPIO errors and software result in Power/Safety views. Independent retained record under admission lock; no additional diagnostic flag, timer, task, queue or physical-state claim. Normal power activation unavailable until real M06 backend. | Source and targeted native 20/20 mock tests PASS; nominal M05.C Build/runtime accepted; full consumer/formatter regression and physical fault timing pending; PWR-O02/03/06, SAF-O03/06 |
+| M05.D Task Progress / native TWDT | Always active after RELEASE; 100/250/15000 ms progress deadlines; TWDT 5000 ms | Existing Task Registry; four owner registrations and self-feed after service; owner timestamps/counters/max interval/late intervals/errors; System view PROGRESS lines. Monitor disabled is N/A; Input/Comm progress unimplemented. Effective config checked by main compile guard. | Targeted native mock PASS; actual target registration/progress/reset, full formatter and integrated faults pending; MCU-O03, SAF-O02/06 |
+| M05.D Manual Recovery | V1.0 native recovery limits; alarm interlock 0; request lifetime within existing 1000 ms TTL | Existing Safety view recovery eligibility/blocker bitmask (hc_recovery_policy.h), retained request/deny/provisional/cancel transition counters. No clear-latch or active output path; final commit M06. | Targeted native policy/IPC PASS; target integration and actual final admission pending; SAF-O04/06 |
 | Functional Safety (M05.A) | Always active after RELEASE; 10 ms configured service | Native current/temperature, independent Warning/confirmation, acquisition requests, retained first/additional cause, zero-wait Safety snapshot. Existing HC_DIAG_SAFETY_ENABLED controls formatting only. No new disable flag, task, queue or timer; no production activation. Initial thresholds/gaps in safety_config.h; existing acquisition timing remains in sensor configs. | Source implemented; partial native evaluator host and M05.A.1 nominal runtime accepted; integrated protective fault verification pending; SAF-O01/02/03/06 |
 | Fault injection | Off; controlled test build or host | Isolate load; no Safety bypass, separately approved hardware tests | Planned; MCU-O03, SAF-O01–07, CTL-O01–09 |
 | Watchdog / Core Dump diagnostics | Protective mechanisms active | Verify reset/retention with matching artifacts; no auto ON or erase | Approved target; MCU-O03/05 |

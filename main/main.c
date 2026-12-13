@@ -16,6 +16,18 @@
 #include "control_config.h"
 #include "power_config.h"
 #include "hc_bootstrap.h"
+#include "sdkconfig.h"
+
+/* Fail the target build if retained generated settings contradict the
+ * approved watchdog configuration; sdkconfig.defaults is not an override. */
+#if !CONFIG_ESP_INT_WDT || !CONFIG_ESP_INT_WDT_CHECK_CPU1 || \
+    !CONFIG_ESP_TASK_WDT_EN || !CONFIG_ESP_TASK_WDT_INIT || \
+    !CONFIG_ESP_TASK_WDT_PANIC || !CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0 || \
+    !CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1
+#error "M05.D requires IWDT on both cores, TWDT panic and both idle subscriptions"
+#endif
+_Static_assert(CONFIG_ESP_INT_WDT_TIMEOUT_MS == 300 && CONFIG_ESP_TASK_WDT_TIMEOUT_S == 5,
+    "Effective watchdog timeouts differ from approved M05.D defaults");
 
 #if HC_SYS_MONITOR_ENABLED && HC_SYS_MONITOR_INIT_MEMORY
 #include "sdkconfig.h"
@@ -91,7 +103,7 @@ void app_main(void)
         oe_preload == ESP_OK && oe_config == ESP_OK && oe_retain == ESP_OK;
 
     ESP_LOGI(TAG, "HoneyComb V%s", esp_app_get_description()->version);
-    ESP_LOGI(TAG, "M05.C PROTECTIVE OFF / TX LOCKED | Reset reason=%d", (int)esp_reset_reason());
+    ESP_LOGI(TAG, "M05.D RECOVERY / PROGRESS / TX LOCKED | Reset reason=%d", (int)esp_reset_reason());
     report_inactive_command("Gate", HC_GPIO_MOSFET_GATE, "LOW",
                             gate_preload, gate_config, gate_retain);
     report_inactive_command("/OE", HC_GPIO_LEVEL_SHIFTER_OE, "HIGH",
@@ -107,7 +119,10 @@ void app_main(void)
              HC_DIAG_COMMUNICATION_ENABLED, HC_DIAG_IPC_ENABLED);
     ESP_LOGI(TAG, "DIAG sensors Current=%d Temperature=%d", HC_CURRENT_ENABLED, HC_TEMPERATURE_ENABLED);
     ESP_LOGI(TAG, "Energy Meter RAM-only; PSU Model qualified=%d", HC_PSU_MODEL_QUALIFIED);
-    ESP_LOGW(TAG, "Functional subsystems pending: normal ON/OFF frame endpoints, recovery/progress supervision, PSU qualification, "
+    ESP_LOGI(TAG, "WDT effective IWDT=%dms both cores; TWDT=%ds panic=%d idle CPU0/1=%d/%d",
+        CONFIG_ESP_INT_WDT_TIMEOUT_MS, CONFIG_ESP_TASK_WDT_TIMEOUT_S, CONFIG_ESP_TASK_WDT_PANIC,
+        CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0, CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1);
+    ESP_LOGW(TAG, "Functional subsystems pending: normal ON/OFF frame endpoints and final recovery commit, PSU qualification, "
                   "animation sources/production TX grant, Input, ESP-NOW");
     ESP_LOGW(TAG, "LED activation prohibited; SPI/DMA initialized; TX admission locked");
 #if HC_DIAG_TEST_BLACK_FRAME_TX
@@ -118,7 +133,7 @@ void app_main(void)
     ESP_LOGW(TAG, "Dynamic30FPS=1: isolated 60 s TX diagnostic after RELEASE; LED power/DATA must be disconnected");
 #endif
     if (gpio_commands_ok) {
-        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting M05.C power foundation");
+        ESP_LOGI(TAG, "Inactive GPIO commands accepted; starting M05.D recovery/progress foundation");
     } else {
         ESP_LOGE(TAG, "FOUNDATION_ONLY / GPIO_INIT_FAILED; electrical state unknown");
     }

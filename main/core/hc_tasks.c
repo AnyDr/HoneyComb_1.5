@@ -1,6 +1,10 @@
 #include "hc_tasks.h"
 
+#include <stddef.h>
+
 #include "esp_timer.h"
+#include "esp_task_wdt.h"
+#include "esp_err.h"
 #include "task_config.h"
 #include "system_monitor_config.h"
 
@@ -11,6 +15,25 @@ static bool s_initialized;
 static bool valid_id(hc_task_id_t id)
 {
     return (unsigned)id < HC_TASK_COUNT;
+}
+
+static bool wdt_required(hc_task_id_t id)
+{
+    return id == HC_TASK_SAFETY || id == HC_TASK_CONTROL ||
+           id == HC_TASK_TELEMETRY || id == HC_TASK_RENDER;
+}
+
+uint32_t hc_tasks_progress_timeout_us(hc_task_id_t id)
+{
+    switch (id) {
+    case HC_TASK_SAFETY: return HC_SAFETY_PROGRESS_TIMEOUT_US;
+    case HC_TASK_CONTROL: return HC_CONTROL_PROGRESS_TIMEOUT_US;
+    case HC_TASK_TELEMETRY: return HC_TELEMETRY_PROGRESS_TIMEOUT_US;
+    case HC_TASK_RENDER: return HC_RENDER_PROGRESS_TIMEOUT_US;
+    case HC_TASK_INPUT: return HC_INPUT_PROGRESS_TIMEOUT_US;
+    case HC_TASK_MONITOR: return HC_MONITOR_PROGRESS_TIMEOUT_US;
+    default: return 0;
+    }
 }
 
 static bool terminal_failure(hc_startup_status_t status)
@@ -27,6 +50,7 @@ static void init_entry(hc_task_id_t id, const char *name, UBaseType_t core,
         .config = { .id = id, .name = name, .core = core,
                     .priority = priority, .stack_bytes = stack_bytes },
         .optional = optional,
+        .progress = {.wdt_required = wdt_required(id)},
         .startup_status = HC_STARTUP_IDLE,
         .subsystem_status = HC_SUBSYSTEM_UNIMPLEMENTED,
     };
@@ -203,7 +227,8 @@ static bool mark_functional_status(hc_task_id_t id, hc_subsystem_status_t status
     hc_task_registry_entry_t *entry = &s_registry[id];
     const bool ok = s_initialized && owner != NULL && owner == entry->handle &&
         entry->operational && entry->startup_status == HC_STARTUP_OPERATIONAL;
-    if (ok) entry->subsystem_status = status;
+    if (ok && !(entry->progress.wdt_attempted && entry->progress.wdt_error != ESP_OK))
+        entry->subsystem_status = status;
     portEXIT_CRITICAL(&s_registry_lock);
     return ok;
 }
@@ -272,4 +297,101 @@ const hc_task_config_t *hc_tasks_get_config(hc_task_id_t id)
     portEXIT_CRITICAL(&s_registry_lock);
     /* Configuration is immutable after initialization. */
     return ok ? &s_registry[id].config : NULL;
+}
+
+/* Only the task itself may register/feed; registration failure is sticky. */
+bool hc_tasks_progress_start(hc_task_id_t id)
+{
+    hc_task_registry_entry_t e;
+    if (!hc_tasks_get_entry(id, &e) || !e.operational ||
+        !e.handle || e.handle != xTaskGetCurrentTaskHandle()) return false;
+    if (!e.progress.wdt_required) return true;
+    if (e.progress.wdt_attempted)
+        return e.progress.wdt_registered && e.progress.wdt_error == ESP_OK;
+
+    esp_err_t err = esp_task_wdt_add(NULL);
+    if (err == ESP_OK) err = esp_task_wdt_status(NULL);
+    portENTER_CRITICAL(&s_registry_lock);
+    s_registry[id].progress.wdt_attempted = true;
+    s_registry[id].progress.wdt_registered = err == ESP_OK;
+    s_registry[id].progress.wdt_error = err;
+    if (err != ESP_OK) s_registry[id].subsystem_status = HC_SUBSYSTEM_FAILED;
+    portEXIT_CRITICAL(&s_registry_lock);
+    return err == ESP_OK;
+}
+
+bool hc_tasks_progress_complete(hc_task_id_t id)
+{
+    hc_task_registry_entry_t e;
+    if (!hc_tasks_get_entry(id, &e) || !e.operational ||
+        !e.handle || e.handle != xTaskGetCurrentTaskHandle()) return false;
+    const int64_t now = esp_timer_get_time();
+    if (now < e.operation_timestamp_us || (e.progress.valid && now < e.progress.timestamp_us))
+        return false;
+    esp_err_t err = e.progress.wdt_error;
+    if (e.progress.wdt_required) {
+        if (!e.progress.wdt_registered || err != ESP_OK) return false;
+        err = esp_task_wdt_reset();
+    }
+    const uint64_t interval = (uint64_t)(now - (e.progress.valid ?
+        e.progress.timestamp_us : e.operation_timestamp_us));
+    const uint32_t duration = interval > UINT32_MAX ? UINT32_MAX : (uint32_t)interval;
+    const uint32_t timeout = hc_tasks_progress_timeout_us(id);
+    portENTER_CRITICAL(&s_registry_lock);
+    hc_task_progress_t *p = &s_registry[id].progress;
+    if (err == ESP_OK) {
+        p->valid = true;
+        p->timestamp_us = now;
+        if (p->count != UINT32_MAX) ++p->count;
+        if (duration > p->max_interval_us) p->max_interval_us = duration;
+        if (duration >= timeout && p->late_intervals != UINT32_MAX) ++p->late_intervals;
+    } else {
+        p->wdt_error = err;
+        s_registry[id].subsystem_status = HC_SUBSYSTEM_FAILED;
+    }
+    portEXIT_CRITICAL(&s_registry_lock);
+    return err == ESP_OK;
+}
+
+bool hc_tasks_progress_failed(hc_task_id_t observer, hc_task_id_t target)
+{
+    hc_task_registry_entry_t o, t;
+    if (!hc_tasks_get_entry(observer, &o) || !hc_tasks_get_entry(target, &t) ||
+        !o.operational || o.handle != xTaskGetCurrentTaskHandle()) return true;
+    if (target == HC_TASK_INPUT) return false; /* No functional Input yet. */
+    if (t.optional && t.startup_status == HC_STARTUP_DISABLED) return false;
+    if (terminal_failure(t.startup_status)) return true;
+    if (t.progress.wdt_required && t.progress.late_intervals) return true;
+    if (t.progress.wdt_attempted &&
+        (!t.progress.wdt_registered || t.progress.wdt_error != ESP_OK)) return true;
+    const int64_t now = esp_timer_get_time();
+    const int64_t since = t.progress.valid ? t.progress.timestamp_us :
+        t.operational ? t.operation_timestamp_us : o.operation_timestamp_us;
+    return since < 0 || now < since ||
+        now - since >= hc_tasks_progress_timeout_us(target);
+}
+
+bool hc_tasks_mandatory_progress_ready(void)
+{
+    /* Copy timestamps under the lock, sample now afterwards: Core 1 may
+     * publish newer progress while Core 0 is evaluating readiness. */
+    int64_t timestamps[HC_TASK_COUNT] = {0};
+    portENTER_CRITICAL(&s_registry_lock);
+    bool ready = s_initialized;
+    for (unsigned i = 0; i < HC_TASK_COUNT && ready; ++i) {
+        const hc_task_registry_entry_t *e = &s_registry[i];
+        if (!e->progress.wdt_required) continue;
+        const hc_task_progress_t *p = &e->progress;
+        ready = e->operational && p->wdt_registered && p->wdt_error == ESP_OK &&
+            p->valid && !p->late_intervals && e->subsystem_status != HC_SUBSYSTEM_FAILED;
+        timestamps[i] = p->timestamp_us;
+    }
+    portEXIT_CRITICAL(&s_registry_lock);
+    const int64_t now = esp_timer_get_time();
+    for (unsigned i = 0; i < HC_TASK_COUNT && ready; ++i) {
+        if (!wdt_required((hc_task_id_t)i)) continue;
+        ready = now >= timestamps[i] && timestamps[i] >= 0 &&
+            now - timestamps[i] < hc_tasks_progress_timeout_us((hc_task_id_t)i);
+    }
+    return ready;
 }

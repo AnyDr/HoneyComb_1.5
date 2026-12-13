@@ -33,6 +33,7 @@ static hc_control_state_t state;
 int64_t esp_timer_get_time(void) { assert(!lock_depth); return now; }
 TaskHandle_t xTaskGetCurrentTaskHandle(void) { return owner; }
 TaskHandle_t hc_tasks_get_control_handle(void) { return ready ? &control_token : NULL; }
+bool hc_tasks_mandatory_progress_ready(void) { return ready; }
 TaskHandle_t hc_tasks_get_notification_handle(hc_task_id_t id)
 { assert(!lock_depth && id == HC_TASK_CONTROL); return &control_token; }
 bool hc_emergency_get(hc_emergency_state_t *e)

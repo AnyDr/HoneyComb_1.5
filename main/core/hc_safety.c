@@ -6,6 +6,7 @@
 #include "hc_tasks.h"
 #include "hc_telemetry_policy.h"
 #include "safety_config.h"
+#include "hc_recovery_policy.h"
 
 typedef struct {
     hc_sensor_quality_t quality;
@@ -112,10 +113,63 @@ static void freeze_trip(const hc_emergency_state_t *e)
     };
 }
 
+/* Observe mandatory owners independently of snapshots and Monitor. Keep the
+ * first missed deadline retained even if the task later resumes. */
+static void observe_progress(void)
+{
+    const hc_task_id_t mandatory[] = {HC_TASK_SAFETY, HC_TASK_CONTROL, HC_TASK_TELEMETRY, HC_TASK_RENDER};
+    uint32_t faults = 0;
+    for (unsigned i = 0; i < sizeof(mandatory) / sizeof(mandatory[0]); ++i)
+        if (hc_tasks_progress_failed(HC_TASK_SAFETY, mandatory[i]))
+            faults |= UINT32_C(1) << mandatory[i];
+    if ((faults & ~s_snapshot.progress_faults) &&
+        hc_emergency_publish(HC_EMERGENCY_TASK_PROGRESS))
+        s_snapshot.progress_faults |= faults;
+    s_snapshot.optional_progress_faults =
+        hc_tasks_progress_failed(HC_TASK_SAFETY, HC_TASK_MONITOR) ?
+        UINT32_C(1) << HC_TASK_MONITOR : 0;
+}
+
+static void recovery_service(const hc_emergency_state_t *e, int64_t now, bool copied)
+{
+    s_snapshot.recovery_eligible = false;
+    s_snapshot.recovery_blockers = 0;
+    if (!e->latched) return;
+    hc_control_state_t control;
+    hc_render_snapshot_t render;
+    const bool cv = hc_snapshots_get_control(&control);
+    const bool rv = hc_snapshots_get_render_metrics(&render);
+    const uint32_t recoverable = (UINT32_C(1) << HC_EMERGENCY_OVERCURRENT) |
+                                 (UINT32_C(1) << HC_EMERGENCY_OVERTEMPERATURE);
+    const bool critical = (e->cause_flags & ~recoverable) != 0 ||
+        s_snapshot.progress_faults || s_power_fault_count || s_render_fault_count;
+    /* Alarm interlock defaults off as in V1.0; if enabled before M07,
+     * unavailable alarm state cannot authorize recovery. */
+    const uint32_t blockers = hc_recovery_blockers(now, e->timestamp_us,
+        e->generation, &s_snapshot.shutdown, cv ? &control : NULL,
+        rv ? &render : NULL, copied ? &s_telemetry : NULL, &s_snapshot,
+        hc_tasks_mandatory_progress_ready(), !hc_tx_admission_allowed(), critical, false);
+    s_snapshot.recovery_blockers = blockers;
+    s_snapshot.recovery_eligible = blockers == 0;
+    hc_recovery_record_t request;
+    if (hc_recovery_get(&request)) {
+        if (request.status == HC_RECOVERY_PENDING ||
+            (request.status == HC_RECOVERY_PROVISIONAL && blockers))
+            (void)hc_recovery_resolve(&request.command, blockers);
+        if (hc_recovery_get(&request)) {
+            s_snapshot.recovery_requests = request.requests;
+            s_snapshot.recovery_denied = request.denied;
+            s_snapshot.recovery_provisional = request.provisional;
+            s_snapshot.recovery_cancelled = request.cancelled;
+        }
+    }
+}
+
 void hc_safety_service(void)
 {
     /* get_telemetry is zero-wait and does not change the retained copy on failure. */
-    if (!hc_snapshots_get_telemetry(&s_telemetry) && s_snapshot.input_read_errors != UINT32_MAX)
+    const bool input_copied = hc_snapshots_get_telemetry(&s_telemetry);
+    if (!input_copied && s_snapshot.input_read_errors != UINT32_MAX)
         ++s_snapshot.input_read_errors;
     const int64_t now = esp_timer_get_time();
     if (s_previous_service_us < 0) {
@@ -177,6 +231,7 @@ void hc_safety_service(void)
     if (current_trip) (void)hc_emergency_publish(HC_EMERGENCY_OVERCURRENT);
     if (temperature_trip) (void)hc_emergency_publish(HC_EMERGENCY_OVERTEMPERATURE);
 
+    observe_progress();
     hc_emergency_state_t emergency;
     const bool latch_valid = hc_emergency_get(&emergency);
     if (latch_valid) {
@@ -191,12 +246,15 @@ void hc_safety_service(void)
         if (emergency.latched && hc_shutdown_record_get(&shutdown) && shutdown.valid &&
             shutdown.generation == emergency.generation) s_snapshot.shutdown = shutdown;
     }
+    if (latch_valid) recovery_service(&emergency, now, copied && input_copied);
+    else s_snapshot.recovery_eligible = false;
     s_snapshot.acquisition_request_valid = latch_valid && clock_valid;
     s_snapshot.current_accelerated = copied && c->enabled && c->initialized &&
         (s_snapshot.emergency_latched || s_snapshot.current.warning || s_snapshot.current.pending);
     s_snapshot.temperature_accelerated = copied && t->enabled && t->initialized &&
         (s_snapshot.emergency_latched || s_snapshot.temperature.warning || s_snapshot.temperature.pending);
-    s_snapshot.safety_status = !latch_valid || !clock_valid ? HC_SUBSYSTEM_FAILED :
+    s_snapshot.safety_status = !latch_valid || !clock_valid || s_snapshot.progress_faults ? HC_SUBSYSTEM_FAILED :
+        s_snapshot.optional_progress_faults ? HC_SUBSYSTEM_DEGRADED :
         s_snapshot.current.condition != HC_PROTECTION_UNAVAILABLE &&
         s_snapshot.temperature.condition != HC_PROTECTION_UNAVAILABLE ? HC_SUBSYSTEM_READY : HC_SUBSYSTEM_DEGRADED;
     (void)hc_tasks_mark_safety_status(s_snapshot.safety_status);

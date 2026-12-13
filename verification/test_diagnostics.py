@@ -40,6 +40,7 @@ const hc_task_config_t *hc_tasks_get_config(hc_task_id_t id)
     (void)id;
     return NULL;
 }
+uint32_t hc_tasks_progress_timeout_us(hc_task_id_t id) { (void)id; return 250000; }
 #include "report.inc"
 int main(void)
 {
@@ -111,7 +112,7 @@ GROUP_FLAGS = ['HC_DIAG_SYSTEM_ENABLED', 'HC_DIAG_CONTROL_ENABLED', 'HC_DIAG_COM
 MASTER_FLAGS = ['HC_SYS_MONITOR_ENABLED', 'HC_SYS_MONITOR_LOG_ENABLED', 'HC_SYS_MONITOR_INIT_MEMORY', 'HC_SYS_MONITOR_TASK_DETAILS', 'HC_SYS_MONITOR_PROFILING', 'HC_CURRENT_ENABLED', 'HC_TEMPERATURE_ENABLED', 'HC_DIAG_TEST_HEADLESS_RENDER', 'HC_DIAG_TEST_BLACK_FRAME_TX', 'HC_DIAG_TEST_STATIC_DIRTY', 'HC_DIAG_TEST_DYNAMIC_30FPS']
 
 PREFIXES = (
-    ("Uptime=", "HEAP ", "STACK ", "MON ", "TASK ", "PROFILE "),
+    ("Uptime=", "HEAP ", "STACK ", "MON ", "TASK ", "PROFILE ", "PROGRESS "),
     ("CONTROL ",), ("CMD ",), ("POWER ",), ("PRESENTATION ",),
     ("RENDER ", "SPI "), ("TELEMETRY ",), ("SAFETY ",),
     ("INPUT ",), ("COMM ",), ("IPC ",),
@@ -136,7 +137,7 @@ def check_output(output, mask, details, profiling):
         (0, "CPU0=0.9% CPU1=N/A", "CPU0=N/A CPU1=N/A"),
         (1, "CONTROL Status=UNIMPLEMENTED", "CONTROL Status=N/A"),
         (2, "CMD Queue=0/16", "CMD N/A"),
-        (3, "Standby=YES InactiveCommandsAccepted=YES LEDActivationAllowed=NO", "Standby=N/A"),
+        (3, "Standby=YES BootInactiveCommandsAccepted=YES LEDActivationAllowed=NO", "Standby=N/A"),
         (4, "requested/prepared/submitted/completed=7/N/A/N/A/6", "PRESENTATION N/A"),
         (5, "FPS target/actual=30.000/30.000", "RENDER transport/metrics=N/A"),
         (6, "Current=VALID Temp=VALID", "Current=N/A Temp=N/A"),

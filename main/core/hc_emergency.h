@@ -81,4 +81,23 @@ bool hc_power_fault_get(hc_power_fault_t *copy);
 bool hc_shutdown_record_publish(const hc_shutdown_record_t *record);
 bool hc_shutdown_record_get(hc_shutdown_record_t *copy);
 
+/* One bounded command-bound authorization; no latch clear or ON commit in M05.D.
+ * Control posts/cancels, Safety resolves. New causes invalidate under the
+ * admission lock, including repeated causes within the same generation. */
+typedef enum {
+    HC_RECOVERY_NONE = 0, HC_RECOVERY_PENDING, HC_RECOVERY_DENIED,
+    HC_RECOVERY_PROVISIONAL, HC_RECOVERY_CANCELLED
+} hc_recovery_status_t;
+typedef struct {
+    hc_command_t command;
+    hc_recovery_status_t status;
+    uint32_t blockers;
+    uint32_t requests, denied, provisional, cancelled;
+} hc_recovery_record_t;
+bool hc_recovery_request(const hc_command_t *command);
+bool hc_recovery_get(hc_recovery_record_t *copy);
+bool hc_recovery_resolve(const hc_command_t *command, uint32_t blockers);
+bool hc_recovery_cancel(const hc_command_t *command);
+
+
 #endif

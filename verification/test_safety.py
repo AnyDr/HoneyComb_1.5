@@ -21,6 +21,9 @@ HARNESS = r'''
 #include "freertos/semphr.h"
 
 static int tokens[HC_TASK_COUNT], mutex, queue;
+bool hc_tasks_progress_failed(hc_task_id_t observer, hc_task_id_t target)
+{ assert(observer == HC_TASK_SAFETY); (void)target; return false; }
+bool hc_tasks_mandatory_progress_ready(void) { return true; }
 static TaskHandle_t owner;
 static bool busy, locked;
 static unsigned control_notifications, render_notifications;
