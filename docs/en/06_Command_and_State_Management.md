@@ -84,7 +84,7 @@ Startup Event Group layout uses disjoint ACK/PREPARE ranges for seven tasks and 
 
 ## 4. Command catalogue
 
-The shared [Command Catalogue](../registers/Command_Catalogue.csv) defines 14 internal operations (not wire IDs). IDs 1–9 retain V1.0 values, 10–14 extend the contract. OTA_START is recognized but backend absent: UNSUPPORTED, capability unavailable, no power, Wi-Fi or Flash actions. PAUSE, global speed, SAVE_SETTINGS, direct GPIO/SPI/Safety bypass/reset are excluded.
+The shared [Command Catalogue](../registers/Command_Catalogue.csv) defines 14 internal operations (not wire IDs). IDs 1–9 retain V1.0 values, 10–14 extend the contract. OTA_START is reserved for authorized network control only; the backend is absent: UNSUPPORTED, capability unavailable, no power, Wi-Fi or Flash actions. PAUSE, global speed, SAVE_SETTINGS, direct GPIO/SPI/Safety bypass/reset are excluded.
 
 | ID | Operation | Arguments |
 |---:|---|---|
@@ -101,7 +101,7 @@ The shared [Command Catalogue](../registers/Command_Catalogue.csv) defines 14 in
 | 11 | STEP_BRIGHTNESS | int32 steps on 35 positions |
 | 12 | ADJUST_PRIMARY_PARAMETER | int32 steps of current effect |
 | 13 | SET_PRIMARY_PARAMETER_LIMIT | MIN / MAX of current effect |
-| 14 | OTA_START | Inactive handler |
+| 14 | OTA_START | Network only; inactive handler |
 
 Network POWER_TOGGLE is prohibited; VC-02 also sends explicit ON/OFF. Network primarily uses absolute commands; a slider may send successive absolute values. Relative network operations require deduplication. Validate arguments and admissibility before mutation. SET_BRIGHTNESS accepts all integers 0–255 without rounding; ADJUST_BRIGHTNESS saturates. STEP_BRIGHTNESS uses round(255*n/34), n=0..34; from arbitrary raw choose nearest strictly greater/lesser position in step direction, subsequent steps on grid, clamp endpoints. Bounded computation, no INT32_MAX-length loop. Example 38 → 45 → 53; down from 38 → 30.
 
@@ -139,7 +139,7 @@ Command Receipt Registry bounded: retain admission identity/arguments and receip
 | Diagnostic Complete | 2200 / 2800 / 3400 | 60 / 60 / 100 |
 | Limit Reached | 1200 / 900 | 40 / 40 |
 
-Input solely plays nonblocking LEDC patterns; Control generates result events. Local EC11/VC-02 successful settings use Rotation; reaching/attempting to exceed a boundary uses Limit Reached (accepted requests at least 500 ms apart, no restart of current pattern); diagnostic complete on reaching max fill acknowledges settings, not TX. EC11 modes local; short/double switch mode, long (1500 ms baseline) toggles, return to BRIGHTNESS on STANDBY/30 s inactivity. Normal standby ignores rotation/short; isolated debug does not activate load. VC-02 speaker acknowledges recognition, buzzer processing. Remote/server ordinary settings silent; ON/OFF melody only after successful transition for all sources. No positive sound on failure. Priority 3 Emergency (chapter 05), 2 power, 1 button/mode/limit/diagnostic, 0 rotation; lower priority dropped, equal may replace; no unbounded queue. Buzzer failure does not cancel command result or delay Safety.
+Input solely plays nonblocking LEDC patterns; Control generates result events. Local EC11/VC-02 successful settings use Rotation; reaching/attempting to exceed a boundary uses Limit Reached (accepted requests at least 500 ms apart, no restart of current pattern); diagnostic complete on reaching max fill acknowledges settings, not TX. EC11 modes local; short/double switch mode, long (1500 ms baseline) toggles, return to BRIGHTNESS on STANDBY/30 s inactivity. Normal standby ignores rotation/short; isolated debug does not activate load. The ESP32 passive buzzer is the only intended audio feedback source; VC-02 spoken replies are disabled in its physical dictionary/configuration. UART reception alone does not acknowledge execution. Remote/server ordinary settings silent; ON/OFF melody only after successful transition for all sources. No positive sound on failure. Priority 3 Emergency (chapter 05), 2 power, 1 button/mode/limit/diagnostic, 0 rotation; lower priority dropped, equal may replace; no unbounded queue. Buzzer failure does not cancel command result or delay Safety.
 
 ## 7. Settings and presentation
 

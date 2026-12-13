@@ -84,7 +84,7 @@ Layout Startup Event Group использует непересекающиеся
 
 ## 4. Command Catalogue
 
-Общий [Command Catalogue](../registers/Command_Catalogue.csv) задаёт 14 внутренних операций (не wire IDs). ID 1–9 сохраняют значения V1.0, 10–14 расширяют контракт. OTA_START распознаётся, но backend отсутствует: UNSUPPORTED, capability unavailable, никаких действий с питанием, Wi-Fi или Flash. PAUSE, global speed, SAVE_SETTINGS, прямые GPIO/SPI/Safety bypass/reset не предусмотрены.
+Общий [Command Catalogue](../registers/Command_Catalogue.csv) задаёт 14 внутренних операций (не wire IDs). ID 1–9 сохраняют значения V1.0, 10–14 расширяют контракт. OTA_START зарезервирована исключительно для авторизованного сетевого управления; backend отсутствует: UNSUPPORTED, capability unavailable, никаких действий с питанием, Wi-Fi или Flash. PAUSE, global speed, SAVE_SETTINGS, прямые GPIO/SPI/Safety bypass/reset не предусмотрены.
 
 | ID | Operation | Arguments |
 |---:|---|---|
@@ -101,7 +101,7 @@ Layout Startup Event Group использует непересекающиеся
 | 11 | STEP_BRIGHTNESS | int32 steps по 35 позициям |
 | 12 | ADJUST_PRIMARY_PARAMETER | int32 steps текущего эффекта |
 | 13 | SET_PRIMARY_PARAMETER_LIMIT | MIN / MAX текущего эффекта |
-| 14 | OTA_START | Неактивный обработчик |
+| 14 | OTA_START | Только сеть; неактивный обработчик |
 
 Сетевой POWER_TOGGLE запрещён, VC-02 также посылает явный ON/OFF. Сеть преимущественно использует абсолютные команды; ползунок может посылать последовательность абсолютных значений. Относительные сетевые операции требуют защиты от повторов. Проверять аргументы и допустимость перед изменением. SET_BRIGHTNESS принимает все целые 0–255 без округления; ADJUST_BRIGHTNESS saturates. STEP_BRIGHTNESS использует round(255*n/34), n=0..34; от произвольного raw — ближайшая строго большая/меньшая позиция в направлении шага, последующие шаги по сетке, clamp на концах. Расчёт bounded, без цикла по INT32_MAX. Пример 38 → 45 → 53; вниз от 38 → 30.
 
@@ -139,7 +139,7 @@ Command Receipt Registry — bounded: сохраняются identity/arguments 
 | Diagnostic Complete | 2200 / 2800 / 3400 | 60 / 60 / 100 |
 | Limit Reached | 1200 / 900 | 40 / 40 |
 
-Input единолично воспроизводит nonblocking паттерны LEDC, Control формирует события по результату. Локальные EC11/VC-02: успешная настройка — Rotation; достижение/попытка выхода за границу — Limit Reached (не чаще принятого запроса каждые 500 ms, без restart текущего pattern); diagnostic complete при достижении max fill — подтверждение настройки, не TX. Режимы EC11 локальны; short/double переключают режим, long (1500 ms baseline) toggle, возврат BRIGHTNESS при STANDBY/30 s inactivity. Normal standby игнорирует rotation/short; debug изолирован, не активирует нагрузку. VC-02 speaker подтверждает распознавание, buzzer — обработку. Remote/server ordinary settings silent; ON/OFF melody только после успешного перехода для всех источников. Нет положительного сигнала отказа. Priority 3 Emergency (глава 05), 2 power, 1 button/mode/limit/diagnostic, 0 rotation; низший приоритет отбрасывается, равный может замещать; без неограниченной очереди. Отказ buzzer не отменяет результат команды и не задерживает Safety.
+Input единолично воспроизводит nonblocking паттерны LEDC, Control формирует события по результату. Локальные EC11/VC-02: успешная настройка — Rotation; достижение/попытка выхода за границу — Limit Reached (не чаще принятого запроса каждые 500 ms, без restart текущего pattern); diagnostic complete при достижении max fill — подтверждение настройки, не TX. Режимы EC11 локальны; short/double переключают режим, long (1500 ms baseline) toggle, возврат BRIGHTNESS при STANDBY/30 s inactivity. Normal standby игнорирует rotation/short; debug изолирован, не активирует нагрузку. Пассивный бипер ESP32 — единственный предусмотренный источник звуковой обратной связи; голосовые ответы VC-02 отключаются в физическом словаре/конфигурации модуля. Приём UART не подтверждает исполнение. Remote/server ordinary settings silent; ON/OFF melody только после успешного перехода для всех источников. Нет положительного сигнала отказа. Priority 3 Emergency (глава 05), 2 power, 1 button/mode/limit/diagnostic, 0 rotation; низший приоритет отбрасывается, равный может замещать; без неограниченной очереди. Отказ buzzer не отменяет результат команды и не задерживает Safety.
 
 ## 7. Settings и Presentation
 
