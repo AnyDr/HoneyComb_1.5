@@ -498,6 +498,10 @@ static void report_render(const hc_monitor_metrics_t *m)
         (unsigned)r->quarantine_count, (unsigned)r->buffer_count, (unsigned)r->max_outstanding);
     ESP_LOGI(TAG, "RENDER memory Framebuffer/LUT/DMA=%" PRIu32 "/%" PRIu32 "/%" PRIu32 "B; prepared/submitted/completed/returned=%" PRIu64 "/%" PRIu64 "/%" PRIu64 "/%" PRIu64 " missed=%" PRIu64 " dropped=%" PRIu64,
         r->framebuffer_bytes, r->lut_bytes, r->dma_storage_bytes, r->prepared, r->submitted, r->completed, r->returned, r->missed, r->dropped);
+    if (r->fire_stats_valid)
+        ESP_LOGI(TAG, "RENDER Fire frozenPixels=%" PRIu32 "B steps=%" PRIu64 " droppedSteps=%" PRIu64 " catchupLimitHits=%" PRIu64,
+            r->frozen_frame_bytes, r->fire_steps, r->fire_dropped_steps, r->fire_catchup_hits);
+    else ESP_LOGI(TAG, "RENDER Fire=N/A");
     char a[64], b[64];
     format_timing(a, &r->render_time); format_timing(b, &r->encode_time);
     ESP_LOGI(TAG, "RENDER us avg/min/max generate=%s encode=%s", a, b);

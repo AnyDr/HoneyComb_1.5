@@ -11,6 +11,8 @@
 #include "hc_led_render.h"
 #include "hc_render_schedule.h"
 #include "diagnostic_config.h"
+#include "animation_config.h"
+#include "animation_registry.h"
 #if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY
 #include <setjmp.h>
 #include "hc_task_entries.h"
@@ -1151,6 +1153,64 @@ static void production_scenario(void)
     revoke_fixture();
     hc_led_render_abort();
 }
+#if HC_ENABLE_FIRE_SIMULATION
+static void production_fire_scenario(void)
+{
+    static uint8_t expected[HC_LED_DMA_BUFFER_BYTES];
+    assert(hc_led_render_prepare()==ESP_OK);
+    service();
+    grant_fixture();
+    production_request(HC_RENDER_REQUEST_USER,1,HC_ANIMATION_FIRE_SIMULATION,17,false);
+    service();
+    assert(pending && !render_snapshot.confirmed_user.valid);
+    finish_render();
+    assert(render_snapshot.confirmed_user.valid && render_snapshot.fire_stats_valid &&
+           render_snapshot.frozen_frame_bytes==7992U);
+    now_us+=800000;
+    service(); /* long gap deliberately exceeds the simulation catch-up bound */
+    assert(pending && render_snapshot.fire_steps==3 && render_snapshot.fire_dropped_steps==17);
+    finish_render();
+    uint64_t confirmed=render_snapshot.confirmed_user.frame_id;
+    now_us+=33334;
+    service();
+    assert(pending && render_snapshot.confirmed_user.frame_id==confirmed);
+    memcpy(expected,pending->tx_buffer,sizeof(expected));
+    unsigned submitted=queue_calls;
+    if (scenario==102) {
+        emergency_fixture();
+        service();
+        finish_render();
+        assert(render_snapshot.confirmed_user.frame_id==confirmed && queue_calls==submitted &&
+               !render_snapshot.tx_permission);
+        hc_led_render_abort();
+        return;
+    }
+    now_us+=25000;
+    service(); /* double mode may prepare a newer Fire frame */
+    if (scenario==103) {
+        /* Change the active runtime, but discard its unconfirmed frame.
+         * The last successful Fire presentation must still be used by OFF. */
+        production_request(HC_RENDER_REQUEST_USER,2,HC_ANIMATION_STATIC_WHITE,4000,false);
+        service();
+    }
+    production_request(HC_RENDER_REQUEST_DRAIN,3,HC_ANIMATION_FIRE_SIMULATION,17,false);
+    service();
+    assert(render_snapshot.ready_count==0 && render_snapshot.outstanding_count==1);
+    finish_render();
+    assert(render_snapshot.drained_request_revision==3 && queue_calls==submitted &&
+           render_snapshot.confirmed_user.metadata.animation_id==HC_ANIMATION_FIRE_SIMULATION &&
+           render_snapshot.confirmed_user.frame_id!=confirmed);
+    production_request(HC_RENDER_REQUEST_OFF,4,HC_ANIMATION_FIRE_SIMULATION,17,false);
+    service();
+    assert(pending && queue_calls==submitted+1U);
+    /* At OFF blend progress zero, the encoded physical payload must be
+     * byte-identical to the last authorized completed Fire frame. */
+    assert(memcmp(expected,pending->tx_buffer,sizeof(expected))==0);
+    finish_render();
+    revoke_fixture();
+    hc_led_render_abort();
+}
+#endif
 #endif
 
 int main(int argc, char **argv)
@@ -1188,6 +1248,13 @@ int main(int argc, char **argv)
     }
 #endif
 #if !HC_DIAG_TEST_HEADLESS_RENDER && !HC_DIAG_TEST_BLACK_FRAME_TX && !HC_DIAG_TEST_STATIC_DIRTY && !HC_DIAG_TEST_DYNAMIC_30FPS
+#if HC_ENABLE_FIRE_SIMULATION
+    if (scenario>=101 && scenario<=103) {
+        production_fire_scenario();
+        printf("PASS count=%u stateful Fire scenario=%d\n",(unsigned)HC_LED_DMA_BUFFER_COUNT,scenario);
+        return 0;
+    }
+#endif
     if (scenario == 99 || scenario == 100) {
         production_scenario();
         printf("PASS count=%u production scenario=%d\n", (unsigned)HC_LED_DMA_BUFFER_COUNT, scenario);

@@ -193,15 +193,15 @@ def main():
                    main_dir / "transport/hc_led_encoder.c", main_dir / "render/hc_led_frame.c", main_dir / "render/hc_render_schedule.c",
                    main_dir / "geometry/led_geometry.c",
                    *[main_dir / "animations" / name for name in ("animation_registry.c", "animation_engine.c", "static_white.c", "rainbow_wave.c", "system_transition.c",
-                    "night_sky.c", "flame.c", "red_alert.c", "three_bodies.c", "waterfall.c", "lava_lamp.c", "chaos.c", "aurora.c", "ripple.c", "eclipse.c", "hex_pulse.c", "meteor.c", "matrix.c", "progressive_fill.c")],
+                    "night_sky.c", "flame.c", "red_alert.c", "three_bodies.c", "waterfall.c", "lava_lamp.c", "chaos.c", "aurora.c", "ripple.c", "eclipse.c", "hex_pulse.c", "meteor.c", "matrix.c", "progressive_fill.c", "fire_simulation.c", "procedural_effects.c")],
                    root / "verification/transport_test.c"]
         for count in (1, 2):
             binary = fixture / f"transport_{count}.exe"
             subprocess.run(command + [f"-DHC_LED_DMA_BUFFER_COUNT={count}"] +
                            [str(p) for p in sources] + ["-o", str(binary)], check=True)
-            for scenario in [*range(55), 99, 100]:
+            for scenario in [*range(55), 99, 100, 101, 102, 103]:
                 subprocess.run([str(binary), str(scenario)], check=True)
-        print("PASS: 110 host scenarios (78 regression + 32 scheduler/Render integration)")
+        print("PASS: 120 normal host scenarios, including production and stateful Fire ownership")
         for count in (1, 2):
             binary = fixture / f"headless_{count}.exe"
             subprocess.run(command + [f"-DHC_LED_DMA_BUFFER_COUNT={count}",

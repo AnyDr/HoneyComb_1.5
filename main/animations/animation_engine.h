@@ -13,6 +13,7 @@ typedef struct {
     int32_t parameter_value;
     int64_t elapsed_us;
     uint8_t brightness;
+    bool full_frame_snapshot; /* Render owns pixels separately; never a live pointer. */
     uint8_t effect_pose[HC_ANIMATION_SNAPSHOT_MAX_BYTES];
     size_t effect_pose_size;
 } hc_animation_frame_snapshot_t;
@@ -29,6 +30,12 @@ esp_err_t hc_animation_engine_render_frozen(hc_led_frame_t *frame,
 esp_err_t hc_animation_engine_render_transition(hc_led_frame_t *frame,
     const hc_system_transition_frame_t *transition,
     const hc_animation_frame_snapshot_t *source, uint8_t *brightness);
+/* For a stateful source, pixels must be the separately retained matching
+ * confirmed normalized frame. NULL is valid for compact poses only. */
+esp_err_t hc_animation_engine_render_transition_with_frame(hc_led_frame_t *frame,
+    const hc_system_transition_frame_t *transition,
+    const hc_animation_frame_snapshot_t *source, const hc_led_frame_t *source_frame,
+    uint8_t *brightness);
 /* Time-to-stage mapping clamps at the last endpoint; caller still owns
  * mandatory TX, deadlines and transition completion. */
 esp_err_t hc_animation_engine_transition_at(bool power_on, int64_t elapsed_us,

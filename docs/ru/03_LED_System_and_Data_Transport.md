@@ -64,7 +64,7 @@ V1.5 использует Profile A на 3,2 MHz со 128 B нулевого Res
 
 ## 5. Кодирование кадров
 
-Animation Engine записывает нормализованный GRB, 0–255. Encoder выполняет за один проход floor(channel × brightness / 255), Swap R/G (HC_LED_SWAP_RG=1) и кодирование в свободный DMA-буфер. Framebuffer не изменяется масштабированием. Яркость применяется ровно один раз; freeze/capture и stateful-эффекты проверяются в Animation Engine. LUT 256 × 4 B = 1024 B во Flash, явный порядок байтов независимо от endian. Reset padding инициализируется нулями один раз, Encoder пишет первые 10656 B. 0x88 (закодированный чёрный) не равен 0x00 (LOW). Flash таблицы 4576 B; RAM кадры 24232 B в выбранной двухбуферной конфигурации. Не включены стеки, драйвер, IPC и состояние эффектов.
+Animation Engine записывает нормализованный GRB, 0–255. Encoder выполняет за один проход floor(channel × brightness / 255), Swap R/G (HC_LED_SWAP_RG=1) и кодирование в свободный DMA-буфер. Framebuffer не изменяется масштабированием. Яркость применяется ровно один раз; freeze/capture и stateful-эффекты проверяются в Animation Engine. LUT 256 × 4 B = 1024 B во Flash, явный порядок байтов независимо от endian. Reset padding инициализируется нулями один раз, Encoder пишет первые 10656 B. 0x88 (закодированный чёрный) не равен 0x00 (LOW). Flash таблицы 4576 B; RAM кадры 24232 B в выбранной двухбуферной конфигурации. Не включены стеки, драйвер, IPC, состояние эффектов и опциональный normalized full-frame банк Fire 7992 B (глава 08); этот банк не относится к DMA storage.
 
 | Logical color | Normalized GRB | Physical bytes (brightness 255) |
 | --- | --- | --- |
@@ -155,7 +155,7 @@ Render Mailbox и Render Snapshot разделены: Control не переза�
 | Performance | Target / actual completion FPS; render/encode/TX duration AVG/MAX µs; frame interval AVG/MIN/MAX µs |
 | Scheduling | Jitter µs; deadline misses; dropped prepared frames |
 | Transactions | Prepared/submitted/completed, encode/TX errors, timeouts, max in-flight |
-| Memory | Framebuffer / LUT / DMA storage B; buffer count/state; quarantine |
+| Memory | Рабочий framebuffer / LUT / DMA storage B; buffer count/state; quarantine; normalized frozen pixels Fire в B при включении |
 | Presentation | Requested/prepared/submitted/completed revision |
 | Faults | First cause, last error, timestamps, occurrence count |
 | System resources | Existing CPU0/1, heap/DMA heap, largest block, stack HWM |

@@ -20,9 +20,9 @@
 #define HC_SYS_MONITOR_PROFILING 0
 #endif
 
-/* Periodic UART thematic groups (Telemetry only; Encoder Commands independent). */
+/* M06.C qualification: System, Render & Transport, Telemetry only; Encoder Commands independent. */
 #ifndef HC_DIAG_SYSTEM_ENABLED
-#define HC_DIAG_SYSTEM_ENABLED 0
+#define HC_DIAG_SYSTEM_ENABLED 1
 #endif
 #ifndef HC_DIAG_CONTROL_ENABLED
 #define HC_DIAG_CONTROL_ENABLED 0
@@ -37,7 +37,7 @@
 #define HC_DIAG_PRESENTATION_ENABLED 0
 #endif
 #ifndef HC_DIAG_RENDER_TRANSPORT_ENABLED
-#define HC_DIAG_RENDER_TRANSPORT_ENABLED 0
+#define HC_DIAG_RENDER_TRANSPORT_ENABLED 1
 #endif
 #ifndef HC_DIAG_TELEMETRY_ENABLED
 #define HC_DIAG_TELEMETRY_ENABLED 1
@@ -147,5 +147,27 @@ HC_CHECK_DIAG_BOOL(HC_DIAG_TEST_DYNAMIC_30FPS);
     HC_DIAG_POWER_ENABLED || HC_DIAG_PRESENTATION_ENABLED || HC_DIAG_RENDER_TRANSPORT_ENABLED || \
     HC_DIAG_TELEMETRY_ENABLED || HC_DIAG_SAFETY_ENABLED || HC_DIAG_INPUT_AUDIO_ENABLED || \
     HC_DIAG_COMMUNICATION_ENABLED || HC_DIAG_IPC_ENABLED))
+
+
+/* Fire Simulation visualization only. No effect on simulation, power or TX. */
+#ifndef HC_FIRE_LAYER_COLOR_ENABLED
+#define HC_FIRE_LAYER_COLOR_ENABLED 0
+#endif
+#ifndef HC_FIRE_SINGLE_LAYER_ENABLED
+#define HC_FIRE_SINGLE_LAYER_ENABLED 0
+#endif
+#ifndef HC_FIRE_SINGLE_LAYER
+#define HC_FIRE_SINGLE_LAYER 0 /* 0=field,1=tongues,2=jets,3=islands,4=crown,5=petals,6=sparks */
+#endif
+#if (HC_FIRE_LAYER_COLOR_ENABLED != 0 && HC_FIRE_LAYER_COLOR_ENABLED != 1) || \
+    (HC_FIRE_SINGLE_LAYER_ENABLED != 0 && HC_FIRE_SINGLE_LAYER_ENABLED != 1)
+#error "Fire visualization enables must be 0 or 1"
+#endif
+#if HC_FIRE_LAYER_COLOR_ENABLED && HC_FIRE_SINGLE_LAYER_ENABLED
+#error "Select only one Fire visualization mode"
+#endif
+#if HC_FIRE_SINGLE_LAYER < 0 || HC_FIRE_SINGLE_LAYER > 6
+#error "HC_FIRE_SINGLE_LAYER must be 0..6"
+#endif
 
 #endif

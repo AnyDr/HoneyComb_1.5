@@ -503,6 +503,11 @@ typedef struct {
      * outside ACTIVE; Control validates generation and settings metadata. */
     hc_render_completion_t confirmed_user;
     uint64_t drained_request_revision;
+    /* Render-owned operational metrics, independent of UART. Full frame bytes
+     * exclude role metadata. Simulation counters are cumulative since boot. */
+    uint32_t frozen_frame_bytes;
+    bool fire_stats_valid;
+    uint64_t fire_steps, fire_dropped_steps, fire_catchup_hits;
 } hc_render_snapshot_t;
 
 /* Diagnostics are copy-based values, not handles or mutable pointers. */

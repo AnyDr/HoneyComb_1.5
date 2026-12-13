@@ -64,7 +64,7 @@ V1.5 uses Profile A at 3.2 MHz with 128 zero reset bytes. No alternate profile s
 
 ## 5. Frame encoding
 
-Animation Engine writes normalized GRB, 0–255. Encoder performs floor(channel × brightness / 255), R/G swap (HC_LED_SWAP_RG=1) and encoding into a free DMA buffer in one pass. Scaling does not mutate framebuffer. Apply brightness exactly once; freeze/capture and stateful effects reviewed in Animation Engine. LUT 256 × 4 B = 1024 B in Flash, explicit byte order independent of endianness. Reset padding zeroed once; Encoder writes first 10656 B. 0x88 (encoded black) differs from 0x00 (LOW). Flash tables 4576 B; frame RAM 24232 B in the selected double-buffer configuration. Excludes stacks, driver, IPC and effect state.
+Animation Engine writes normalized GRB, 0–255. Encoder performs floor(channel × brightness / 255), R/G swap (HC_LED_SWAP_RG=1) and encoding into a free DMA buffer in one pass. Scaling does not mutate framebuffer. Apply brightness exactly once; freeze/capture and stateful effects reviewed in Animation Engine. LUT 256 × 4 B = 1024 B in Flash, explicit byte order independent of endianness. Reset padding zeroed once; Encoder writes first 10656 B. 0x88 (encoded black) differs from 0x00 (LOW). Flash tables 4576 B; frame RAM 24232 B in the selected double-buffer configuration. Excludes stacks, driver, IPC, effect state and the optional 7992 B normalized full-frame Fire presentation bank (chapter 08); that bank is not DMA storage.
 
 | Logical color | Normalized GRB | Physical bytes (brightness 255) |
 | --- | --- | --- |
@@ -155,7 +155,7 @@ Render Mailbox and Render Snapshot are separate: Control does not overwrite Rend
 | Performance | Target / actual completion FPS; render/encode/TX duration AVG/MAX µs; frame interval AVG/MIN/MAX µs |
 | Scheduling | Jitter µs; deadline misses; dropped prepared frames |
 | Transactions | Prepared/submitted/completed, encode/TX errors, timeouts, max in-flight |
-| Memory | Framebuffer / LUT / DMA storage B; buffer count/state; quarantine |
+| Memory | Working framebuffer / LUT / DMA storage B; buffer count/state; quarantine; Fire normalized frozen pixel storage B when enabled |
 | Presentation | Requested/prepared/submitted/completed revision |
 | Faults | First cause, last error, timestamps, occurrence count |
 | System resources | Existing CPU0/1, heap/DMA heap, largest block, stack HWM |

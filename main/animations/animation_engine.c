@@ -58,6 +58,7 @@ esp_err_t hc_animation_engine_render(hc_led_frame_t *frame, int32_t value,
         .animation_id = s_active->id, .parameter_id = s_active->primary_parameter_id,
         .parameter_value = value, .elapsed_us = elapsed, .brightness = brightness,
         .effect_pose_size = s_active->snapshot_size,
+        .full_frame_snapshot = s_active->full_frame_snapshot,
     };
     if (s_active->capture) {
         err = s_active->capture(copy.effect_pose, copy.effect_pose_size);
@@ -78,16 +79,20 @@ esp_err_t hc_animation_engine_render_frozen(hc_led_frame_t *frame,
     if (err != ESP_OK) return err;
     if (pose->parameter_id != d->primary_parameter_id ||
         pose->effect_pose_size != d->snapshot_size ||
-        !valid_value(d, pose->parameter_value)) return ESP_ERR_INVALID_ARG;
+        !valid_value(d, pose->parameter_value) ||
+        pose->full_frame_snapshot != d->full_frame_snapshot) return ESP_ERR_INVALID_ARG;
+    /* Never try to reconstruct a mutable simulation by advancing it. */
+    if (d->full_frame_snapshot) return ESP_ERR_INVALID_STATE;
     if (d->render_frozen)
         return d->render_frozen(frame->grb, HC_LED_PIXEL_COUNT,
                                 pose->effect_pose, pose->effect_pose_size);
     return d->render(frame->grb, HC_LED_PIXEL_COUNT, &pose->parameter_value, 1U, pose->elapsed_us);
 }
 
-esp_err_t hc_animation_engine_render_transition(hc_led_frame_t *frame,
+esp_err_t hc_animation_engine_render_transition_with_frame(hc_led_frame_t *frame,
     const hc_system_transition_frame_t *transition,
-    const hc_animation_frame_snapshot_t *source, uint8_t *brightness)
+    const hc_animation_frame_snapshot_t *source, const hc_led_frame_t *source_frame,
+    uint8_t *brightness)
 {
     if (!frame || !transition || !brightness) return ESP_ERR_INVALID_ARG;
     if (!s_ready) return ESP_ERR_INVALID_STATE;
@@ -97,12 +102,30 @@ esp_err_t hc_animation_engine_render_transition(hc_led_frame_t *frame,
     if (!transition->power_on && transition->stage == HC_SYSTEM_TRANSITION_BLEND) {
         if (!source || source->brightness != transition->source_brightness)
             return ESP_ERR_INVALID_ARG;
-        err = hc_animation_engine_render_frozen(frame, source);
-        if (err != ESP_OK) return err;
+        if (source->full_frame_snapshot) {
+            const hc_animation_descriptor_t *d;
+            if (!source_frame || source->elapsed_us < 0 ||
+                hc_animation_registry_find(source->animation_id, &d) != ESP_OK ||
+                !d->full_frame_snapshot || source->effect_pose_size != 0U ||
+                source->parameter_id != d->primary_parameter_id ||
+                !valid_value(d, source->parameter_value)) return ESP_ERR_INVALID_ARG;
+            *frame = *source_frame;
+        } else {
+            if (source_frame) return ESP_ERR_INVALID_ARG;
+            err = hc_animation_engine_render_frozen(frame, source);
+            if (err != ESP_OK) return err;
+        }
     }
     err = hc_system_transition_render(frame->grb, HC_LED_PIXEL_COUNT, transition);
     if (err == ESP_OK) *brightness = raw;
     return err;
+}
+
+esp_err_t hc_animation_engine_render_transition(hc_led_frame_t *frame,
+    const hc_system_transition_frame_t *transition,
+    const hc_animation_frame_snapshot_t *source, uint8_t *brightness)
+{
+    return hc_animation_engine_render_transition_with_frame(frame, transition, source, NULL, brightness);
 }
 
 static uint16_t progress(int64_t elapsed, int64_t duration)

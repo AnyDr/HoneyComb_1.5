@@ -37,6 +37,8 @@ idf_component_register(
         "animations/meteor.c"
         "animations/matrix.c"
         "animations/progressive_fill.c"
+        "animations/fire_simulation.c"
+        "animations/procedural_effects.c"
         "animations/system_transition.c"
         "render/hc_render_schedule.c"
         "transport/hc_led_transport.c"

@@ -90,6 +90,11 @@ int main(void)
     m->render_metrics.completed_revision = 6;
     m->render_metrics.period_us = HC_RENDER_30FPS_PERIOD_US;
     m->render_metrics.fault_count = 1;
+    m->render_metrics.fire_stats_valid = true;
+    m->render_metrics.frozen_frame_bytes = 7992U;
+    m->render_metrics.fire_steps = 25U;
+    m->render_metrics.fire_dropped_steps = 2U;
+    m->render_metrics.fire_catchup_hits = 1U;
     s.gpio_inactive_commands_confirmed = true;
     unsigned char before[sizeof s];
     memcpy(before, &s, sizeof s);
@@ -165,6 +170,7 @@ def check_output(output, mask, details, profiling):
     if mask & (1 << 5):
         assert "RENDER fault first=" in valid
         assert "generate=N/A encode=N/A" in valid
+        assert "Fire frozenPixels=7992B steps=25 droppedSteps=2 catchupLimitHits=1" in valid
         assert "PRESENTATION " not in valid or mask & (1 << 4)
 
 
@@ -201,9 +207,12 @@ def main():
             subprocess.run(command + flags, check=True)
             check_output(subprocess.check_output([str(binary)], text=True),
                          0x7FF if mask is None else mask, details, profiling)
-        # Current tracked Telemetry-only periodic profile, with no overrides.
+        # Current tracked M06.C qualification profile, with no overrides.
         subprocess.run(command, check=True)
-        check_output(subprocess.check_output([str(binary)], text=True), 1 << GROUP_FLAGS.index("HC_DIAG_TELEMETRY_ENABLED"), 0, 0)
+        check_output(subprocess.check_output([str(binary)], text=True),
+                     sum(1 << GROUP_FLAGS.index(name) for name in
+                         ("HC_DIAG_SYSTEM_ENABLED", "HC_DIAG_RENDER_TRANSPORT_ENABLED",
+                          "HC_DIAG_TELEMETRY_ENABLED")), 0, 0)
         # Master off must also suppress explicitly enabled views.
         subprocess.run(command + ["-DHC_SYS_MONITOR_LOG_ENABLED=0"] +
                        [f"-D{name}=1" for name in GROUP_FLAGS], check=True)

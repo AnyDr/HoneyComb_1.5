@@ -1,6 +1,10 @@
 #include <stdbool.h>
 #include "animation_config.h"
 #include "animation_registry.h"
+#if HC_ENABLE_FIRE_SIMULATION
+#include "fire_simulation.h"
+#endif
+#include "procedural_effects.h"
 #include "static_white.h"
 #if HC_ENABLE_DIAG_PROGRESSIVE_FILL
 #include "progressive_fill.h"
@@ -93,6 +97,21 @@ static const hc_animation_descriptor_t *const s_registry[] = {
 #if HC_ENABLE_MATRIX
     &hc_animation_matrix,
 #endif
+#if HC_ENABLE_FIRE_SIMULATION
+    &hc_animation_fire_simulation,
+#endif
+#if HC_ENABLE_SNOW_FALL
+    &hc_animation_snow_fall,
+#endif
+#if HC_ENABLE_CONFETTI
+    &hc_animation_confetti,
+#endif
+#if HC_ENABLE_HEXAGONAL_WAVES
+    &hc_animation_hexagonal_waves,
+#endif
+#if HC_ENABLE_GLITTER_RAINBOW
+    &hc_animation_glitter_rainbow,
+#endif
 };
 
 #define REGISTRY_COUNT (sizeof(s_registry) / sizeof(s_registry[0]))
@@ -116,7 +135,10 @@ esp_err_t hc_animation_registry_validate(void)
             (p->behavior != HC_ANIMATION_PARAMETER_CLAMP &&
              p->behavior != HC_ANIMATION_PARAMETER_WRAP))
             return ESP_ERR_INVALID_STATE;
-        if (d->snapshot_size > HC_ANIMATION_SNAPSHOT_MAX_BYTES ||
+        if (d->full_frame_snapshot) {
+            if (!d->activate || !d->frame_interval_us || d->snapshot_size ||
+                d->capture || d->render_frozen) return ESP_ERR_INVALID_STATE;
+        } else if (d->snapshot_size > HC_ANIMATION_SNAPSHOT_MAX_BYTES ||
             (d->snapshot_size && (!d->activate || !d->capture || !d->render_frozen)) ||
             (!d->snapshot_size && (d->activate || d->capture || d->render_frozen)) ||
             (d->frame_interval_us && !d->snapshot_size))

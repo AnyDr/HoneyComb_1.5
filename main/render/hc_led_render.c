@@ -8,6 +8,14 @@
 #include "hc_snapshots.h"
 #include "freertos/task.h"
 #include "diagnostic_config.h"
+#include "animation_config.h"
+#if HC_ENABLE_FIRE_SIMULATION && !HC_DIAG_TEST_HEADLESS_RENDER && !HC_DIAG_TEST_BLACK_FRAME_TX && !HC_DIAG_TEST_STATIC_DIRTY && !HC_DIAG_TEST_DYNAMIC_30FPS
+#define HC_RENDER_FULL_FRAME_ENABLED 1
+#include "fire_simulation.h"
+#include "hc_frozen_frames.h"
+#else
+#define HC_RENDER_FULL_FRAME_ENABLED 0
+#endif
 #if HC_DIAG_TEST_HEADLESS_RENDER
 #include <inttypes.h>
 #endif
@@ -36,6 +44,9 @@ static hc_render_slot_t s_ready_frame, s_inflight_frame;
 static uint64_t s_activation_revision, s_user_epoch, s_drain_revision;
 static hc_animation_id_t s_activation_id;
 static hc_animation_frame_snapshot_t s_confirmed_pose;
+#endif
+#if HC_RENDER_FULL_FRAME_ENABLED
+static hc_frozen_frames_t s_frozen;
 #endif
 
 static bool is_owner(void)
@@ -95,6 +106,9 @@ esp_err_t hc_led_render_prepare(void)
 {
     esp_err_t err = hc_animation_engine_init();
     if (err != ESP_OK) return err;
+#if HC_RENDER_FULL_FRAME_ENABLED
+    hc_frozen_frames_init(&s_frozen);
+#endif
     err = hc_led_transport_init();
     if (err != ESP_OK) return err;
     err = hc_led_frame_clear(&s_frame);
@@ -281,6 +295,7 @@ static void collect_result(void)
 {
     hc_led_tx_result_t result = {0};
     const esp_err_t err = hc_led_transport_service(&result);
+    bool presentation_fault = false;
     if (result.returned) {
         add(&s_metrics.returned, 1U);
         if (!s_inflight_frame.valid || s_inflight_frame.slot != result.slot) {
@@ -299,10 +314,19 @@ static void collect_result(void)
             hc_emergency_state_t emergency;
             const bool authorized = hc_tx_admission_allowed() && hc_emergency_get(&emergency) &&
                 !emergency.latched && emergency.generation == s_inflight_frame.metadata.emergency_generation;
-            record_completion(&s_inflight_frame, !result.successful ? HC_FRAME_FAILED :
+#if HC_RENDER_FULL_FRAME_ENABLED
+            if (result.successful && authorized && s_inflight_frame.pose_valid &&
+                s_inflight_frame.metadata.kind == HC_FRAME_USER &&
+                s_inflight_frame.pose.full_frame_snapshot &&
+                !hc_frozen_frames_confirm(&s_frozen, s_inflight_frame.id)) {
+                presentation_fault = true;
+                (void)hc_render_fault_publish(HC_RENDER_FAULT_SOURCE, ESP_ERR_INVALID_STATE);
+            }
+#endif
+            record_completion(&s_inflight_frame, !result.successful || presentation_fault ? HC_FRAME_FAILED :
                 authorized ? HC_FRAME_COMPLETED : HC_FRAME_INTERRUPTED);
 #if !HC_DIAG_TEST_HEADLESS_RENDER && !HC_DIAG_TEST_BLACK_FRAME_TX && !HC_DIAG_TEST_STATIC_DIRTY && !HC_DIAG_TEST_DYNAMIC_30FPS
-            if (result.successful && authorized && s_inflight_frame.pose_valid &&
+            if (result.successful && authorized && !presentation_fault && s_inflight_frame.pose_valid &&
                 s_inflight_frame.metadata.kind == HC_FRAME_USER) {
                 s_confirmed_pose = s_inflight_frame.pose;
                 s_metrics.confirmed_user = s_metrics.latest_completion;
@@ -311,7 +335,7 @@ static void collect_result(void)
         }
         s_inflight_frame.valid = false;
     }
-    if (err != ESP_OK) cancel_job(HC_FRAME_FAILED);
+    if (err != ESP_OK || presentation_fault) cancel_job(HC_FRAME_FAILED);
 }
 
 #if !HC_DIAG_TEST_HEADLESS_RENDER && !HC_DIAG_TEST_BLACK_FRAME_TX && !HC_DIAG_TEST_STATIC_DIRTY && !HC_DIAG_TEST_DYNAMIC_30FPS
@@ -440,13 +464,30 @@ static void prepare_due(void)
         generated = start > INT64_MAX || origin < 0 || start < (uint64_t)origin ?
             ESP_ERR_INVALID_STATE : hc_animation_engine_transition_at(on,
                 (int64_t)start - origin, brightness, on ? 0 : s_confirmed_pose.brightness, &transition);
-        if (generated == ESP_OK)
-            generated = hc_animation_engine_render_transition(&s_frame, &transition,
-                on ? NULL : &s_confirmed_pose, &brightness);
+        if (generated == ESP_OK) {
+            const hc_led_frame_t *source_frame = NULL;
+#if HC_RENDER_FULL_FRAME_ENABLED
+            if (!on && transition.stage == HC_SYSTEM_TRANSITION_BLEND &&
+                s_confirmed_pose.full_frame_snapshot) {
+                source_frame = hc_frozen_frames_get(&s_frozen, s_metrics.confirmed_user.frame_id);
+                if (!source_frame) generated = ESP_ERR_INVALID_STATE;
+            }
+#endif
+            if (generated == ESP_OK)
+                generated = hc_animation_engine_render_transition_with_frame(&s_frame, &transition,
+                    on ? NULL : &s_confirmed_pose, source_frame, &brightness);
+        }
     } else
 #endif
     generated = s_job.metadata.kind == HC_FRAME_BLACK ? hc_led_frame_clear(&s_frame) :
         s_job.source(&s_frame, start - s_effect_epoch, &s_job.metadata);
+#if HC_RENDER_FULL_FRAME_ENABLED
+    if (generated == ESP_OK && pose_valid && pose.full_frame_snapshot)
+        hc_frozen_frames_stage(&s_frozen, &s_frame, id);
+#else
+    if (generated == ESP_OK && pose_valid && pose.full_frame_snapshot)
+        generated = ESP_ERR_INVALID_STATE;
+#endif
     const uint64_t encoded_start = now_us();
     timing(&s_metrics.render_time, encoded_start - start);
     if (generated != ESP_OK) {
@@ -486,9 +527,20 @@ static void submit_ready(void)
     if (!s_ready_frame.valid || hc_led_transport_has_outstanding()) return;
     const uint64_t now = now_us();
     if (now < s_ready_frame.due_us) return;
+#if HC_RENDER_FULL_FRAME_ENABLED
+    const bool full = s_ready_frame.pose_valid && s_ready_frame.pose.full_frame_snapshot;
+    if (full && !hc_frozen_frames_ready_matches(&s_frozen, s_ready_frame.id)) {
+        (void)hc_render_fault_publish(HC_RENDER_FAULT_SOURCE, ESP_ERR_INVALID_STATE);
+        cancel_job(HC_FRAME_FAILED);
+        return;
+    }
+#endif
     timing(&s_metrics.jitter, now - s_ready_frame.due_us);
     const esp_err_t err = hc_led_transport_submit(s_ready_frame.slot);
     if (err == ESP_OK) {
+#if HC_RENDER_FULL_FRAME_ENABLED
+        if (full) hc_frozen_frames_submit(&s_frozen);
+#endif
         s_inflight_frame = s_ready_frame;
         s_inflight_frame.submitted_us = now_us();
         s_ready_frame.valid = false;
@@ -500,6 +552,9 @@ static void submit_ready(void)
         /* Admission cancellation is not a transport fault. Preserve metadata
          * for a descriptor of uncertain ownership until its return. */
         if (hc_led_transport_has_outstanding()) {
+#if HC_RENDER_FULL_FRAME_ENABLED
+            if (full) hc_frozen_frames_submit(&s_frozen);
+#endif
             s_inflight_frame = s_ready_frame;
             s_ready_frame.valid = false;
         }
@@ -531,6 +586,15 @@ static void publish_metrics(void)
     s_metrics.frame_bytes = HC_LED_DMA_BUFFER_BYTES;
     s_metrics.reset_us = info.driver_khz ? (uint32_t)(HC_LED_RESET_PADDING_BYTES * 8000U / info.driver_khz) : 0U;
     s_metrics.framebuffer_bytes = sizeof(s_frame);
+#if HC_RENDER_FULL_FRAME_ENABLED
+    hc_fire_simulation_stats_t fire;
+    hc_fire_simulation_get_stats(&fire);
+    s_metrics.frozen_frame_bytes = sizeof(s_frozen.frames);
+    s_metrics.fire_stats_valid = true;
+    s_metrics.fire_steps = fire.steps;
+    s_metrics.fire_dropped_steps = fire.dropped_steps;
+    s_metrics.fire_catchup_hits = fire.catchup_limit_hits;
+#endif
     s_metrics.lut_bytes = 1024U;
     s_metrics.dma_storage_bytes = HC_LED_DMA_STORAGE_BYTES;
     s_metrics.buffer_count = HC_LED_DMA_BUFFER_COUNT;

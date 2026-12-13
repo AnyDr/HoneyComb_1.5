@@ -126,7 +126,7 @@ void app_main(void)
         CONFIG_ESP_INT_WDT_TIMEOUT_MS, CONFIG_ESP_TASK_WDT_TIMEOUT_S, CONFIG_ESP_TASK_WDT_PANIC,
         CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU0, CONFIG_ESP_TASK_WDT_CHECK_IDLE_TASK_CPU1);
     ESP_LOGI(TAG, "DIAG EncoderCommands=%d (requires Monitor)", HC_DIAG_ENCODER_COMMANDS_ENABLED);
-    ESP_LOGW(TAG, "Qualification pending: electrical protection, PSU model, remaining animations and ESP-NOW");
+    ESP_LOGW(TAG, "Qualification pending: electrical protection, PSU model, animation performance/visual review and ESP-NOW");
     ESP_LOGI(TAG, "Boot TX locked; functional power state reported by its owner");
 #if HC_DIAG_TEST_BLACK_FRAME_TX
     ESP_LOGW(TAG, "BlackFrameTX=1: isolated one-shot diagnostic after RELEASE; LED power/DATA must be disconnected");

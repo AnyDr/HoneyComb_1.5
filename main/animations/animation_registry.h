@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
@@ -25,6 +26,11 @@ enum {
     HC_ANIMATION_HEX_PULSE = 0x000D,
     HC_ANIMATION_METEOR = 0x000E,
     HC_ANIMATION_MATRIX = 0x000F,
+    HC_ANIMATION_FIRE_SIMULATION = 0x0010,
+    HC_ANIMATION_SNOW_FALL = 0x0011,
+    HC_ANIMATION_CONFETTI = 0x0012,
+    HC_ANIMATION_HEXAGONAL_WAVES = 0x0013,
+    HC_ANIMATION_GLITTER_RAINBOW = 0x0014,
 };
 
 enum {
@@ -45,6 +51,11 @@ enum {
     HC_ANIMATION_PARAMETER_HEX_PULSE_PRIMARY = 14,
     HC_ANIMATION_PARAMETER_METEOR_PRIMARY = 15,
     HC_ANIMATION_PARAMETER_MATRIX_PRIMARY = 16,
+    HC_ANIMATION_PARAMETER_FIRE_INTENSITY = 17,
+    HC_ANIMATION_PARAMETER_SNOW_DENSITY = 18,
+    HC_ANIMATION_PARAMETER_PARTICLE_DENSITY = 19,
+    HC_ANIMATION_PARAMETER_EXPANSION_DYNAMICS = 20,
+    HC_ANIMATION_PARAMETER_GLITTER_INTENSITY = 21,
 };
 
 typedef enum {
@@ -80,7 +91,9 @@ typedef esp_err_t (*hc_animation_render_fn_t)(
 /* Render-owner lifecycle: either all callbacks are NULL with size zero, or all
  * are present with size 1..64. Capture copies the successfully prepared pose.
  * Frozen rendering is deterministic and never advances runtime or draws new
- * random values. Callbacks retain no borrowed pointers, operate no hardware,
+ * random values. Full-frame stateful effects instead provide activate/render,
+ * no pose callbacks, size zero, and set full_frame_snapshot; Render retains
+ * the normalized GRB matching DMA completion. Callbacks retain no borrowed pointers, operate no hardware,
  * allocate no per-frame resources and never modify application settings. */
 typedef struct {
     hc_animation_id_t id;
@@ -91,6 +104,7 @@ typedef struct {
     uint32_t frame_interval_us; /* Zero means dirty-only; this metadata schedules nothing. */
     hc_animation_render_fn_t render;
     size_t snapshot_size;
+    bool full_frame_snapshot;
     esp_err_t (*activate)(int32_t primary_value, int64_t elapsed_us);
     esp_err_t (*capture)(uint8_t *out_snapshot, size_t snapshot_size);
     esp_err_t (*render_frozen)(uint8_t *grb, size_t pixel_count,
