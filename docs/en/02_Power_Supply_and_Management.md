@@ -114,7 +114,7 @@ Safety is never disabled under load. Driver and pull-downs do not establish safe
 
 Control publishes power state, transition phase, commanded Gate /OE / TX Permission, errors, start blockers and transition durations. Safety publishes protection status and emergency cause. Telemetry measures total current/temperature and owns DC/AC power estimates, PSU loss and Energy Meter; the detailed contract, calibration, attribution and coverage are in [04 — Telemetry & Sensors](04_Telemetry_and_Sensors.md). No periodic Flash persistence; long-term statistics belong to the external ESP-NOW collector.
 
-Actual 3.3/5/12 V rails, PSU temperature, fan RPM and measured AC power are unavailable. Estimated AC power and PSU loss are available only after PSU Model qualification; these are not mains measurements. Energy corrections never feed Safety.
+Actual 3.3/5/12 V rails, PSU temperature, fan RPM and measured AC power are unavailable. Estimated AC power and PSU loss are available only after PSU Model qualification; these are not mains measurements. No assumed STANDBY load is added to DC accounting. Only calibrated internal PSU losses contribute to the separate AC model, never to Safety.
 
 ## 7. Registers and sources
 

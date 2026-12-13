@@ -16,6 +16,6 @@
 "PWR-LIM-02","02","Safety critical","12","","15","180","CONFIGURATION","Sustained overload; calibration range not qualified"
 "PWR-LIM-03","02","Safety recovery","12","","12","144","CONFIGURATION","Recovery threshold; no automatic activation"
 "PWR-PSU-01","02","PSU nominal rating","15","","40","600","NAMEPLATE","Operational setting 12 V; continuous 40 A at 12 V and hardware current limit unconfirmed; not a load"
-"PWR-SYS-06","04","Total STANDBY reference for energy estimate","12","0.045","","","OWNER_BASELINE; QUALIFICATION_PENDING","Owner reports 45 mA; estimated 0.54 W DC at nominal voltage; separate from earlier baseline conditions. Standby substitution tolerance not qualified."
+"PWR-SYS-06","04","Total STANDBY historical comparison reference","12","0.045","","","OWNER_BASELINE; QUALIFICATION_PENDING","Owner reports 45 mA; estimated 0.54 W DC at nominal voltage; separate from earlier baseline conditions. Historical comparison only; never substituted or added to DC energy accounting."
 "PWR-PSU-02","04","PSU own consumption / incremental losses","","","","","OPEN; N/A","Estimated PSU loss = P0 + k × DC power; no-load P0 and k require real AC/DC measurements; no assumed coefficients."
 "PWR-PSU-03","04","Estimated AC input power","","","","","OPEN; N/A","DC power + calibrated PSU loss; not a direct mains measurement; model range and accuracy pending."

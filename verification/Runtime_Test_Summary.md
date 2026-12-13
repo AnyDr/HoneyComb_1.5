@@ -1,8 +1,8 @@
 # HoneyComb V1.5 — Runtime Test Summary
 
-Repository: `AnyDr/HoneyComb_1.5` · Source checkpoint: `f80006b4c5fc25059ee7cef5fefc8fb030d00834` · Evidence through M04.C (13 December 2026).
+Repository: `AnyDr/HoneyComb_1.5` · Source checkpoint: `d298654e4e14ea05261dcac6a86bfc398cb8fdcc` · Evidence through M04.C (13 December 2026).
 
-Scope: compact working summary of the fourteen supplied ESP32 runtime logs. Existing accepted results are retained; this is not a new qualification run. Verification Matrix remains the authoritative project evidence register. Append later tests to the same tables, without repeating accepted tests.
+Scope: compact working summary of the fifteen supplied ESP32 runtime logs. Existing accepted results are retained; this is not a new qualification run. Verification Matrix remains the authoritative project evidence register. Append later tests to the same tables, without repeating accepted tests.
 
 ## 1. Runtime results
 
@@ -22,10 +22,11 @@ Scope: compact working summary of the fourteen supplied ESP32 runtime logs. Exis
 | M04.B unpowered | `62ba5e777` | 55 | 12 | Invalid nominal setup | Board power omitted; DS18B20 failed; ADC misleading indication |
 | M04.B powered | `62ba5e777` | 30 | 7 | PASS (acquisition only) | 6/6 temperature, 6/6 current batches, 96/96 samples |
 | M04.C normal | `89e347dc6` | 45 | 10 | PASS (nominal scope) | 9/9 each channel, 144/144 ADC samples; normal modes |
+| M04.C repeat | `c52ec9ee9` | 50 | 11 | PASS (nominal scope) | 10/10 each channel, 160/160 ADC samples; no regression |
 
 ## 2. Resources & stability
 
-Final recorded Monitor sample; heap fields are free/minimum/largest in bytes, CPU values are final interval estimates (not peak active load). DMA heap overlaps internal heap; do not sum them. Stack HWM is historical remaining bytes. All fourteen logs show constant heap fields from 15 s onwards, consecutive Monitor samples, zero missed/publication errors and no logged error-level events or repeated application boot.
+Final recorded Monitor sample; heap fields are free/minimum/largest in bytes, CPU values are final interval estimates (not peak active load). DMA heap overlaps internal heap; do not sum them. Stack HWM is historical remaining bytes. All fifteen logs show constant heap fields from 15 s onwards, consecutive Monitor samples, zero missed/publication errors and no logged error-level events or repeated application boot.
 
 | Test | CPU0/1 (%) | Internal/DMA heap (B) | Stack HWM S/C/T/I/M/R (B) | Monitor collect max (µs) |
 |---|---:|---:|---|---:|
@@ -43,6 +44,7 @@ Final recorded Monitor sample; heap fields are free/minimum/largest in bytes, CP
 | M04.B unpowered | 4.4/0.1 | 238552/234064/110592 | 2412/3444/1772/2420/1796/4028 | 1500 |
 | M04.B powered | 4.6/0.1 | 238324/234064/110592 | 2412/3444/1836/2420/1796/4028 | 1500 |
 | M04.C normal | 5.6/0.1 | 237284/233024/110592 | 2404/3452/1492/2428/1804/4020 | 1637 |
+| M04.C repeat | 5.6/0.1 | 237284/233024/110592 | 2404/3452/1492/2428/1804/4020 | 1636 |
 
 S/C/T/I/M/R = Safety / Control / Telemetry / Input / Monitor / Render. Headless active Core 1 load: 3.7% and 3.5% in the first two 5 s intervals. Extended M03.C idle crossed 2^32 µs without visible runtime counter artifacts.
 
@@ -66,6 +68,7 @@ Counters from final valid Render Snapshot. P/S/C/R = prepared/submitted/complete
 | M04.B unpowered | 0/0/0/0 | 0/0 | 2/0/0/0 | 0 | 0/0/0/0 | LOCKED |
 | M04.B powered | 0/0/0/0 | 0/0 | 2/0/0/0 | 0 | 0/0/0/0 | LOCKED |
 | M04.C normal | 0/0/0/0 | 0/0 | 2/0/0/0 | 0 | 0/0/0/0 | LOCKED |
+| M04.C repeat | 0/0/0/0 | 0/0 | 2/0/0/0 | 0 | 0/0/0/0 | LOCKED |
 
 | Active test | Generate avg/min/max (µs) | Encode avg/min/max (µs) | TX avg/min/max (µs) | Completion interval avg/min/max (µs) | Submission lateness avg/min/max (µs) |
 |---|---:|---:|---:|---:|---:|
@@ -78,7 +81,7 @@ M03.C onward: SPI2 GPIO19, requested 3,200,000 Hz, driver reported 3200 kHz, max
 
 ## 4. Evidence index
 
-All nine original SHA256 values recalculated and matched to the supplied SHA256SUMS.txt. The tenth through fourteenth log SHA256 values are calculated from the supplied original text. ELF values above are boot-log prefixes, not independently hashed ELF binaries.
+All nine original SHA256 values recalculated and matched to the supplied SHA256SUMS.txt. The tenth through fifteenth log SHA256 values are calculated from the supplied original text. ELF values above are boot-log prefixes, not independently hashed ELF binaries.
 
 | Test | Source log | SHA256 |
 |---|---|---|
@@ -96,6 +99,7 @@ All nine original SHA256 values recalculated and matched to the supplied SHA256S
 | M04.B unpowered | `Pasted text(20261212-232040).txt` | `9e05cdd2cd96a54d7c04a359c368bdf2e7102e65f5d9128a3cf7b33b07c5270f` |
 | M04.B powered | `Pasted text(20261212-232216).txt` | `783d7a2ee844ca568b13562fd405149de219b52b8f58dbf63b850641e03e9e7c` |
 | M04.C normal | `Pasted text(20261212-235446).txt` | `325afea5b6fa3b98ad2121d15a4681f14b02f7cc2ad92a9928b760d8bbff40f9` |
+| M04.C repeat | `Pasted text(20261213-000400).txt` | `e27e91b4f155fb2f0fdfd3663cb391a8c6fb12ae850e57452cba46e3f651f56e` |
 
 ## 5. Telemetry
 
@@ -108,6 +112,8 @@ M04.A Build image 286641 B, Flash Code 142154 B, Flash Data 64724 B, IRAM 68595 
 M04.B Build image 308401 B, Flash Code 155482 B, Flash Data 69484 B, IRAM 72267 B, DRAM 23016 B, RTC SLOW 56 B. Both logs same ELF. Initial unpowered-board run (operator omitted supply) yielded 0/11 temperature successes, status 3/error 259, 5–10 ms attempts, continued retry; ten completed ADC batches with mean 1066 then 1128–1129 mV, negative extrapolated indications about -47 A, not physical current. Nominal run after board supply restored: six valid batches per sensor, 96/96 ADC samples, 1677–1679 mV, indicated 103.887–274.754 mA. Temperature Q4 412/411/428/442/453/462 = 25.75/25.6875/26.75/27.625/28.3125/28.875 C; cycle 1485/1490/1480/1490/1490/1490 ms, mean 1487.5 ms. No sensor/publication errors; nominal acquisition accepted by owner. Rail/backfeed path and independent accuracy not measured; no code/calibration change. Initial run is not intentional fault qualification.
 
 M04.C Build image 314077 B, Flash Code 160534 B, Flash Data 70108 B, IRAM 72267 B, DRAM 24064 B, RTC SLOW 56 B. Nine valid current batches (144/144 samples) at approximately 5460 ms completion spacing; ADC mean 1676–1679 mV and indication 18.454–274.754 mA, one positive extrapolated result. Nine valid DS18B20 readings Q4=342 (21.375 C), 1480–1490 ms cycle. Initial grace observed; subsequent sampled reports fresh and usable, not overdue. Context and Safety request unavailable as intended. Two bounded input read contention events; no sensor or publication errors, no missed reports; heap stable from 10 s. Nominal scheduling and formatter output accepted for observed scope; full host formatter suite, accelerated producers, independent accuracy and mixed load not established.
+
+M04.C repeat after documentation-only checkpoint: same reported build sizes, new ELF prefix, 50 s/11 reports, 10/10 valid batches per sensor, 160/160 ADC samples. ADC mean 1677–1679 mV, indication 103.887–274.754 mA; temperature Q4 343–344, cycle 1480–1490 ms. Two bounded input read contention events, no sensor/publication errors. Final heap and stack HWM unchanged, Monitor max 1636 us. No new qualification beyond nominal scope, no additional nominal repetition required.
 
 ## 6. Boundaries & continuation
 
