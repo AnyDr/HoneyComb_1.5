@@ -1,8 +1,8 @@
 # HoneyComb V1.5 — Runtime Test Summary
 
-Repository: `AnyDr/HoneyComb_1.5` · Source checkpoint: `f0baa0f5af1aefeab18f6704a055284433d39ebc` · Evidence through accepted nominal M05.A.1 runtime (13 December 2026). M05.A source checkpoint: `7cfe1270a96235cc30ffe9b088b9b0c7dc9e1f6b`.
+Repository: `AnyDr/HoneyComb_1.5` · Source checkpoint: `f0baa0f5af1aefeab18f6704a055284433d39ebc` · Evidence through accepted nominal M05.B runtime (13 December 2026). M05.A source checkpoint: `7cfe1270a96235cc30ffe9b088b9b0c7dc9e1f6b`.
 
-Scope: compact working summary of the twenty-one supplied ESP32 runtime logs. Existing accepted results are retained; this is not a new qualification run. Verification Matrix remains the authoritative project evidence register. Append later tests to the same tables, without repeating accepted tests.
+Scope: compact working summary of the twenty-two supplied ESP32 runtime logs. Existing accepted results are retained; this is not a new qualification run. Verification Matrix remains the authoritative project evidence register. Append later tests to the same tables, without repeating accepted tests.
 
 ## 1. Runtime results
 
@@ -29,6 +29,7 @@ Scope: compact working summary of the twenty-one supplied ESP32 runtime logs. Ex
 | M05.A.1 old config 1 | `73c253c68` | N/A | 0 | FAIL (configuration mismatch) | 9 stack-overflow panics; effective stack 3584 B |
 | M05.A.1 old config 2 | `00836bcc3` | N/A | 0 | FAIL (configuration mismatch) | 7 stack-overflow panics; effective stack 3584 B |
 | M05.A.1 corrected | `690e17b31` | 90 | 19 | PASS (nominal scope) | RELEASE, main HWM 2308 B, Safety READY/GREEN |
+| M05.B nominal | `30780affd` | 40 | 9 | PASS (nominal scope) | Control defaults, STANDBY context and energy classification |
 
 ## 2. Resources & stability
 
@@ -54,6 +55,7 @@ Final recorded Monitor sample; heap fields are free/minimum/largest in bytes, CP
 | M04.D normal | 6.7/0.2 | 236580/232300/110592 | 2404/3452/1300/2428/1788/4020 | 1649 |
 | M04.D mixed | 6.7/0.0 | 236564/232304/110592 | 2404/2204/1300/2428/1788/4020 | 1573 |
 | M05.A.1 corrected | 7.9/0.3 | 234644/227824/110592 | 2108/3444/1308/2420/1684/3996 | 1689 |
+| M05.B nominal | 9.2/0.1 | 233396/226556/110592 | 2124/3204/1308/2420/1748/4028 | 1677 |
 
 S/C/T/I/M/R = Safety / Control / Telemetry / Input / Monitor / Render. Headless active Core 1 load: 3.7% and 3.5% in the first two 5 s intervals. Extended M03.C idle crossed 2^32 µs without visible runtime counter artifacts.
 
@@ -93,7 +95,7 @@ M03.C onward: SPI2 GPIO19, requested 3,200,000 Hz, driver reported 3200 kHz, max
 
 ## 4. Evidence index
 
-All nine original SHA256 values recalculated and matched to the supplied SHA256SUMS.txt. The tenth through seventeenth log SHA256 values are calculated from the supplied original text. The eighteenth through twenty-first log SHA256 values were also recalculated from the supplied files. ELF values above are boot-log prefixes, not independently hashed ELF binaries.
+All nine original SHA256 values recalculated and matched to the supplied SHA256SUMS.txt. The tenth through seventeenth log SHA256 values are calculated from the supplied original text. The eighteenth through twenty-second log SHA256 values were also recalculated from the supplied files. ELF values above are boot-log prefixes, not independently hashed ELF binaries.
 
 | Test | Source log | SHA256 |
 |---|---|---|
@@ -118,6 +120,7 @@ All nine original SHA256 values recalculated and matched to the supplied SHA256S
 | M05.A.1 old config 1 | `Pasted text(20261213-175324).txt` | `ff52a425e337d7bd898463a5f654bd47560e966629f44eccec16cd4303f7d73b` |
 | M05.A.1 old config 2 | `Pasted text(20261213-175708).txt` | `61d521b54b6d11b5abbc4e1577ca939992946b0d08f5fcde6befedabcacca0c1` |
 | M05.A.1 corrected | `Pasted text(20261213-180153).txt` | `15b2f5151824bbb5b81d211c7efb1b6a303dc13ca16b953f15334fa3f2a608db` |
+| M05.B nominal | `Pasted text(20261213-182420).txt` | `1fd2485ec693c0a2b7772a9baa9c1e45b8253a6a0b733b34405d336d9e34d5a7` |
 
 ## 5. Telemetry
 
@@ -143,9 +146,13 @@ During SPI TX, ADC batches 2/6/10/11 had unusually wide raw voltage ranges: 1606
 
 Operator Build PASS; Flash Code 168382 B, Flash Data 71852 B, IRAM 72487 B, DRAM 26696 B, RTC SLOW 56 B. ELF prefix 3e6b57a67. Exact BIN size and effective sdkconfig not supplied. Boot commands Gate LOW and /OE HIGH, all active diagnostic flags 0. Six tasks created; SPI/DMA, ADC, UART2 and RAM frame preparation complete. Monitor PREPARE memory before/after 282428/230480 B (overlapping internal/DMA heaps); no RELEASE or periodic Monitor sample. Reproducible main-task stack overflow immediately after init memory report: 26 panics and 26 core dump saves, 21572 B retained dump; one RTC watchdog reset also observed. Expanded automatic System Snapshot in bootstrap is the likely stack demand increase, not a proven fault instruction. M05.A.1 approved main stack 6144 B and one-shot HWM under existing boot memory flags; subsequent generated sdkconfig mismatch confirmed by operator and corrected. M05.A.1 ELF 690e17b31; effective main stack 6144 B, HWM 2308 B (37.57%), RELEASE and app_main return PASS. 90 s/19 reports, CPU0 7.9%/CPU1 0–0.3%, heap free/min/largest 234644/227824/110592 B stable from 10 s; HWM S/C/T/I/M/R 2108/3444/1308/2420/1684/3996 B; Monitor max 1689 us, no missed reports or Monitor publication errors. Safety READY/GREEN, latch CLEAR, both channels NORMAL/qualified; max service interval 10094 us, input copy errors 0, two unsuccessful zero-wait Safety snapshot publications (cause not established), no observed functional interruption. ADC 17/17 batches 272/272 samples, DS18B20 18/18, normal acquisition; stale current cache at 55 s age 5431 ms usable/not overdue, no false protective trip. TX LOCKED, no TX or transport errors; no new panic/reset. Owner accepted nominal scope; full host integration, fault injection, physical shutdown, sensor accuracy and recovery remain pending.
 
-## 7. Boundaries & continuation
+## 7. M05.B nominal Control and context
+
+Source checkpoint `849458d0d9665ffa75615f382df7e8fee3f5f20b`. Operator Build PASS, image 326461 B (not exact padded BIN), Flash Code 170362 B, Flash Data 72444 B, IRAM 72487 B, DRAM 27272 B, RTC SLOW 56 B. ELF prefix 30780affd, 40 s/9 reports; RELEASE/app_main return, effective main stack 6144 B HWM 2100 B. Final CPU0/1 9.2/0.1%, heap free/min/largest 233396/226556/110592 B stable from 10 s; HWM S/C/T/I/M/R 2124/3204/1308/2420/1748/4028 B, Monitor max 1677 us, no missed reports or Monitor publication errors. Control DEGRADED, desired raw 38/White Light 0x0001/4000 K/revision 1, valid software STANDBY context, presentation N/A, power backend not initialized; first Control publication failed once then succeeded. Safety READY/GREEN, latch CLEAR, both channels NORMAL/qualified, max service interval 10055 us, three unsuccessful input reads, zero Safety publication errors. ADC latest attempt 9/9, DS18B20 8/8; latest attempts match success, context complete/unchanged/settled from batch 2, no reported sensor failures. TX LOCKED, 2 FREE, zero TX/faults. Final DC session/standby/unclassified 24490/24119/371 uWh, active 0, 8 accounted/0 skipped intervals, 38699967 us accounted, 10920014 us extrapolated, 96.7% coverage, average 2.278 W, overflow 0, AC N/A. Unclassified constant after initial interval; standby classification accepted, absolute current/energy accuracy not qualified. No actual user commands submitted. No new panic/reset; retained old core dump is not a new panic. Full host regression, loaded SMP command service, protective faults, physical outputs and ACTIVE remain pending. Owner accepted nominal scope.
+
+## 8. Boundaries & continuation
 
 - Logs contain the known BOYA generic Flash driver warning and foundation-only subsystem warnings. No error-level events were observed in the earlier seventeen logs; M05.A startup panic is an explicit failure. Warnings remain distinct from test failures.
-- Physical isolation, backup, electrical waveform, optical output, independent sensor accuracy, full-load safety and functional Safety/Telemetry context producers are not demonstrated by these logs. Nominal Telemetry acquisition, Energy Meter arithmetic and mixed software integration are demonstrated within the recorded scope.
+- Physical isolation, backup, electrical waveform, optical output, independent sensor accuracy, full-load safety, integrated protective fault response and ACTIVE context are not demonstrated by these logs. Nominal Safety and software STANDBY context are demonstrated. Nominal Telemetry acquisition, Energy Meter arithmetic and mixed software integration are demonstrated within the recorded scope.
 - Matching ELF/BIN/MAP, effective sdkconfig, exact local Git HEAD and physical verification records are absent from this archive. Host/build-only evidence remains in Verification Matrix; it is not reconstructed from runtime logs.
-- Dynamic Double Buffer nominal runtime accepted. M04.A nominal acquisition accepted, accuracy open. M04.B nominal acquisition and M04.C nominal scheduling accepted; M04.D nominal and mixed software integration PASS. ADC accuracy under TX remains open (TEL-O01); no more nominal repeat needed. Owner accepted M04 and paused development on 13 December 2026. M05.A/A.1 nominal scope accepted; next M05.B ANALYSIS/PLAN, see PROJECT_STATUS. No additional nominal repetition required. Functional Safety, actual context, ESP-NOW and protective/electrical qualification remain open. Profile A selected; alternate Profile B cancelled. Electrical waveform/chain and logging checks remain pending. Owner deferred target revoke/timeout/quarantine to M05 integrated Safety/Control/Power verification. No new hardware authorization. Latest integrated host regression not reported. Double Buffer selected; revisit single buffer only for actual resource constraints.
+- Dynamic Double Buffer nominal runtime accepted. M04.A nominal acquisition accepted, accuracy open. M04.B nominal acquisition and M04.C nominal scheduling accepted; M04.D nominal and mixed software integration PASS. ADC accuracy under TX remains open (TEL-O01); no more nominal repeat needed. Owner accepted M04 and paused development on 13 December 2026. M05.A/A.1 and M05.B nominal scopes accepted; next M05.C ANALYSIS/PLAN, see PROJECT_STATUS. No additional nominal repetition required. Integrated protective faults, ACTIVE context, ESP-NOW and electrical qualification remain open. Profile A selected; alternate Profile B cancelled. Electrical waveform/chain and logging checks remain pending. Owner deferred target revoke/timeout/quarantine to M05 integrated Safety/Control/Power verification. No new hardware authorization. Latest integrated host regression not reported. Double Buffer selected; revisit single buffer only for actual resource constraints.
