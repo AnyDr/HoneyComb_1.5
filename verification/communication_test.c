@@ -29,6 +29,13 @@ hc_enp_rx_result_t hc_enp_session_receive(hc_enp_session_t *s,
     uint8_t *p, size_t cap, size_t *n, hc_enp_ingress_t *ingress)
 { (void)s; (void)c; (void)catalogue; (void)r; (void)now; (void)p; (void)cap;
   (void)ingress; *n=0; return HC_ENP_RX_IGNORED; }
+bool hc_enp_session_current(const hc_enp_peer_session_t *p, uint64_t now)
+{ (void)p; (void)now; return false; }
+hc_enp_availability_t hc_enp_session_availability(const hc_enp_peer_session_t *p, uint64_t now)
+{ (void)p; (void)now; return HC_PEER_UNKNOWN; }
+hc_enp_rx_result_t hc_enp_session_heartbeat(hc_enp_session_t *s, const hc_provisioning_t *c,
+    const hc_enp_ingress_t *i, uint64_t now, uint8_t *p, size_t cap, size_t *n)
+{ (void)s; (void)c; (void)i; (void)now; (void)p; (void)cap; *n=0; return HC_ENP_RX_IGNORED; }
 #include "esp_app_desc.h"
 const esp_app_desc_t *esp_app_get_description(void)
 { static const esp_app_desc_t app={.version="fixture"}; return &app; }

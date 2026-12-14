@@ -511,6 +511,13 @@ typedef struct {
     uint64_t fire_steps, fire_dropped_steps, fire_catchup_hits;
 } hc_render_snapshot_t;
 
+enum { HC_COMM_PEER_METRIC_MAX = 6 };
+typedef struct {
+    uint64_t device_id, last_exchange_us;
+    uint8_t availability; /* ENP 0 UNKNOWN / 1 ONLINE / 2 STALE / 3 OFFLINE. */
+    bool session_current;
+} hc_communication_peer_metrics_t;
+
 /* Communication owner publishes a value copy; no SDK types, keys, or handles
  * in the shared diagnostics ABI. Radio metadata is not authenticated liveness.
  * No-attempt, configuration, timestamp and heap validity are independent. */
@@ -531,6 +538,8 @@ typedef struct {
     uint64_t tx_queue_drops, tx_submission_rejected, tx_discarded, tx_completions;
     uint64_t last_rx_us, last_tx_us, last_tx_latency_us, max_tx_latency_us;
     uint32_t internal_before, internal_after_init, dma_before, dma_after_init;
+    uint8_t peer_count;
+    hc_communication_peer_metrics_t peers[HC_COMM_PEER_METRIC_MAX];
 } hc_communication_metrics_t;
 
 /* Diagnostics are copy-based values, not handles or mutable pointers. */

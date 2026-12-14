@@ -133,6 +133,58 @@ int main(void)
     assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,rx.received_us+2,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_REPLY);
     assert(written==98 && lamp.peers[0].source_boot==9 && lamp.peers[0].command_watermark==0);
     assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK && view.body[37]==0);
+    /* Authenticated heartbeat: responder reply, correlation, local RTT,
+     * passive silence, availability thresholds, sequence exhaustion. */
+    hc_enp_peer_session_t *peer=&lamp.peers[0];
+    const uint64_t t=rx.received_us+3;
+    assert(hc_enp_session_availability(peer,t)==HC_PEER_ONLINE);
+    assert(hc_enp_session_availability(peer,peer->last_exchange_us+HC_PEER_STALE_US-1)==HC_PEER_ONLINE);
+    assert(hc_enp_session_availability(peer,peer->last_exchange_us+HC_PEER_STALE_US)==HC_PEER_STALE);
+    assert(hc_enp_session_availability(peer,peer->last_exchange_us+HC_PEER_OFFLINE_US)==HC_PEER_OFFLINE);
+    assert(hc_enp_session_current(peer,peer->last_exchange_us+HC_PEER_OFFLINE_US));
+    assert(hc_enp_session_probe(&lamp,&cfg,0,t,false,reply,sizeof(reply),&written)==HC_ENP_RX_IGNORED && !written);
+    memset(hb,0,sizeof(hb)); memcpy(hb,peer->responder,16);
+    hb[16]=ENP_HEARTBEAT_PROBE; hb[17]=77;
+    h.type=ENP_HEARTBEAT; h.sequence=1;
+    rx.received_us=t+100;
+    assert(enp_auth_encode(&client,cfg.logical[0].key,&h,hb,sizeof(hb),rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+    assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,t+110,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
+    assert(hc_enp_session_heartbeat(&lamp,&cfg,&ingress,t+110,reply,sizeof(reply),&written)==HC_ENP_RX_REPLY);
+    assert(written==89 && peer->last_exchange_us==t+100 && peer->tx_sequence==1);
+    assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK);
+    assert(view.header.sequence==1 && view.body[16]==ENP_HEARTBEAT_REPLY && view.body[17]==77 &&
+           !memcmp(view.body,peer->initiator,16));
+    uint64_t uptime;
+    assert(enp_read_uint(view.body,view.body_length,21,8,&uptime) && uptime==t+110);
+    assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,t+111,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_IGNORED);
+    assert(hc_enp_session_probe(&lamp,&cfg,0,t+200,true,reply,sizeof(reply),&written)==HC_ENP_RX_REPLY);
+    assert(peer->probe_pending && peer->probe_query==1 && peer->tx_sequence==2);
+    assert(hc_enp_session_probe(&lamp,&cfg,0,t+201,true,reply,sizeof(reply),&written)==HC_ENP_RX_IGNORED);
+    hb[16]=ENP_HEARTBEAT_REPLY; hb[17]=2; h.sequence=2; rx.received_us=t+300;
+    assert(enp_auth_encode(&client,cfg.logical[0].key,&h,hb,sizeof(hb),rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+    assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,t+310,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
+    assert(hc_enp_session_heartbeat(&lamp,&cfg,&ingress,t+310,reply,sizeof(reply),&written)==HC_ENP_RX_IGNORED);
+    assert(peer->probe_pending && !peer->rtt_count && peer->last_exchange_us==t+100);
+    hb[17]=1; h.sequence=3; rx.received_us=t+400;
+    assert(enp_auth_encode(&client,cfg.logical[0].key,&h,hb,sizeof(hb),rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+    assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,t+410,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
+    assert(hc_enp_session_heartbeat(&lamp,&cfg,&ingress,t+410,reply,sizeof(reply),&written)==HC_ENP_RX_HANDLED);
+    assert(!written && !peer->probe_pending && peer->rtt_count==1 && peer->rtt_min_us==200 &&
+           peer->rtt_max_us==200 && peer->rtt_sum_us==200 && peer->last_exchange_us==t+400);
+    assert(hc_enp_session_heartbeat(&lamp,&cfg,&ingress,t+411,reply,sizeof(reply),&written)==HC_ENP_RX_IGNORED);
+    assert(hc_enp_session_probe(&lamp,&cfg,0,t+200+HC_HEARTBEAT_INTERVAL_US,true,reply,sizeof(reply),&written)==HC_ENP_RX_REPLY);
+    assert(peer->probe_query==2 && peer->probe_pending);
+    hb[17]=2; h.sequence=4; rx.received_us=t+200+2*HC_HEARTBEAT_INTERVAL_US;
+    assert(enp_auth_encode(&client,cfg.logical[0].key,&h,hb,sizeof(hb),rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+    assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,rx.received_us,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
+    assert(hc_enp_session_heartbeat(&lamp,&cfg,&ingress,rx.received_us,reply,sizeof(reply),&written)==HC_ENP_RX_IGNORED);
+    assert(peer->rtt_count==1 && peer->last_exchange_us==t+400);
+    h.sequence=UINT32_MAX;
+    assert(enp_auth_encode(&client,cfg.logical[0].key,&h,hb,sizeof(hb),rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+    assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,rx.received_us,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_IGNORED);
+    peer->tx_sequence=UINT32_MAX-1u; peer->command_watermark=43;
+    assert(hc_enp_session_probe(&lamp,&cfg,0,rx.received_us,true,reply,sizeof(reply),&written)==HC_ENP_RX_IGNORED);
+    assert(!peer->established && peer->command_watermark==43 && !written);
     enp_auth_deinit(&client); hc_enp_session_deinit(&lamp);
     assert(!lamp.boot_id && !lamp.auth.ready);
     return 0;
@@ -152,7 +204,7 @@ def main():
                         str(src/"hc_enp_session.c"),str(tmp/"fixture.c"),"-lmbedcrypto",
                         "-o",str(tmp/"test")],check=True)
         subprocess.run([str(tmp/"test")],check=True)
-    print("PASS: authenticated responder INIT/CHALLENGE/CONFIRM/READY, MAC/key binding, duplicate/lifetime bounds, replay, same-boot watermark and READ gating")
+    print("PASS: authenticated responder INIT/CHALLENGE/CONFIRM/READY, MAC/key binding, duplicate/lifetime bounds, replay, same-boot watermark, READ gating, heartbeat correlation/RTT, passive silence and availability")
     print("NOT RUN: target RNG, actual ESP-NOW, initiator, service dispatch or command authorization")
 
 

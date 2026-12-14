@@ -43,6 +43,139 @@ bool hc_enp_session_current(const hc_enp_peer_session_t *peer, uint64_t now_us)
            now_us - peer->last_exchange_us < HC_SESSION_RETENTION_US;
 }
 
+hc_enp_availability_t hc_enp_session_availability(const hc_enp_peer_session_t *peer, uint64_t now_us)
+{
+    if (!peer || !peer->source_boot || now_us < peer->last_exchange_us)
+        return HC_PEER_UNKNOWN;
+    if (!hc_enp_session_current(peer, now_us) ||
+        now_us - peer->last_exchange_us >= HC_PEER_OFFLINE_US) return HC_PEER_OFFLINE;
+    if (now_us - peer->last_exchange_us >= HC_PEER_STALE_US) return HC_PEER_STALE;
+    return HC_PEER_ONLINE;
+}
+
+void hc_enp_session_note_exchange(hc_enp_peer_session_t *peer, uint64_t received_us)
+{
+    if (peer && peer->established && received_us >= peer->last_exchange_us &&
+        received_us - peer->last_exchange_us < HC_SESSION_RETENTION_US)
+        peer->last_exchange_us = received_us;
+}
+
+hc_enp_rx_result_t hc_enp_session_encode(hc_enp_session_t *session,
+    const hc_provisioning_t *config, unsigned index, uint64_t now_us, uint8_t type,
+    uint8_t *body, size_t body_length, uint8_t *packet, size_t capacity, size_t *written)
+{
+    if (!written) return HC_ENP_RX_ERROR;
+    *written = 0;
+    if (!session || !session->auth.ready || !session->boot_id || !config ||
+        index >= config->logical_count || index >= HC_PROVISION_MAX_PEERS ||
+        !body || body_length < ENP_TOKEN_SIZE || body_length > ENP_BODY_MAX ||
+        !packet || type == ENP_HELLO) return HC_ENP_RX_ERROR;
+    hc_enp_peer_session_t *peer = &session->peers[index];
+    const size_t total = ENP_HEADER_SIZE + ENP_TAG_SIZE + body_length;
+    if (!hc_enp_session_current(peer, now_us) || total > peer->rx_ceiling)
+        return HC_ENP_RX_IGNORED;
+    if (peer->tx_sequence >= UINT32_MAX - 1u) {
+        peer->established = false;
+        peer->probe_pending = false;
+        return HC_ENP_RX_IGNORED;
+    }
+    memcpy(body, peer->local_is_initiator ? peer->responder : peer->initiator, ENP_TOKEN_SIZE);
+    const enp_header_t header = {
+        .major = ENP_MAJOR, .minor = ENP_MINOR, .type = type,
+        .source_id = config->device_id, .destination_id = config->logical[index].id,
+        .source_boot = session->boot_id, .destination_boot = peer->source_boot,
+        .sequence = peer->tx_sequence + 1u
+    };
+    if (enp_auth_encode(&session->auth, config->logical[index].key, &header,
+                        body, body_length, packet, capacity, written) != ENP_OK)
+        return HC_ENP_RX_ERROR;
+    peer->tx_sequence = header.sequence;
+    return HC_ENP_RX_REPLY;
+}
+
+hc_enp_rx_result_t hc_enp_session_probe(hc_enp_session_t *session,
+    const hc_provisioning_t *config, unsigned index, uint64_t now_us, bool active,
+    uint8_t *packet, size_t capacity, size_t *written)
+{
+    if (!written) return HC_ENP_RX_ERROR;
+    *written = 0;
+    if (!session || !config || index >= config->logical_count ||
+        index >= HC_PROVISION_MAX_PEERS) return HC_ENP_RX_ERROR;
+    hc_enp_peer_session_t *peer = &session->peers[index];
+    if (!active || !hc_enp_session_current(peer, now_us) ||
+        hc_enp_session_availability(peer, now_us) == HC_PEER_OFFLINE)
+        return HC_ENP_RX_IGNORED;
+    if (peer->probe_query && (now_us < peer->last_probe_us ||
+        now_us - peer->last_probe_us < HC_HEARTBEAT_INTERVAL_US))
+        return HC_ENP_RX_IGNORED;
+    if (peer->probe_query >= UINT32_MAX - 1u) {
+        peer->established = false;
+        peer->probe_pending = false;
+        return HC_ENP_RX_IGNORED;
+    }
+    uint8_t body[29] = {0};
+    body[16] = ENP_HEARTBEAT_PROBE;
+    if (!enp_write_uint(body, sizeof(body), 17, 4, peer->probe_query + 1u) ||
+        !enp_write_uint(body, sizeof(body), 21, 8, now_us)) return HC_ENP_RX_ERROR;
+    const hc_enp_rx_result_t result = hc_enp_session_encode(session, config, index, now_us,
+        ENP_HEARTBEAT, body, sizeof(body), packet, capacity, written);
+    if (result == HC_ENP_RX_REPLY) {
+        ++peer->probe_query;
+        peer->last_probe_us = now_us;
+        peer->probe_pending = true;
+    }
+    return result;
+}
+
+hc_enp_rx_result_t hc_enp_session_heartbeat(hc_enp_session_t *session,
+    const hc_provisioning_t *config, const hc_enp_ingress_t *ingress, uint64_t now_us,
+    uint8_t *packet, size_t capacity, size_t *written)
+{
+    if (!written) return HC_ENP_RX_ERROR;
+    *written = 0;
+    if (!session || !config || !ingress || ingress->peer_index >= config->logical_count ||
+        ingress->peer_index >= HC_PROVISION_MAX_PEERS || ingress->received_us > now_us)
+        return HC_ENP_RX_ERROR;
+    const enp_packet_view_t *view = &ingress->view;
+    if (view->header.type != ENP_HEARTBEAT || view->body_length != 29 || !view->body)
+        return HC_ENP_RX_IGNORED;
+    hc_enp_peer_session_t *peer = &session->peers[ingress->peer_index];
+    if (!hc_enp_session_current(peer, now_us) ||
+        view->header.sequence != peer->rx_sequence ||
+        view->header.source_boot != peer->source_boot ||
+        view->header.destination_boot != session->boot_id)
+        return HC_ENP_RX_IGNORED;
+    uint64_t query;
+    if (!enp_read_uint(view->body, view->body_length, 17, 4, &query))
+        return HC_ENP_RX_ERROR;
+    if (view->body[16] == ENP_HEARTBEAT_PROBE) {
+        uint8_t body[29] = {0};
+        body[16] = ENP_HEARTBEAT_REPLY;
+        if (!enp_write_uint(body, sizeof(body), 17, 4, query) ||
+            !enp_write_uint(body, sizeof(body), 21, 8, now_us)) return HC_ENP_RX_ERROR;
+        const hc_enp_rx_result_t result = hc_enp_session_encode(session, config,
+            ingress->peer_index, now_us, ENP_HEARTBEAT, body, sizeof(body),
+            packet, capacity, written);
+        if (result == HC_ENP_RX_REPLY)
+            hc_enp_session_note_exchange(peer, ingress->received_us);
+        return result;
+    }
+    if (view->body[16] != ENP_HEARTBEAT_REPLY || !peer->probe_pending ||
+        query != peer->probe_query || ingress->received_us < peer->last_probe_us ||
+        ingress->received_us - peer->last_probe_us >= HC_HEARTBEAT_INTERVAL_US)
+        return HC_ENP_RX_IGNORED;
+    const uint64_t rtt = ingress->received_us - peer->last_probe_us;
+    if (peer->rtt_count < UINT64_MAX && rtt <= UINT64_MAX - peer->rtt_sum_us) {
+        if (!peer->rtt_count || rtt < peer->rtt_min_us) peer->rtt_min_us = rtt;
+        if (!peer->rtt_count || rtt > peer->rtt_max_us) peer->rtt_max_us = rtt;
+        ++peer->rtt_count;
+        peer->rtt_sum_us += rtt;
+    }
+    peer->probe_pending = false;
+    hc_enp_session_note_exchange(peer, ingress->received_us);
+    return HC_ENP_RX_HANDLED;
+}
+
 static bool matches(uint64_t source_boot, uint16_t tx, uint16_t rx,
                     const uint8_t initiator[ENP_TOKEN_SIZE],
                     const uint8_t responder[ENP_TOKEN_SIZE],
@@ -194,11 +327,13 @@ hc_enp_rx_result_t hc_enp_session_receive(hc_enp_session_t *session,
         view.header.source_boot != installed->source_boot ||
         view.header.destination_boot != session->boot_id ||
         rx->length > installed->tx_ceiling ||
-        memcmp(view.body, installed->responder, ENP_TOKEN_SIZE) ||
+        memcmp(view.body, installed->local_is_initiator ? installed->initiator : installed->responder,
+               ENP_TOKEN_SIZE) || view.header.sequence == UINT32_MAX ||
         view.header.sequence <= installed->rx_sequence)
         return HC_ENP_RX_IGNORED;
     installed->rx_sequence = view.header.sequence;
     ingress->peer_index = index;
+    ingress->received_us = rx->received_us;
     ingress->view = view;
     return HC_ENP_RX_ORDINARY;
 }

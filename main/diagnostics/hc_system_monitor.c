@@ -887,6 +887,14 @@ static void report(const hc_system_snapshot_t *system)
                          v->internal_before, v->internal_after_init, v->dma_before, v->dma_after_init);
             else ESP_LOGI(TAG, "COMM Init heap=N/A");
         } else ESP_LOGI(TAG, "COMM Radio metrics=N/A");
+        static const char *const peer_state[] = {"UNKNOWN", "ONLINE", "STALE", "OFFLINE"};
+        for (unsigned i = 0; i < v->peer_count && i < HC_COMM_PEER_METRIC_MAX; ++i) {
+            const hc_communication_peer_metrics_t *peer = &v->peers[i];
+            const unsigned state = peer->availability;
+            ESP_LOGI(TAG, "COMM Peer[%u] DeviceID=%" PRIu64 " Availability=%s Session=%s",
+                     i, peer->device_id, state < 4 ? peer_state[state] : "UNKNOWN",
+                     peer->session_current ? "CURRENT" : "NONE");
+        }
     }
 #endif
 #if HC_DIAG_IPC_ENABLED

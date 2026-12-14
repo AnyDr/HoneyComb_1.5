@@ -9,6 +9,14 @@ enum { HC_HELLO_BODY_SIZE = 37, HC_HELLO_MAX_REPLIES = 3 };
 #define HC_HELLO_STAGE_US UINT64_C(250000)
 #define HC_HELLO_PENDING_US UINT64_C(2000000)
 #define HC_SESSION_RETENTION_US UINT64_C(1800000000)
+#define HC_HEARTBEAT_INTERVAL_US UINT64_C(2000000)
+#define HC_PEER_STALE_US UINT64_C(6000000)
+#define HC_PEER_OFFLINE_US UINT64_C(12000000)
+#define HC_RECONNECT_INTERVAL_US UINT64_C(5000000)
+
+typedef enum {
+    HC_PEER_UNKNOWN = 0, HC_PEER_ONLINE, HC_PEER_STALE, HC_PEER_OFFLINE
+} hc_enp_availability_t;
 
 typedef struct {
     uint64_t source_boot, deadline_us;
@@ -21,11 +29,12 @@ typedef struct {
  * even after token expiry, until a fresh handshake proves a new peer boot.
  * The future command receipt service owns the watermark, not HELLO retries. */
 typedef struct {
-    bool established;
-    uint64_t source_boot, last_exchange_us;
+    bool established, local_is_initiator, probe_pending;
+    uint64_t source_boot, last_exchange_us, last_probe_us;
     uint8_t initiator[ENP_TOKEN_SIZE], responder[ENP_TOKEN_SIZE];
     uint16_t tx_ceiling, rx_ceiling;
-    uint32_t rx_sequence, tx_sequence, command_watermark;
+    uint32_t rx_sequence, tx_sequence, command_watermark, probe_query;
+    uint64_t rtt_count, rtt_sum_us, rtt_min_us, rtt_max_us;
 } hc_enp_peer_session_t;
 
 typedef struct {
@@ -36,11 +45,13 @@ typedef struct {
 } hc_enp_session_t;
 
 typedef enum {
-    HC_ENP_RX_IGNORED = 0, HC_ENP_RX_REPLY, HC_ENP_RX_ORDINARY, HC_ENP_RX_ERROR
+    HC_ENP_RX_IGNORED = 0, HC_ENP_RX_REPLY, HC_ENP_RX_ORDINARY, HC_ENP_RX_ERROR,
+    HC_ENP_RX_HANDLED
 } hc_enp_rx_result_t;
 
 typedef struct {
     unsigned peer_index;
+    uint64_t received_us;
     enp_packet_view_t view; /* Borrows rx packet; only valid on RX_ORDINARY. */
 } hc_enp_ingress_t;
 
@@ -50,13 +61,32 @@ bool hc_enp_random_nonzero(void *data, size_t length);
 bool hc_enp_session_init(hc_enp_session_t *session);
 void hc_enp_session_deinit(hc_enp_session_t *session);
 bool hc_enp_session_current(const hc_enp_peer_session_t *peer, uint64_t now_us);
+hc_enp_availability_t hc_enp_session_availability(const hc_enp_peer_session_t *peer, uint64_t now_us);
+/* Owner calls only after an authenticated, valid application exchange. */
+void hc_enp_session_note_exchange(hc_enp_peer_session_t *peer, uint64_t received_us);
+/* Encode an ordinary packet in the current session; body starts with a
+ * reserved 16-byte token field, filled here. Sequence is consumed on encode,
+ * never reused after enqueue rejection. Retires before u32 wrap. */
+hc_enp_rx_result_t hc_enp_session_encode(hc_enp_session_t *session,
+    const hc_provisioning_t *config, unsigned index, uint64_t now_us, uint8_t type,
+    uint8_t *body, size_t body_length, uint8_t *packet, size_t capacity, size_t *written);
+/* PROBE only when caller explicitly has an active lease/control exchange.
+ * At most one outstanding query per peer; after 2 s it may be replaced.
+ * Timestamp is local encode time (RTT includes owner queue delay). */
+hc_enp_rx_result_t hc_enp_session_probe(hc_enp_session_t *session,
+    const hc_provisioning_t *config, unsigned index, uint64_t now_us, bool active,
+    uint8_t *packet, size_t capacity, size_t *written);
+/* Accept only already authenticated ordinary ingress from receive(). */
+hc_enp_rx_result_t hc_enp_session_heartbeat(hc_enp_session_t *session,
+    const hc_provisioning_t *config, const hc_enp_ingress_t *ingress, uint64_t now_us,
+    uint8_t *packet, size_t capacity, size_t *written);
 
 /* Authenticate and bind transport/identity before any mutation. Responder
  * INIT/CONFIRM builds CHALLENGE/READY from real cached catalogue summary.
  * Ordinary frames consume their sequence only after all session checks;
  * caller still validates service semantics and permissions before dispatch.
  * Only actual valid application exchanges may refresh last_exchange_us.
- * No command admission or heartbeat scheduling in this module yet. */
+ * No command admission here; caller selects active probe scheduling. */
 hc_enp_rx_result_t hc_enp_session_receive(hc_enp_session_t *session,
     const hc_provisioning_t *config, const hc_catalogue_t *catalogue,
     const hc_espnow_rx_t *rx, uint64_t now_us,

@@ -202,26 +202,30 @@ bool hc_communication_service(void)
         } else {
             hc_espnow_rx_t rx;
             for (unsigned i = 0; i < HC_COMM_RX_BATCH && hc_espnow_receive(&rx); ++i) {
-                /* HELLO lifecycle and ordinary session/replay gate only.
-                 * No ordinary service dispatch or Control admission in block B. */
+                /* HELLO, authenticated heartbeat and session/replay gate.
+                 * Read/Control services remain separate; no admission here. */
                 uint8_t reply[ENP_STANDARD_MAX];
                 size_t written = 0;
                 hc_enp_ingress_t ingress;
                 const int64_t now = esp_timer_get_time();
-                const hc_enp_rx_result_t handled = s_session.auth.ready && now >= 0 ?
+                hc_enp_rx_result_t handled = s_session.auth.ready && now >= 0 ?
                     hc_enp_session_receive(&s_session, &s_provisioning, &s_catalogue, &rx,
                                             (uint64_t)now, reply, sizeof(reply), &written,
                                             &ingress) : HC_ENP_RX_IGNORED;
+                if (handled == HC_ENP_RX_ORDINARY && ingress.view.header.type == ENP_HEARTBEAT)
+                    handled = hc_enp_session_heartbeat(&s_session, &s_provisioning, &ingress,
+                        (uint64_t)now, reply, sizeof(reply), &written);
                 if (handled == HC_ENP_RX_ERROR) {
                     fail_transport(ESP_FAIL);
                     break;
                 }
                 if (handled == HC_ENP_RX_REPLY) {
                     const esp_err_t queued = hc_communication_enqueue(rx.source, reply, written);
-                    ESP_LOGI("HC_COMM", "HELLO authenticated t=%" PRIu64
-                             " stage=%u enqueue=%d", rx.received_us,
-                             (unsigned)reply[ENP_HEADER_SIZE], (int)queued);
-                } else inc(&s_metrics.rx_unhandled);
+                    if (reply[4] == ENP_HELLO)
+                        ESP_LOGI("HC_COMM", "HELLO authenticated t=%" PRIu64
+                                 " stage=%u enqueue=%d", rx.received_us,
+                                 (unsigned)reply[ENP_HEADER_SIZE], (int)queued);
+                } else if (handled != HC_ENP_RX_HANDLED) inc(&s_metrics.rx_unhandled);
             }
             if (!s_tx_pending && s_count) {
                 const hc_comm_tx_t *slot = &s_tx[s_read];
@@ -255,6 +259,17 @@ bool hc_communication_service(void)
     s_metrics.tx_occupancy = (uint8_t)s_count;
     const int64_t end = esp_timer_get_time();
     if (start < 0 || end < start) return false;
+    /* Owner snapshot, independent of UART. Unprovisioned/failed radio has
+     * no current peer records. Passive expiry is not a power command. */
+    s_metrics.peer_count = s_metrics.status == HC_SUBSYSTEM_READY ? s_provisioning.logical_count : 0;
+    memset(s_metrics.peers, 0, sizeof(s_metrics.peers));
+    for (unsigned i = 0; i < s_metrics.peer_count && i < HC_COMM_PEER_METRIC_MAX; ++i) {
+        const hc_enp_peer_session_t *peer = &s_session.peers[i];
+        s_metrics.peers[i].device_id = s_provisioning.logical[i].id;
+        s_metrics.peers[i].last_exchange_us = peer->last_exchange_us;
+        s_metrics.peers[i].session_current = hc_enp_session_current(peer, (uint64_t)end);
+        s_metrics.peers[i].availability = (uint8_t)hc_enp_session_availability(peer, (uint64_t)end);
+    }
     const uint64_t duration = (uint64_t)(end - start);
     if (duration > s_metrics.max_service_us) s_metrics.max_service_us = duration;
     s_metrics.timestamp_us = end;
