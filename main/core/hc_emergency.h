@@ -22,6 +22,9 @@ bool hc_emergency_init(void);
  * Return true means latch stored, not that physical shutdown occurred. */
 bool hc_emergency_publish(hc_emergency_reason_t reason);
 bool hc_emergency_get(hc_emergency_state_t *copy);
+/* Read-only authority and effective TX permission at the same admission-lock
+ * linearization point. No I/O, grant, reservation or recovery operation. */
+bool hc_emergency_get_authority(hc_emergency_state_t *copy, bool *tx_permission);
 
 /* The admission reservation, permission, latch and fault inhibit share one lock.
  * Control grants only through the selected profile. Render reserves/releases one

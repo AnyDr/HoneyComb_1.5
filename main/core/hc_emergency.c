@@ -258,7 +258,7 @@ bool hc_tx_admission_grant_dynamic_test(int64_t *deadline_us)
 }
 #endif
 
-bool hc_tx_admission_allowed(void)
+static bool read_authority(hc_emergency_state_t *copy, bool *tx_permission)
 {
 #if HC_DIAG_TEST_BLACK_FRAME_TX || HC_DIAG_TEST_STATIC_DIRTY || HC_DIAG_TEST_DYNAMIC_30FPS
     const int64_t now = esp_timer_get_time();
@@ -273,8 +273,23 @@ bool hc_tx_admission_allowed(void)
         && dynamic_window_open_locked(now)
 #endif
         ;
+    const bool ready = s_initialized;
+    if (ready && copy) *copy = s_emergency;
+    *tx_permission = ok;
     portEXIT_CRITICAL(&s_emergency_lock);
-    return ok;
+    return ready;
+}
+
+bool hc_emergency_get_authority(hc_emergency_state_t *copy, bool *tx_permission)
+{
+    return copy && tx_permission && read_authority(copy, tx_permission);
+}
+
+bool hc_tx_admission_allowed(void)
+{
+    bool permission = false;
+    (void)read_authority(NULL, &permission);
+    return permission;
 }
 
 #if !HC_DIAG_ACTIVE_PROFILE

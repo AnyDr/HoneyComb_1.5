@@ -9,6 +9,9 @@ FIXTURE = r"""
 #include <string.h>
 #include "hc_enp_session.h"
 #include "hc_enp_read.h"
+#include "hc_enp_state.h"
+#include "hc_emergency.h"
+#include "hc_snapshots.h"
 #include "animation_registry.h"
 static const hc_animation_parameter_descriptor_t param={
     .id=2,.name="Color Temperature",.units="K",.minimum=2700,.maximum=6500,
@@ -19,6 +22,85 @@ esp_err_t hc_animation_registry_validate(void) { return ESP_OK; }
 esp_err_t hc_animation_registry_count(size_t *n) { *n=1; return ESP_OK; }
 esp_err_t hc_animation_registry_at(size_t i,const hc_animation_descriptor_t **d)
 { if(i) return ESP_ERR_NOT_FOUND; *d=&effect; return ESP_OK; }
+esp_err_t hc_animation_registry_find(hc_animation_id_t id,const hc_animation_descriptor_t **d)
+{ if(id!=effect.id) return ESP_ERR_NOT_FOUND; *d=&effect; return ESP_OK; }
+static hc_control_state_t state_control;
+static hc_render_snapshot_t state_render;
+static hc_emergency_state_t state_authority;
+static bool control_copy=true, render_copy=true, authority_copy=true, authority_tx;
+static unsigned authority_reads, authority_churn;
+bool hc_emergency_get_authority(hc_emergency_state_t *e,bool *tx)
+{
+    if(!authority_copy) return false;
+    *e=state_authority; *tx=authority_tx;
+    ++authority_reads;
+    if(authority_churn==1) e->admission_epoch+=authority_reads>1;
+    if(authority_churn==2) e->admission_epoch+=authority_reads;
+    return true;
+}
+bool hc_snapshots_get_control(hc_control_state_t *c)
+{ if(!control_copy) return false; *c=state_control; return true; }
+bool hc_snapshots_get_render_metrics(hc_render_snapshot_t *r)
+{ if(!render_copy) return false; *r=state_render; return true; }
+static uint64_t field(const uint8_t *p,size_t offset,size_t width)
+{ uint64_t value; assert(enp_read_uint(p,ENP_STATE_SIZE,offset,width,&value)); return value; }
+
+static void state_tests(uint64_t t)
+{
+    uint8_t s[ENP_STATE_SIZE];
+    state_authority=(hc_emergency_state_t){.generation=3,.admission_epoch=7};
+    state_control=(hc_control_state_t){.valid=true,.revision=9,.timestamp_us=(int64_t)t,
+        .settings_valid=true,.desired_animation_id=1,.desired_parameter=4000,
+        .desired_brightness=20,.desired_settings_revision=12,
+        .measurement_context={.valid=true,.power_state=HC_CONTEXT_STANDBY},
+        .power={.phase=HC_POWER_PHASE_IDLE,.gate=HC_POWER_OUTPUT_LOW,.oe=HC_POWER_OUTPUT_HIGH}};
+    state_render=(hc_render_snapshot_t){.valid=true,.timestamp_us=(int64_t)t};
+    assert(hc_enp_state_read(t,s,sizeof(s))==ENP_RESPONSE_OK);
+    assert(field(s,20,2)==23 && s[22]==2 && s[24]==1 && s[25]==2 && !s[26] &&
+           field(s,0,8)==t && field(s,8,4)==9 && field(s,12,8)==t &&
+           field(s,35,4)==3 && field(s,39,8)==7 &&
+           field(s,47,2)==1 && field(s,49,2)==2 && field(s,51,4)==4000 &&
+           s[55]==20 && field(s,56,8)==12);
+    for(unsigned i=64;i<97;++i) assert(!s[i]);
+    state_render.confirmed_user=(hc_render_completion_t){.valid=true,.frame_id=21,
+        .timestamp_us=(int64_t)t-1,.result=HC_FRAME_COMPLETED,
+        .metadata={.kind=HC_FRAME_USER,.emergency_generation=3,.settings_revision=11,
+        .animation_id=1,.parameter=3900,.brightness=19}};
+    assert(hc_enp_state_read(t,s,sizeof(s))==ENP_RESPONSE_OK &&
+           field(s,20,2)==63 && field(s,81,8)==21 && field(s,89,8)==t-1);
+    state_control.measurement_context=(hc_measurement_context_t){
+        .valid=true,.power_state=HC_CONTEXT_ACTIVE,.presentation_valid=true,
+        .effect_id=1,.parameter=3900,.brightness=19,.confirmed_settings_revision=11};
+    authority_tx=true;
+    assert(hc_enp_state_read(t,s,sizeof(s))==ENP_RESPONSE_OK &&
+           field(s,20,2)==31 && s[22]==4 && s[26]==1 &&
+           field(s,68,4)==3900 && s[72]==19 && field(s,73,8)==11);
+    state_render.confirmed_user.metadata.settings_revision=12;
+    assert(hc_enp_state_read(t,s,sizeof(s))==ENP_RESPONSE_OK && field(s,20,2)==23);
+    for(unsigned i=64;i<97;++i) assert(!s[i]);
+    state_authority.latched=true; authority_tx=false;
+    assert(hc_enp_state_read(t,s,sizeof(s))==ENP_RESPONSE_OK &&
+           field(s,20,2)==63 && !s[26]); /* cached Control ACTIVE, authority inhibited */
+    state_control.desired_animation_id=65535;
+    assert(hc_enp_state_read(t,s,sizeof(s))==ENP_RESPONSE_OK && !(field(s,20,2)&2));
+    for(unsigned i=47;i<64;++i) assert(!s[i]);
+    control_copy=false; render_copy=false;
+    assert(hc_enp_state_read(t,s,sizeof(s))==ENP_RESPONSE_OK && field(s,20,2)==16);
+    for(unsigned i=0;i<20;++i) assert(!s[i]);
+    authority_reads=0; authority_churn=1;
+    assert(hc_enp_state_read(t,s,sizeof(s))==ENP_RESPONSE_OK && authority_reads==4 &&
+           field(s,39,8)==8);
+    authority_reads=0; authority_churn=2;
+    assert(hc_enp_state_read(t,s,sizeof(s))==ENP_RESPONSE_BUSY && authority_reads==4);
+    authority_churn=0; authority_copy=false;
+    assert(hc_enp_state_read(t,s,sizeof(s))==ENP_RESPONSE_NOT_READY);
+    assert(hc_enp_state_read(t,s,96)==ENP_RESPONSE_INVALID_ARGUMENT);
+    authority_copy=control_copy=render_copy=true;
+    state_authority.latched=false; authority_tx=false;
+    state_control.desired_animation_id=1;
+    state_control.measurement_context=(hc_measurement_context_t){.valid=true,.power_state=HC_CONTEXT_STANDBY};
+    state_render.confirmed_user.valid=false;
+}
 static unsigned rng=1;
 void esp_fill_random(void *p,size_t n) { memset(p,(int)rng++,n); }
 
@@ -261,7 +343,28 @@ int main(void)
         } else assert(written==84 && view.body_length==24);
         assert(peer->last_exchange_us==last_valid && peer->command_watermark==43);
     }
-    request[20]=ENP_GET_STATE; request[21]=0; ++h.sequence; rx.received_us=++time;
+    state_tests(time);
+    request[20]=ENP_GET_STATE; request[21]=0;
+    for(unsigned scenario=0;scenario<4;++scenario) {
+        if(scenario==1) cfg.logical[0].permissions=0;
+        if(scenario==2) {cfg.logical[0].permissions=HC_PERMISSION_READ; authority_copy=false;}
+        if(scenario==3) {authority_copy=true; authority_churn=2;}
+        ++h.sequence; rx.received_us=++time;
+        assert(enp_auth_encode(&client,cfg.logical[0].key,&h,request,23,rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+        assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
+        assert(hc_enp_read_request(&lamp,&cfg,&cat,&ingress,time,reply,sizeof(reply),&written)==HC_ENP_RX_REPLY);
+        assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK);
+        static const uint8_t expected_status[]={ENP_RESPONSE_OK,ENP_RESPONSE_UNAUTHORIZED,
+            ENP_RESPONSE_NOT_READY,ENP_RESPONSE_BUSY};
+        assert(view.body[20]==ENP_GET_STATE && view.body[21]==expected_status[scenario]);
+        if(!scenario) {
+            assert(written==181 && field(view.body+24,20,2)==23 && view.body[46]==2);
+            last_valid=time;
+        } else assert(written==84 && view.body_length==24);
+        assert(peer->last_exchange_us==last_valid && peer->command_watermark==43);
+    }
+    authority_churn=0;
+    request[20]=ENP_GET_SAFETY; ++h.sequence; rx.received_us=++time;
     assert(enp_auth_encode(&client,cfg.logical[0].key,&h,request,23,rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
     assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
     assert(hc_enp_read_request(&lamp,&cfg,&cat,&ingress,time,reply,sizeof(reply),&written)==HC_ENP_RX_IGNORED);
@@ -277,18 +380,23 @@ def main():
         tmp=Path(folder)
         (tmp/"esp_err.h").write_text("#pragma once\ntypedef int esp_err_t;\n#define ESP_OK 0\n#define ESP_ERR_NOT_FOUND 0x105\n")
         (tmp/"esp_random.h").write_text("#pragma once\n#include <stddef.h>\nvoid esp_fill_random(void*,size_t);\n")
+        (tmp/"freertos").mkdir()
+        (tmp/"freertos/FreeRTOS.h").write_text("#pragma once\n")
+        (tmp/"freertos/task.h").write_text("#pragma once\ntypedef enum { eRunning } eTaskState;\n")
         (tmp/"fixture.c").write_text(FIXTURE)
         src=ROOT/"main/communication"
         subprocess.run(["gcc","-std=c11","-Wall","-Wextra","-Werror","-O1","-g",
                         "-fsanitize=address,undefined","-fno-sanitize-recover=all","-no-pie",
                         "-I",str(tmp),"-I",str(src),"-I",str(ROOT/"main/animations"),
+                        "-I",str(ROOT/"main/core"),"-I",str(ROOT/"main/config"),
                         str(src/"enp_codec.c"),str(src/"enp_auth.c"),
-                        str(src/"hc_enp_catalogue.c"),str(src/"hc_enp_read.c"),
+                        str(src/"hc_enp_catalogue.c"),str(src/"hc_enp_read.c"),str(src/"hc_enp_state.c"),
                         str(src/"hc_enp_session.c"),str(tmp/"fixture.c"),"-lmbedcrypto",
                         "-o",str(tmp/"test")],check=True)
         subprocess.run([str(tmp/"test")],check=True)
     print("PASS: authenticated responder INIT/CHALLENGE/CONFIRM/READY, MAC/key binding, duplicate/lifetime bounds, replay, same-boot watermark, READ gating, heartbeat correlation/RTT, passive silence and availability")
     print("PASS: authenticated catalogue summary/chunk, retry, CRC/version and range/ceiling/permission rejection, liveness isolation")
+    print("PASS: real GET_STATE serializer and authenticated dispatch with owner doubles, canonical validity, confirmed history, authority transition retry, permission and errors")
     print("NOT RUN: target RNG, actual ESP-NOW, initiator, real Registry projection or command authorization")
 
 

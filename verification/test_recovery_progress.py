@@ -109,6 +109,8 @@ static void recovery_ipc_tests(void)
     assert(hc_emergency_publish(HC_EMERGENCY_OVERCURRENT));
     hc_emergency_state_t e;
     assert(hc_emergency_get(&e) && e.latched && e.generation == 1);
+    bool authority_tx=true;
+    assert(hc_emergency_get_authority(&e,&authority_tx) && e.latched && !authority_tx);
     hc_command_t c = {.source = HC_COMMAND_SOURCE_EC11, .operation = HC_COMMAND_OP_POWER_ON,
         .origin = HC_COMMAND_ORIGIN_MANUAL, .timestamp_us = now, .emergency_generation = 1, .admission_epoch = 1, .identifier = 1};
     owner = HC_TASK_CONTROL;

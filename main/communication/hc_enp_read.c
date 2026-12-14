@@ -1,4 +1,5 @@
 #include "hc_enp_read.h"
+#include "hc_enp_state.h"
 
 #include <string.h>
 
@@ -58,7 +59,7 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
     if (view->header.type != ENP_REQUEST || !view->body ||
         view->body_length < REQUEST_FIXED) return HC_ENP_RX_IGNORED;
     const uint8_t kind = view->body[20];
-    if (kind != ENP_GET_SUMMARY && kind != ENP_GET_CHUNK)
+    if (kind != ENP_GET_SUMMARY && kind != ENP_GET_CHUNK && kind != ENP_GET_STATE)
         return HC_ENP_RX_IGNORED;
     const unsigned index = ingress->peer_index;
     hc_enp_peer_session_t *peer = &session->peers[index];
@@ -88,6 +89,13 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
         else status = hc_catalogue_summary(catalogue, true, body + RESPONSE_FIXED,
                          sizeof(body) - RESPONSE_FIXED, &data_length) ?
                          ENP_RESPONSE_OK : ENP_RESPONSE_NOT_READY;
+    } else if (kind == ENP_GET_STATE) {
+        if (args_length || peer->rx_ceiling < ENP_HEADER_SIZE + ENP_TAG_SIZE + RESPONSE_FIXED + ENP_STATE_SIZE)
+            status = ENP_RESPONSE_INVALID_ARGUMENT;
+        else {
+            status = hc_enp_state_read(now_us, body + RESPONSE_FIXED, sizeof(body) - RESPONSE_FIXED);
+            if (status == ENP_RESPONSE_OK) data_length = ENP_STATE_SIZE;
+        }
     } else {
         status = read_chunk(catalogue, peer, view->body + REQUEST_FIXED,
                             (size_t)args_length, body + RESPONSE_FIXED, &data_length);
