@@ -43,6 +43,10 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
-          git rev-parse HEAD
+          # Container workspace ownership may differ from the executing UID.
+          # Scope the exception to this checked-out workspace and this command.
+          actual="$(git -c safe.directory="$GITHUB_WORKSPACE" rev-parse HEAD)"
+          echo "Tested commit: $actual"
+          test "$actual" = "$GITHUB_SHA"
           # Non-PIE avoids intermittent sanitizer shadow mapping conflicts.
           python3 -B verification/test_enp.py --cc gcc --cflags=-no-pie
