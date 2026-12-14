@@ -76,7 +76,21 @@ def main():
     pa, pb = 41+a[40], 41+b[40]
     assert a[pa+6:pa+22] == b[pb+6:pb+22]
     assert a[pa+44+11:pa+44+43] == b[pb+44+11:pb+44+43]
-    assert a[22:38] != b[22:38]
+    c = configs[3][0]
+    pc = 41+c[40]
+    assert a[22:38] == b[22:38] == c[22:38] == provision.derive(master, b"PMK\0", 16)
+    # Pair isolation and unchanged link derivation when adding a device.
+    assert a[pa+28:pa+44] == c[pc+6:pc+22]
+    assert a[pa+6:pa+22] != a[pa+28:pa+44]
+    assert a[pa+44+54:pa+44+86] == c[pc+44+11:pc+44+43]
+    assert a[pa+44+11:pa+44+43] != a[pa+44+54:pa+44+86]
+    two = provision.make_configs(master, dict(registry, devices=registry["devices"][:2]))[1][0]
+    assert two[22:38] == a[22:38]
+    assert two[pa:pa+22] == a[pa:pa+22]
+    assert two[pa+22:pa+65] == a[pa+44:pa+87]
+    rotated = provision.make_configs(bytes(range(1,33)), registry)
+    assert rotated[1][0][22:38] != a[22:38]
+    assert rotated[1][0][22:38] == rotated[2][0][22:38]
     assert len(a) <= 479
     assert a == provision.make_configs(master, dict(registry, devices=registry["devices"][::-1]))[1][0]
     with tempfile.TemporaryDirectory() as folder:
@@ -93,7 +107,7 @@ def main():
                         "-I",str(tmp),"-I",str(src),str(src/"hc_provisioning.c"),
                         str(tmp/"fixture.c"),"-lmbedcrypto","-o",str(tmp/"test")],check=True)
         subprocess.run([str(tmp/"test"),str(tmp/"record.bin")],check=True)
-    print("PASS: synthetic deterministic provisioning, shared per-link keys, lamp NVS decode/reject paths")
+    print("PASS: synthetic deterministic provisioning, common network PMK, distinct shared per-link keys, lamp NVS decode/reject paths")
     print("NOT RUN: actual NVS image generator, flash, SDK MAC/radio, RF")
 
 

@@ -97,10 +97,13 @@ def load_network(registry):
 
 def make_configs(master, registry):
     devices, neighbors = load_network(registry)
+    # Real ESP32/C3 encrypted RF requires the same PMK in this deployment.
+    pmk = derive(master, b"PMK\0", 16)
+    if not any(pmk):
+        raise ValueError("Invalid derived PMK")
     result = {}
     for ident, local in devices.items():
         others = [devices[i] for i in sorted(neighbors[ident])]
-        pmk = derive(master, b"PMK\0" + local["mac"], 16)
         radio, logical = bytearray(), bytearray()
         lmks, keys = set(), set()
         for index, remote in enumerate(others):
@@ -114,8 +117,6 @@ def make_configs(master, registry):
             radio += remote["mac"] + lmk
             logical += struct.pack("<QBBB", remote["id"], index, remote["role"],
                                    remote["permissions"]) + key
-        if not any(pmk):
-            raise ValueError("Invalid derived PMK")
         header = struct.pack("<4sBBBBQ6s16sHB", b"ENPV", 1, len(others), len(others),
                              local["role"], ident, local["mac"], pmk,
                              local["type"], len(local["name"]))
