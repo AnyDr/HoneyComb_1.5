@@ -1,5 +1,5 @@
 /* Verification-only ENP initiator. One owner, one outstanding transaction.
- * Isolated STANDBY command checks only: no ON, recovery, subscriptions or UI. */
+ * Isolated STANDBY command/subscription checks: no ON, recovery or UI. */
 #include <inttypes.h>
 #include <string.h>
 #include "esp_log.h"
@@ -15,6 +15,14 @@ static hc_enp_session_t session;
 static bool transport_ok;
 static uint32_t query_id, mac_success, mac_fail;
 static uint8_t summary[HC_CATALOGUE_SUMMARY_SIZE];
+/* Test-only observer. One bounded heartbeat reply; never a second in-flight
+ * SDK TX. Unexpected authenticated pushes fail the isolated fixture. */
+static bool observe_push,subscription_ok=true,quiet_push;
+static uint16_t allowed_mask,diag_complete,telemetry_next,diag_next[11];
+static unsigned state_updates,safety_updates,heartbeat_probes,telemetry_cycles,metric_pages;
+static uint8_t heartbeat_packet[ENP_STANDARD_MAX];
+static size_t heartbeat_length;
+static bool validate_push_page(uint8_t type,const uint8_t *page,size_t size);
 
 typedef struct {
     uint8_t type, kind;
@@ -40,15 +48,95 @@ static void retain_owner(void)
     for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
 }
 
+static bool consume_push(const hc_espnow_rx_t *rx)
+{
+    if (!observe_push || memcmp(rx->source,lamp_mac(),6) ||
+        memcmp(rx->destination,config.mac,6)) return false;
+    enp_packet_view_t view;
+    if (enp_codec_peek(rx->data,rx->length,&view)!=ENP_OK) return false;
+    const uint8_t type=view.header.type;
+    const bool probe=type==ENP_HEARTBEAT && view.body_length==29 &&
+        view.body[16]==ENP_HEARTBEAT_PROBE;
+    if (!probe && type!=ENP_STATE_UPDATE && type!=ENP_SAFETY_EVENT &&
+        type!=ENP_TELEMETRY && type!=ENP_DIAGNOSTICS) return false;
+    size_t written=0;
+    hc_enp_ingress_t ingress;
+    uint8_t unused[ENP_STANDARD_MAX];
+    hc_enp_rx_result_t r=hc_enp_session_receive(&session,&config,NULL,rx,now(),
+        unused,sizeof(unused),&written,&ingress);
+    if (r==HC_ENP_RX_ERROR) transport_ok=false;
+    if (r!=HC_ENP_RX_ORDINARY) return true; /* old-session/invalid packet */
+    view=ingress.view;
+    const uint8_t *b=view.body+16;
+    uint64_t valid,gen,revision;
+    bool ok=!quiet_push;
+    if (probe) {
+        ok=ok && allowed_mask && !heartbeat_length;
+        if (ok) {
+            r=hc_enp_session_heartbeat(&session,&config,&ingress,now(),
+                heartbeat_packet,sizeof(heartbeat_packet),&heartbeat_length);
+            ok=r==HC_ENP_RX_REPLY && heartbeat_length;
+            if (ok) ++heartbeat_probes;
+        }
+    } else if (type==ENP_STATE_UPDATE) {
+        ok=ok && (allowed_mask&HC_SUB_STATE) &&
+            enp_read_uint(b,ENP_STATE_SIZE,20,2,&valid) && (valid&16u) &&
+            !(valid&8u) && !b[26] &&
+            enp_read_uint(b,ENP_STATE_SIZE,35,4,&gen) && !gen &&
+            (!(valid&1u) || (b[22]==2 && !b[23] && b[24]==1 && b[25]==2));
+        if (ok) ++state_updates;
+    } else if (type==ENP_SAFETY_EVENT) {
+        ok=ok && (allowed_mask&HC_SUB_SAFETY) &&
+            b[0]==ENP_SAFETY_CURRENT &&
+            enp_read_uint(b+1,ENP_SAFETY_SIZE,32,2,&valid) && (valid&1u) &&
+            enp_read_uint(b+1,ENP_SAFETY_SIZE,20,4,&gen) && !gen &&
+            enp_read_uint(b+1,ENP_SAFETY_SIZE,24,8,&revision) && !revision &&
+            !b[35] && !b[49];
+        if (ok) ++safety_updates;
+    } else ok=ok && validate_push_page(type,b,view.body_length-16);
+    if (!ok) {
+        ESP_LOGE(TAG,"Unexpected/invalid authenticated push type=%u quiet=%d mask=%04x",
+            (unsigned)type,quiet_push,(unsigned)allowed_mask);
+        subscription_ok=false;
+    } else hc_enp_session_note_exchange(peer(),rx->received_us);
+    return true;
+}
+
+/* Called only after a transaction's MAC completion, or while idle. */
+static bool flush_heartbeat(void)
+{
+    if (!heartbeat_length) return transport_ok && subscription_ok;
+    const size_t length=heartbeat_length;
+    heartbeat_length=0;
+    if (hc_espnow_send(lamp_mac(),heartbeat_packet,length)!=ESP_OK)
+        return subscription_ok=false;
+    const uint64_t deadline=now()+HC_HELLO_STAGE_US*2u;
+    while (now()<deadline && transport_ok && subscription_ok) {
+        if (hc_espnow_service()!=ESP_OK) { transport_ok=false; break; }
+        hc_espnow_completion_t completion;
+        if (hc_espnow_take_completion(&completion)) {
+            if (completion.outcome==HC_ESPNOW_MAC_SUCCESS) { ++mac_success; return true; }
+            ++mac_fail;
+            return subscription_ok=false;
+        }
+        hc_espnow_rx_t rx;
+        for (unsigned i=0;i<8 && hc_espnow_receive(&rx);++i) (void)consume_push(&rx);
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+    transport_ok=false;
+    return false;
+}
+
 static bool idle_until(uint64_t deadline)
 {
     while (transport_ok && now() < deadline) {
         if (hc_espnow_service() != ESP_OK) { transport_ok = false; break; }
         hc_espnow_rx_t rx;
-        for (unsigned i = 0; i < 8 && hc_espnow_receive(&rx); ++i) {}
+        for (unsigned i = 0; i < 8 && hc_espnow_receive(&rx); ++i) (void)consume_push(&rx);
+        if (!flush_heartbeat()) return false;
         vTaskDelay(pdMS_TO_TICKS(10));
     }
-    return transport_ok;
+    return transport_ok && subscription_ok;
 }
 
 static bool match(const expectation_t *expected, const hc_espnow_rx_t *rx,
@@ -76,8 +164,8 @@ static bool match(const expectation_t *expected, const hc_espnow_rx_t *rx,
              view.body_length != HC_HELLO_BODY_SIZE + HC_CATALOGUE_SUMMARY_SIZE ||
              view.body[37] != HC_CATALOGUE_COUNT)) return false;
     } else {
-        /* Only the expected ordinary message type can enter this disposable
-         * initiator's shared session gate. It never acts as a responder. */
+        /* Unsolicited subscribed messages are handled separately before
+         * matching the one outstanding application transaction. */
         if (enp_codec_peek(rx->data, rx->length, &view) != ENP_OK ||
             view.header.type != expected->type) return false;
         uint8_t unused[ENP_STANDARD_MAX];
@@ -142,11 +230,13 @@ static bool exchange(const uint8_t *packet, size_t length,
             return false;
         }
         hc_espnow_rx_t rx;
-        for (unsigned i = 0; i < 8 && hc_espnow_receive(&rx); ++i)
+        for (unsigned i = 0; i < 8 && hc_espnow_receive(&rx); ++i) {
+            if (consume_push(&rx)) continue;
             if (!matched && rx.received_us >= start && rx.received_us <= deadline)
                 matched = match(expected, &rx, answer);
-        if (!transport_ok) return false;
-        if (done && (matched || now() >= deadline)) return matched;
+        }
+        if (!transport_ok || !subscription_ok) return false;
+        if (done && (matched || now() >= deadline)) return flush_heartbeat() && matched;
         /* SDK has its own TX deadline; this additional bound protects the
          * test owner even if the completion contract is violated. */
         if (now() >= deadline + HC_HELLO_STAGE_US) {
@@ -822,6 +912,178 @@ static bool command_tests(void)
     return true;
 }
 
+/* Independently check every pushed page's ordered ID/type/quality and
+ * cursor. A new cursor-zero page supersedes an unfinished earlier cycle.
+ * No 299-metric cache or duplicate application implementation. */
+static bool validate_push_page(uint8_t type,const uint8_t *p,size_t size)
+{
+    if (size<23 || p[1] || !p[22]) return false;
+    const bool telemetry=type==ENP_TELEMETRY;
+    const unsigned group=p[0],n=p[22];
+    const expected_metric_t *expected;
+    size_t count;
+    uint16_t *cursor;
+    if (telemetry) {
+        if (group!=7 || !(allowed_mask&HC_SUB_TELEMETRY)) return false;
+        expected=telemetry_expected;
+        count=sizeof(telemetry_expected)/sizeof(telemetry_expected[0]);
+        cursor=&telemetry_next;
+    } else {
+        if (!group || group>11 || !(allowed_mask&(1u<<(group-1u)))) return false;
+        const size_t total=sizeof(diagnostic_expected)/sizeof(diagnostic_expected[0]);
+        size_t first=0,end;
+        while (first<total && (diagnostic_expected[first].id>>8)<group) ++first;
+        end=first;
+        while (end<total && (diagnostic_expected[end].id>>8)==group) ++end;
+        expected=diagnostic_expected+first; count=end-first;
+        cursor=&diag_next[group-1u];
+    }
+    uint64_t first,next,captured,serialized;
+    if (!enp_read_uint(p,size,2,2,&first) || (first && first!=*cursor) ||
+        !enp_read_uint(p,size,4,2,&next) || first+n>count ||
+        next!=(first+n==count?UINT16_MAX:first+n) ||
+        !enp_read_uint(p,size,6,8,&captured) ||
+        !enp_read_uint(p,size,14,8,&serialized) || serialized<captured) return false;
+    size_t pos=23;
+    for (unsigned i=0;i<n;++i) {
+        uint64_t id,q,seq,stamp;
+        if (pos>size || size-pos<21) return false;
+        const uint8_t width=p[pos+4];
+        const expected_metric_t *want=&expected[first+i];
+        if (width>size-pos-21 || !enp_read_uint(p,size,pos,2,&id) || id!=want->id ||
+            !enp_read_uint(p,size,pos+2,2,&q) || !!(q&ENP_QUALITY_VALID)!=!!width ||
+            !enp_read_uint(p,size,pos+5,8,&seq) ||
+            !enp_read_uint(p,size,pos+13,8,&stamp) ||
+            ((q&ENP_QUALITY_TIMESTAMP_VALID)?stamp>serialized:stamp!=0) ||
+            (!(q&ENP_QUALITY_SEQUENCE_VALID) && seq) ||
+            !enp_metric_value_valid(want->type,p+pos+21,width)) return false;
+        pos+=21u+width;
+    }
+    if (pos!=size) return false;
+    *cursor=(uint16_t)next;
+    ++metric_pages;
+    if (next==UINT16_MAX) {
+        if (telemetry) {
+            ++telemetry_cycles;
+            ESP_LOGI(TAG,"PUSH TELEMETRY cycle=%u coverage=%u PASS",telemetry_cycles,(unsigned)count);
+        } else {
+            diag_complete|=(uint16_t)(1u<<(group-1u));
+            ESP_LOGI(TAG,"PUSH DIAGNOSTICS group=%u coverage=%u PASS",group,(unsigned)count);
+        }
+    }
+    return true;
+}
+
+static bool subscription_exchange(uint32_t query,uint8_t op,uint16_t mask,
+    uint32_t lease,uint8_t want,answer_t *answer)
+{
+    uint8_t body[31]={0},packet[ENP_STANDARD_MAX];
+    body[20]=op;
+    if (!enp_write_uint(body,sizeof(body),16,4,query) ||
+        !enp_write_uint(body,sizeof(body),21,2,mask) ||
+        !enp_write_uint(body,sizeof(body),23,4,mask?HC_SUB_PERIOD_MS:0) ||
+        !enp_write_uint(body,sizeof(body),27,4,lease)) return false;
+    const expectation_t expected={.type=ENP_RESPONSE,.kind=ENP_SUBSCRIPTION_RESULT,.query=query};
+    for (unsigned i=0;i<HC_HELLO_MAX_REPLIES && transport_ok && subscription_ok;++i) {
+        size_t written;
+        if (hc_enp_session_encode(&session,&config,0,now(),ENP_SUBSCRIPTION,body,sizeof(body),
+            packet,sizeof(packet),&written)!=HC_ENP_RX_REPLY) return false;
+        if (!exchange(packet,written,&expected,answer)) continue;
+        ESP_LOGI(TAG,"SUBSCRIPTION query=%" PRIu32 " op=%u status=%u expected=%u",
+            query,(unsigned)op,(unsigned)answer->body[21],(unsigned)want);
+        return answer->body[21]==want && (want==ENP_RESPONSE_OK?answer->length==34:answer->length==24);
+    }
+    return false;
+}
+static bool subscription_values(const answer_t *answer,uint16_t mask,uint32_t maximum,uint64_t *remaining)
+{
+    uint64_t m,period;
+    return answer->length==34 && enp_read_uint(answer->body,34,24,2,&m) && m==mask &&
+        enp_read_uint(answer->body,34,26,4,&period) && period==(mask?HC_SUB_PERIOD_MS:0) &&
+        enp_read_uint(answer->body,34,30,4,remaining) &&
+        (mask?*remaining>0 && *remaining<=maximum:*remaining==0);
+}
+static bool subscription_read(uint16_t mask,uint32_t maximum,uint64_t *remaining)
+{
+    answer_t answer;
+    return read_query(ENP_GET_SUBSCRIPTIONS,NULL,0,&answer) &&
+        subscription_values(&answer,mask,maximum,remaining);
+}
+static bool quiet_window(void)
+{
+    /* Drain an already submitted packet before checking absence of traffic
+     * for longer than the active heartbeat period. */
+    if (!idle_until(now()+UINT64_C(300000))) return false;
+    allowed_mask=0; quiet_push=true;
+    uint64_t remaining;
+    const bool ok=subscription_read(0,0,&remaining) &&
+        idle_until(now()+HC_HEARTBEAT_INTERVAL_US+UINT64_C(300000));
+    quiet_push=false;
+    return ok;
+}
+
+static bool subscription_tests(void)
+{
+    answer_t answer;
+    uint64_t remaining,initial,duplicate;
+    observe_push=true;
+    allowed_mask=0;
+    quiet_push=true;
+    if (!subscription_read(0,0,&remaining) || !wake_summary() ||
+        !idle_until(now()+HC_HEARTBEAT_INTERVAL_US+UINT64_C(300000))) return false;
+    quiet_push=false;
+    ESP_LOGI(TAG,"PASSIVE session no unsolicited push PASS");
+
+    allowed_mask=HC_SUB_MASK;
+    const uint32_t replace=++query_id;
+    const uint64_t start=now();
+    if (!subscription_exchange(replace,ENP_SUBSCRIPTION_REPLACE,allowed_mask,12000,ENP_RESPONSE_OK,&answer) ||
+        !subscription_values(&answer,allowed_mask,12000,&initial) ||
+        !idle_until(now()+UINT64_C(1100000)) ||
+        !subscription_exchange(replace,ENP_SUBSCRIPTION_REPLACE,allowed_mask,12000,ENP_RESPONSE_OK,&answer) ||
+        !subscription_values(&answer,allowed_mask,12000,&duplicate) ||
+        duplicate>=initial || initial-duplicate<900 ||
+        !subscription_exchange(replace,ENP_SUBSCRIPTION_REPLACE,allowed_mask,11000,ENP_RESPONSE_INVALID_ARGUMENT,&answer) ||
+        !subscription_exchange(replace-1,ENP_SUBSCRIPTION_REPLACE,allowed_mask,12000,ENP_RESPONSE_STALE,&answer))
+        return false;
+    ESP_LOGI(TAG,"LEASE exact duplicate no extension, conflict and stale mutation PASS");
+    if (!idle_until(start+UINT64_C(7000000)) || !telemetry_cycles ||
+        diag_complete!=0x07ffu || !state_updates || !safety_updates || !heartbeat_probes ||
+        !subscription_read(allowed_mask,12000,&remaining) || remaining>=6000) return false;
+    ESP_LOGI(TAG,"PUSH full coverage state=%u safety=%u probes=%u pages=%u diagnostic_mask=%04x PASS",
+        state_updates,safety_updates,heartbeat_probes,metric_pages,(unsigned)diag_complete);
+    const unsigned first_cycles=telemetry_cycles;
+    if (!subscription_exchange(++query_id,ENP_SUBSCRIPTION_RENEW,allowed_mask,6000,ENP_RESPONSE_OK,&answer) ||
+        !subscription_values(&answer,allowed_mask,6000,&remaining) || remaining<5000) return false;
+    const uint64_t expires=answer.received_us+remaining*1000u;
+    if (!idle_until(expires+UINT64_C(100000)) || telemetry_cycles<=first_cycles ||
+        !quiet_window()) return false;
+    const uint32_t stale=++query_id;
+    if (!subscription_exchange(stale,ENP_SUBSCRIPTION_RENEW,HC_SUB_MASK,6000,ENP_RESPONSE_STALE,&answer) ||
+        !subscription_exchange(stale,ENP_SUBSCRIPTION_RENEW,HC_SUB_MASK,6000,ENP_RESPONSE_STALE,&answer))
+        return false;
+    ESP_LOGI(TAG,"LEASE renewal, second cycle, expiry and no automatic renewal PASS");
+
+    allowed_mask=HC_SUB_STATE;
+    const unsigned before=state_updates;
+    if (!subscription_exchange(++query_id,ENP_SUBSCRIPTION_REPLACE,allowed_mask,6000,ENP_RESPONSE_OK,&answer) ||
+        !subscription_values(&answer,allowed_mask,6000,&remaining) ||
+        !idle_until(now()+UINT64_C(400000)) || state_updates<=before ||
+        !subscription_exchange(++query_id,ENP_SUBSCRIPTION_CLEAR,0,0,ENP_RESPONSE_OK,&answer) ||
+        !subscription_values(&answer,0,0,&remaining) || !quiet_window()) return false;
+    ESP_LOGI(TAG,"SUBSCRIPTION CLEAR and no unsolicited traffic PASS");
+
+    allowed_mask=HC_SUB_STATE;
+    const uint64_t boot=peer()->source_boot;
+    uint8_t token[ENP_TOKEN_SIZE]; memcpy(token,peer()->responder,sizeof(token));
+    if (!subscription_exchange(++query_id,ENP_SUBSCRIPTION_REPLACE,allowed_mask,6000,ENP_RESPONSE_OK,&answer) ||
+        !subscription_values(&answer,allowed_mask,6000,&remaining) ||
+        !connect() || peer()->source_boot!=boot || !memcmp(token,peer()->responder,sizeof(token)) ||
+        !wake_summary() || !quiet_window() || !verify_state_and_safety()) return false;
+    ESP_LOGI(TAG,"SUBSCRIPTION reconnect invalidation PASS; no automatic ON or replay");
+    return subscription_ok && transport_ok;
+}
+
 static bool run(void)
 {
     if (!connect() || !wake_summary() || !verify_catalogues() || !active_heartbeat()) return false;
@@ -851,7 +1113,7 @@ static bool run(void)
         return false;
     }
     ESP_LOGI(TAG,"Reconnect PASS: new tokens, same boot, summary unchanged");
-    return verify_application_reads() && command_tests();
+    return verify_application_reads() && command_tests() && subscription_tests();
 }
 
 void app_main(void)
@@ -881,7 +1143,7 @@ void app_main(void)
     transport_ok=hc_espnow_get_diagnostics(&radio)&&!memcmp(radio.mac,config.mac,6)&&
         hc_enp_session_init(&session);
     const bool passed=transport_ok&&run();
-    ESP_LOGI(TAG,"SESSION/CATALOGUE/READ/COMMAND TEST %s; MACsuccess=%" PRIu32 " MACfail=%" PRIu32
+    ESP_LOGI(TAG,"SESSION/CATALOGUE/READ/COMMAND/SUBSCRIPTION TEST %s; MACsuccess=%" PRIu32 " MACfail=%" PRIu32
              " transport_ok=%d; isolated STANDBY only",passed?"PASS":"FAIL",mac_success,mac_fail,transport_ok);
     hc_enp_session_deinit(&session);
     hc_provisioning_clear(&config);
