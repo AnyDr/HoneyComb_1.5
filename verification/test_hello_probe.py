@@ -10,6 +10,7 @@ FIXTURE = r"""
 #include "hc_enp_session.h"
 #include "hc_enp_read.h"
 #include "hc_enp_state.h"
+#include "hc_enp_safety.h"
 #include "hc_emergency.h"
 #include "hc_snapshots.h"
 #include "animation_registry.h"
@@ -29,6 +30,18 @@ static hc_render_snapshot_t state_render;
 static hc_emergency_state_t state_authority;
 static bool control_copy=true, render_copy=true, authority_copy=true, authority_tx;
 static unsigned authority_reads, authority_churn;
+static hc_safety_snapshot_t safety_state;
+static hc_shutdown_record_t incident_shutdown;
+static hc_recovery_record_t recovery_state;
+static bool safety_copy=true, shutdown_copy=true, recovery_copy=true;
+static int64_t clock_us;
+int64_t esp_timer_get_time(void) { return clock_us; }
+bool hc_snapshots_get_safety(hc_safety_snapshot_t *s)
+{ if(!safety_copy) return false; *s=safety_state; return true; }
+bool hc_incident_shutdown_get(hc_shutdown_record_t *s)
+{ if(!shutdown_copy) return false; *s=incident_shutdown; return true; }
+bool hc_recovery_get(hc_recovery_record_t *r)
+{ if(!recovery_copy) return false; *r=recovery_state; return true; }
 bool hc_emergency_get_authority(hc_emergency_state_t *e,bool *tx)
 {
     if(!authority_copy) return false;
@@ -38,6 +51,8 @@ bool hc_emergency_get_authority(hc_emergency_state_t *e,bool *tx)
     if(authority_churn==2) e->admission_epoch+=authority_reads;
     return true;
 }
+bool hc_emergency_get(hc_emergency_state_t *e)
+{ bool tx; return hc_emergency_get_authority(e,&tx); }
 bool hc_snapshots_get_control(hc_control_state_t *c)
 { if(!control_copy) return false; *c=state_control; return true; }
 bool hc_snapshots_get_render_metrics(hc_render_snapshot_t *r)
@@ -100,6 +115,65 @@ static void state_tests(uint64_t t)
     state_control.desired_animation_id=1;
     state_control.measurement_context=(hc_measurement_context_t){.valid=true,.power_state=HC_CONTEXT_STANDBY};
     state_render.confirmed_user.valid=false;
+}
+static uint64_t value(const uint8_t *p,size_t n,size_t o,size_t w)
+{ uint64_t v; assert(enp_read_uint(p,n,o,w,&v)); return v; }
+static void safety_tests(uint64_t t)
+{
+    uint8_t s[ENP_INCIDENT_SIZE];
+    clock_us=(int64_t)t;
+    state_authority=(hc_emergency_state_t){0};
+    safety_state=(hc_safety_snapshot_t){.revision=4,.timestamp_us=(int64_t)t,
+        .current={.condition=HC_PROTECTION_NORMAL},.temperature={.condition=HC_PROTECTION_UNAVAILABLE}};
+    assert(hc_enp_safety_read(t,s,sizeof(s))==ENP_RESPONSE_OK &&
+           value(s,49,32,2)==3 && s[46]==1 && s[47]==0);
+    assert(hc_enp_incident_read(t,s,sizeof(s))==ENP_RESPONSE_OK);
+    for(unsigned i=0;i<147;++i) assert(!s[i]);
+    state_authority=(hc_emergency_state_t){.latched=true,.generation=1,.admission_epoch=1,
+        .incident_revision=3,.timestamp_us=(int64_t)t-50,.reason=HC_EMERGENCY_OVERCURRENT,
+        .cause_flags=8,.cause_occurrences={[3]=2}};
+    safety_state.emergency_latched=true; safety_state.emergency_generation=1;
+    safety_state.reason=HC_EMERGENCY_OVERCURRENT; safety_state.cause_flags=8;
+    safety_state.cause_occurrences[3]=2;
+    safety_state.recovery_blockers=4; safety_state.current.condition=HC_PROTECTION_CONFIRMED;
+    safety_state.trip=(hc_safety_trip_t){.valid=true,.accepted_us=(int64_t)t-50,
+        .current_valid=true,.current_ua=-12345,.current_sample_us=(int64_t)t-60,
+        .current_quality={.valid=true,.fresh=true},.current_extrapolated=true,
+        .temperature_quality={.health=HC_SENSOR_ACQUISITION_FAILED}};
+    recovery_state=(hc_recovery_record_t){.status=HC_RECOVERY_DENIED,
+        .command={.emergency_generation=1,.admission_epoch=1}};
+    incident_shutdown=(hc_shutdown_record_t){.valid=true,.generation=1,
+        .accepted_us=(int64_t)t-50,.started_us=(int64_t)t-40,.oe_attempted=true,
+        .oe_command_us=(int64_t)t-35,.oe_error=-7,.gate_command_us=-1,.completed_us=-1};
+    assert(hc_enp_safety_read(t,s,sizeof(s))==ENP_RESPONSE_OK &&
+           value(s,49,32,2)==7 && s[34]==1 && s[35]==3 && value(s,49,40,4)==4 &&
+           s[44]==0 && s[45]==2 && s[46]==4 && s[48]==0);
+    assert(hc_enp_incident_read(t,s,sizeof(s))==ENP_RESPONSE_OK &&
+           value(s,147,12,2)==(1|4|16|64|128|256) &&
+           value(s,147,4,8)==3 && value(s,147,27,4)==2 &&
+           value(s,147,59,8)==(uint64_t)(int64_t)-12345 &&
+           value(s,147,69,2)==(1|2|4|64|256|1024) &&
+           value(s,147,71,2)==(256|512) && value(s,147,89,2)==4 &&
+           value(s,147,135,4)==(uint32_t)-7 && value(s,147,139,4)==0);
+    state_authority.latched=false; state_authority.admission_epoch=2;
+    state_authority.incident_revision=4; state_authority.clear_time_valid=true;
+    state_authority.clear_timestamp_us=(int64_t)t-5;
+    recovery_state.status=HC_RECOVERY_COMMITTED;
+    /* Cached Safety still says latched: no secondary state or eligibility. */
+    assert(hc_enp_safety_read(t,s,sizeof(s))==ENP_RESPONSE_OK &&
+           value(s,49,32,2)==5 && !s[34] && s[45]==6 && !s[44]);
+    assert(hc_enp_incident_read(t,s,sizeof(s))==ENP_RESPONSE_OK &&
+           (value(s,147,12,2)&2) && value(s,147,51,8)==t-5);
+    safety_copy=false;
+    assert(hc_enp_safety_read(t,s,sizeof(s))==ENP_RESPONSE_OK && value(s,49,32,2)==5);
+    assert(hc_enp_incident_read(t,s,sizeof(s))==ENP_RESPONSE_BUSY);
+    safety_copy=true;
+    authority_reads=0; authority_churn=2;
+    assert(hc_enp_safety_read(t,s,sizeof(s))==ENP_RESPONSE_BUSY);
+    authority_churn=0;
+    state_authority=(hc_emergency_state_t){0};
+    safety_state=(hc_safety_snapshot_t){.revision=4,.timestamp_us=(int64_t)t};
+    recovery_state=(hc_recovery_record_t){0};
 }
 static unsigned rng=1;
 void esp_fill_random(void *p,size_t n) { memset(p,(int)rng++,n); }
@@ -364,11 +438,27 @@ int main(void)
         assert(peer->last_exchange_us==last_valid && peer->command_watermark==43);
     }
     authority_churn=0;
-    request[20]=ENP_GET_SAFETY; ++h.sequence; rx.received_us=++time;
-    assert(enp_auth_encode(&client,cfg.logical[0].key,&h,request,23,rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
-    assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
-    assert(hc_enp_read_request(&lamp,&cfg,&cat,&ingress,time,reply,sizeof(reply),&written)==HC_ENP_RX_IGNORED);
-    assert(!written && peer->last_exchange_us==last_valid);
+    safety_tests(time);
+    for(unsigned scenario=0;scenario<5;++scenario) {
+        request[20]=scenario==0?ENP_GET_SAFETY:ENP_GET_INCIDENT;
+        if(scenario==2) cfg.logical[0].permissions=0;
+        if(scenario==3) {cfg.logical[0].permissions=HC_PERMISSION_READ; peer->rx_ceiling=189;}
+        if(scenario==4) {peer->rx_ceiling=250; state_authority.incident_revision=1;}
+        ++h.sequence; rx.received_us=++time; clock_us=(int64_t)time;
+        assert(enp_auth_encode(&client,cfg.logical[0].key,&h,request,23,rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+        assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
+        assert(hc_enp_read_request(&lamp,&cfg,&cat,&ingress,time,reply,sizeof(reply),&written)==HC_ENP_RX_REPLY);
+        assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK);
+        static const uint8_t status[]={ENP_RESPONSE_OK,ENP_RESPONSE_OK,ENP_RESPONSE_UNAUTHORIZED,
+            ENP_RESPONSE_INVALID_ARGUMENT,ENP_RESPONSE_BUSY};
+        assert(view.body[20]==request[20] && view.body[21]==status[scenario]);
+        if(scenario==0) { assert(written==133); last_valid=time; }
+        else if(scenario==1) {
+            assert(written==231); for(unsigned i=24;i<171;++i) assert(!view.body[i]);
+            last_valid=time;
+        } else assert(written==84);
+        assert(peer->last_exchange_us==last_valid && peer->command_watermark==43);
+    }
     enp_auth_deinit(&client); hc_enp_session_deinit(&lamp);
     assert(!lamp.boot_id && !lamp.auth.ready);
     return 0;
@@ -379,6 +469,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         tmp=Path(folder)
         (tmp/"esp_err.h").write_text("#pragma once\ntypedef int esp_err_t;\n#define ESP_OK 0\n#define ESP_ERR_NOT_FOUND 0x105\n")
+        (tmp/"esp_timer.h").write_text("#pragma once\n#include <stdint.h>\nint64_t esp_timer_get_time(void);\n")
         (tmp/"esp_random.h").write_text("#pragma once\n#include <stddef.h>\nvoid esp_fill_random(void*,size_t);\n")
         (tmp/"freertos").mkdir()
         (tmp/"freertos/FreeRTOS.h").write_text("#pragma once\n")
@@ -390,13 +481,14 @@ def main():
                         "-I",str(tmp),"-I",str(src),"-I",str(ROOT/"main/animations"),
                         "-I",str(ROOT/"main/core"),"-I",str(ROOT/"main/config"),
                         str(src/"enp_codec.c"),str(src/"enp_auth.c"),
-                        str(src/"hc_enp_catalogue.c"),str(src/"hc_enp_read.c"),str(src/"hc_enp_state.c"),
+                        str(src/"hc_enp_catalogue.c"),str(src/"hc_enp_read.c"),str(src/"hc_enp_state.c"),str(src/"hc_enp_safety.c"),
                         str(src/"hc_enp_session.c"),str(tmp/"fixture.c"),"-lmbedcrypto",
                         "-o",str(tmp/"test")],check=True)
         subprocess.run([str(tmp/"test")],check=True)
     print("PASS: authenticated responder INIT/CHALLENGE/CONFIRM/READY, MAC/key binding, duplicate/lifetime bounds, replay, same-boot watermark, READ gating, heartbeat correlation/RTT, passive silence and availability")
     print("PASS: authenticated catalogue summary/chunk, retry, CRC/version and range/ceiling/permission rejection, liveness isolation")
     print("PASS: real GET_STATE serializer and authenticated dispatch with owner doubles, canonical validity, confirmed history, authority transition retry, permission and errors")
+    print("PASS: safety/incident wire fields, absent record, retained trip, clear timestamp, authority-only, busy and authenticated read responses")
     print("NOT RUN: target RNG, actual ESP-NOW, initiator, real Registry projection or command authorization")
 
 

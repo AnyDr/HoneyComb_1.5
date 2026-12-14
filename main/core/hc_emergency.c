@@ -31,7 +31,26 @@ static int64_t s_dynamic_deadline_us;
 #endif
 static hc_render_fault_t s_render_fault;
 static hc_power_fault_t s_power_fault;
-static hc_shutdown_record_t s_shutdown;
+static hc_shutdown_record_t s_shutdown, s_incident_shutdown;
+
+/* Same admission lock as cause publication. Do not wrap revision. */
+static void incident_changed_locked(void)
+{
+    if (s_emergency.incident_revision != UINT64_MAX) ++s_emergency.incident_revision;
+}
+
+/* Compare fields, not native padding. Only actual changes advance revision. */
+static bool shutdown_equal(const hc_shutdown_record_t *a, const hc_shutdown_record_t *b)
+{
+    return a->valid==b->valid && a->complete==b->complete &&
+        a->already_inactive==b->already_inactive && a->oe_attempted==b->oe_attempted &&
+        a->gate_attempted==b->gate_attempted && a->oe_retry_attempted==b->oe_retry_attempted &&
+        a->generation==b->generation && a->faults==b->faults &&
+        a->accepted_us==b->accepted_us && a->started_us==b->started_us &&
+        a->oe_command_us==b->oe_command_us && a->gate_command_us==b->gate_command_us &&
+        a->completed_us==b->completed_us && a->oe_error==b->oe_error &&
+        a->gate_error==b->gate_error && a->oe_retry_error==b->oe_retry_error;
+}
 static hc_recovery_record_t s_recovery;
 
 /* Under s_emergency_lock only. Counters track distinct status transitions,
@@ -82,6 +101,7 @@ bool hc_emergency_init(void)
     s_render_fault = (hc_render_fault_t){0};
     s_power_fault = (hc_power_fault_t){0};
     s_shutdown = (hc_shutdown_record_t){0};
+    s_incident_shutdown = (hc_shutdown_record_t){0};
     s_recovery = (hc_recovery_record_t){0};
     s_initialized = true;
     portEXIT_CRITICAL(&s_emergency_lock);
@@ -105,6 +125,9 @@ bool hc_emergency_publish(hc_emergency_reason_t reason)
             if (s_emergency.generation != UINT32_MAX) ++s_emergency.generation;
             if (s_emergency.admission_epoch != UINT64_MAX) ++s_emergency.admission_epoch;
             s_emergency.timestamp_us = now;
+            s_emergency.clear_time_valid = false;
+            s_emergency.clear_timestamp_us = 0;
+            s_incident_shutdown = (hc_shutdown_record_t){0};
             s_emergency.reason = reason;
             s_emergency.cause_flags = 0;
             for (unsigned i = 0; i < HC_EMERGENCY_REASON_COUNT; ++i)
@@ -113,6 +136,7 @@ bool hc_emergency_publish(hc_emergency_reason_t reason)
         s_emergency.cause_flags |= UINT32_C(1) << (unsigned)reason;
         if (s_emergency.cause_occurrences[reason] != UINT32_MAX)
             ++s_emergency.cause_occurrences[reason];
+        incident_changed_locked();
         s_tx_permission = false; /* Do not release an existing reservation. */
         if (s_recovery.status == HC_RECOVERY_PENDING || s_recovery.status == HC_RECOVERY_PROVISIONAL ||
             s_recovery.status == HC_RECOVERY_COMMIT_REQUESTED || s_recovery.status == HC_RECOVERY_COMMITTED)
@@ -450,7 +474,15 @@ bool hc_shutdown_record_publish(const hc_shutdown_record_t *record)
     if (!record || !record->valid || !owned_by(HC_TASK_CONTROL)) return false;
     portENTER_CRITICAL(&s_emergency_lock);
     const bool ok = s_initialized;
-    if (ok) s_shutdown = *record;
+    if (ok) {
+        s_shutdown = *record;
+        if (record->generation && record->generation == s_emergency.generation &&
+            record->accepted_us == s_emergency.timestamp_us &&
+            !shutdown_equal(record, &s_incident_shutdown)) {
+            s_incident_shutdown = *record;
+            incident_changed_locked();
+        }
+    }
     portEXIT_CRITICAL(&s_emergency_lock);
     if (ok) notify_task(HC_TASK_SAFETY, HC_NOTIFY_SAFETY_SHUTDOWN);
     return ok;
@@ -462,6 +494,16 @@ bool hc_shutdown_record_get(hc_shutdown_record_t *copy)
     portENTER_CRITICAL(&s_emergency_lock);
     const bool ok = s_initialized;
     if (ok) *copy = s_shutdown;
+    portEXIT_CRITICAL(&s_emergency_lock);
+    return ok;
+}
+
+bool hc_incident_shutdown_get(hc_shutdown_record_t *copy)
+{
+    if (!copy) return false;
+    portENTER_CRITICAL(&s_emergency_lock);
+    const bool ok = s_initialized;
+    if (ok) *copy = s_incident_shutdown;
     portEXIT_CRITICAL(&s_emergency_lock);
     return ok;
 }
@@ -546,6 +588,9 @@ bool hc_recovery_resolve(const hc_command_t *c, uint32_t blockers)
             /* Safety alone clears the latch, retaining the trip generation,
              * reason and measurements. Invalidate all pre-commit commands. */
             s_emergency.latched = false;
+            s_emergency.clear_timestamp_us = now;
+            s_emergency.clear_time_valid = true;
+            incident_changed_locked();
             ++s_emergency.admission_epoch;
             recovery_status_locked(HC_RECOVERY_COMMITTED);
         }

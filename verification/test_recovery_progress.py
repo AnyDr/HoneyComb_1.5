@@ -111,6 +111,18 @@ static void recovery_ipc_tests(void)
     assert(hc_emergency_get(&e) && e.latched && e.generation == 1);
     bool authority_tx=true;
     assert(hc_emergency_get_authority(&e,&authority_tx) && e.latched && !authority_tx);
+    assert(e.incident_revision==1 && !e.clear_time_valid);
+    hc_shutdown_record_t shutdown={.valid=true,.generation=1,.accepted_us=e.timestamp_us,
+        .started_us=now,.complete=true,.already_inactive=true,.completed_us=now};
+    hc_shutdown_record_t retained;
+    owner=HC_TASK_CONTROL;
+    assert(hc_shutdown_record_publish(&shutdown) && hc_shutdown_record_publish(&shutdown));
+    assert(hc_emergency_get(&e) && e.incident_revision==2);
+    shutdown.generation=0;
+    assert(hc_shutdown_record_publish(&shutdown));
+    assert(hc_incident_shutdown_get(&retained) && retained.valid && retained.generation==1);
+    assert(hc_emergency_get(&e) && e.incident_revision==2);
+    owner=HC_TASK_SAFETY;
     hc_command_t c = {.source = HC_COMMAND_SOURCE_EC11, .operation = HC_COMMAND_OP_POWER_ON,
         .origin = HC_COMMAND_ORIGIN_MANUAL, .timestamp_us = now, .emergency_generation = 1, .admission_epoch = 1, .identifier = 1};
     owner = HC_TASK_CONTROL;
@@ -127,6 +139,7 @@ static void recovery_ipc_tests(void)
     assert(hc_recovery_get(&r) && r.status == HC_RECOVERY_PROVISIONAL);
     assert(hc_emergency_get(&e) && e.latched && !hc_tx_admission_allowed());
     assert(hc_emergency_publish(HC_EMERGENCY_OVERCURRENT)); /* same generation, new cause */
+    assert(hc_emergency_get(&e) && e.incident_revision==3 && e.cause_occurrences[HC_EMERGENCY_OVERCURRENT]==2);
     assert(hc_recovery_get(&r) && r.status == HC_RECOVERY_CANCELLED);
     assert(!hc_recovery_resolve(&c, 0));
     owner = HC_TASK_CONTROL;
@@ -163,6 +176,7 @@ static void recovery_ipc_tests(void)
     assert(hc_recovery_resolve(&c, 0));
     assert(hc_emergency_get(&e) && !e.latched && e.generation == 1 &&
            e.admission_epoch == 2 && !hc_tx_admission_allowed());
+    assert(e.incident_revision==4 && e.clear_time_valid && e.clear_timestamp_us==now);
     owner = HC_TASK_CONTROL;
     assert(!hc_tx_admission_grant(1, 2)); /* commit not yet consumed */
     uint64_t epoch = 0;
@@ -174,6 +188,7 @@ static void recovery_ipc_tests(void)
     assert(hc_emergency_get(&e) && e.latched && e.generation == 2 &&
            e.admission_epoch == 3 && e.cause_flags == (1U << HC_EMERGENCY_OVERTEMPERATURE) &&
            !hc_tx_admission_allowed());
+    assert(e.incident_revision==5 && !e.clear_time_valid && hc_incident_shutdown_get(&retained) && !retained.valid);
 #endif
 }
 

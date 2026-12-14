@@ -1,5 +1,6 @@
 #include "hc_enp_read.h"
 #include "hc_enp_state.h"
+#include "hc_enp_safety.h"
 
 #include <string.h>
 
@@ -59,7 +60,8 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
     if (view->header.type != ENP_REQUEST || !view->body ||
         view->body_length < REQUEST_FIXED) return HC_ENP_RX_IGNORED;
     const uint8_t kind = view->body[20];
-    if (kind != ENP_GET_SUMMARY && kind != ENP_GET_CHUNK && kind != ENP_GET_STATE)
+    if (kind != ENP_GET_SUMMARY && kind != ENP_GET_CHUNK && kind != ENP_GET_STATE &&
+        kind != ENP_GET_SAFETY && kind != ENP_GET_INCIDENT)
         return HC_ENP_RX_IGNORED;
     const unsigned index = ingress->peer_index;
     hc_enp_peer_session_t *peer = &session->peers[index];
@@ -89,12 +91,18 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
         else status = hc_catalogue_summary(catalogue, true, body + RESPONSE_FIXED,
                          sizeof(body) - RESPONSE_FIXED, &data_length) ?
                          ENP_RESPONSE_OK : ENP_RESPONSE_NOT_READY;
-    } else if (kind == ENP_GET_STATE) {
-        if (args_length || peer->rx_ceiling < ENP_HEADER_SIZE + ENP_TAG_SIZE + RESPONSE_FIXED + ENP_STATE_SIZE)
+    } else if (kind == ENP_GET_STATE || kind == ENP_GET_SAFETY || kind == ENP_GET_INCIDENT) {
+        const size_t size = kind == ENP_GET_STATE ? ENP_STATE_SIZE :
+                            kind == ENP_GET_SAFETY ? ENP_SAFETY_SIZE : ENP_INCIDENT_SIZE;
+        if (args_length || peer->rx_ceiling < ENP_HEADER_SIZE + ENP_TAG_SIZE + RESPONSE_FIXED + size)
             status = ENP_RESPONSE_INVALID_ARGUMENT;
         else {
-            status = hc_enp_state_read(now_us, body + RESPONSE_FIXED, sizeof(body) - RESPONSE_FIXED);
-            if (status == ENP_RESPONSE_OK) data_length = ENP_STATE_SIZE;
+            uint8_t *data = body + RESPONSE_FIXED;
+            const size_t available = sizeof(body) - RESPONSE_FIXED;
+            if (kind == ENP_GET_STATE) status = hc_enp_state_read(now_us,data,available);
+            else if (kind == ENP_GET_SAFETY) status = hc_enp_safety_read(now_us,data,available);
+            else status = hc_enp_incident_read(now_us,data,available);
+            if (status == ENP_RESPONSE_OK) data_length = size;
         }
     } else {
         status = read_chunk(catalogue, peer, view->body + REQUEST_FIXED,

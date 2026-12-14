@@ -15,6 +15,10 @@ typedef struct {
     hc_emergency_reason_t reason;
     uint32_t cause_flags;
     uint32_t cause_occurrences[HC_EMERGENCY_REASON_COUNT];
+    /* Retained incident identity, not a recovery permission. Saturating. */
+    uint64_t incident_revision;
+    int64_t clear_timestamp_us;
+    bool clear_time_valid;
 } hc_emergency_state_t;
 
 bool hc_emergency_init(void);
@@ -90,6 +94,9 @@ bool hc_power_fault_publish(uint32_t flags, int32_t error);
 bool hc_power_fault_get(hc_power_fault_t *copy);
 bool hc_shutdown_record_publish(const hc_shutdown_record_t *record);
 bool hc_shutdown_record_get(hc_shutdown_record_t *copy);
+/* Last generation-bound incident shutdown, independent of later ordinary OFF.
+ * Read-only; zero valid flag means no matching shutdown yet. */
+bool hc_incident_shutdown_get(hc_shutdown_record_t *copy);
 
 /* One bounded command-bound authorization; only Safety commits latch clear.
  * Control posts/cancels, Safety resolves. New causes invalidate under the
