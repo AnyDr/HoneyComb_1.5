@@ -267,13 +267,23 @@ bool hc_snapshots_publish_system(const hc_system_snapshot_t *snapshot)
     return true;
 }
 
-bool hc_snapshots_get_system(hc_system_snapshot_t *copy)
+static bool get_system(hc_system_snapshot_t *copy, TickType_t wait)
 {
     if (copy == NULL || s_snapshot_mutex == NULL ||
-        xSemaphoreTake(s_snapshot_mutex, portMAX_DELAY) != pdTRUE) {
+        xSemaphoreTake(s_snapshot_mutex, wait) != pdTRUE) {
         return false;
     }
     *copy = s_system;
     xSemaphoreGive(s_snapshot_mutex);
     return true;
+}
+
+bool hc_snapshots_get_system(hc_system_snapshot_t *copy)
+{
+    return get_system(copy, portMAX_DELAY);
+}
+
+bool hc_snapshots_try_get_system(hc_system_snapshot_t *copy)
+{
+    return get_system(copy, 0);
 }

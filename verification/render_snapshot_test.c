@@ -55,6 +55,11 @@ int main(void)
     hc_render_snapshot_t s = {.valid = true, .timestamp_us = 100}, copy = {0};
     assert(!hc_snapshots_publish_render_metrics(&s));
     assert(hc_snapshots_init());
+    static hc_system_snapshot_t system_copy;
+    assert(hc_snapshots_try_get_system(&system_copy));
+    busy=true;
+    assert(!hc_snapshots_try_get_system(&system_copy));
+    busy=false;
     hc_control_state_t c = {.valid = true, .revision = 1, .settings_valid = true,
         .desired_brightness = 38, .desired_animation_id = 1, .desired_parameter = 4000};
     assert(!hc_snapshots_publish_control(&c));

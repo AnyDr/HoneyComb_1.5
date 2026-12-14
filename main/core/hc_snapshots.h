@@ -30,5 +30,7 @@ bool hc_snapshots_get_safety(hc_safety_snapshot_t *copy);
 
 bool hc_snapshots_publish_system(const hc_system_snapshot_t *snapshot);
 bool hc_snapshots_get_system(hc_system_snapshot_t *copy);
+/* Network diagnostics: never wait for the Monitor/foundation snapshot. */
+bool hc_snapshots_try_get_system(hc_system_snapshot_t *copy);
 
 #endif

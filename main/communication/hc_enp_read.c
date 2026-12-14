@@ -2,6 +2,7 @@
 #include "hc_enp_state.h"
 #include "hc_enp_safety.h"
 #include "hc_enp_metrics.h"
+#include "hc_enp_diagnostics.h"
 
 #include <string.h>
 
@@ -62,7 +63,7 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
         view->body_length < REQUEST_FIXED) return HC_ENP_RX_IGNORED;
     const uint8_t kind = view->body[20];
     if (kind != ENP_GET_SUMMARY && kind != ENP_GET_CHUNK && kind != ENP_GET_STATE &&
-        kind != ENP_GET_SAFETY && kind != ENP_GET_INCIDENT && kind != ENP_GET_TELEMETRY)
+        kind != ENP_GET_SAFETY && kind != ENP_GET_INCIDENT && kind != ENP_GET_TELEMETRY && kind != ENP_GET_DIAGNOSTICS)
         return HC_ENP_RX_IGNORED;
     const unsigned index = ingress->peer_index;
     hc_enp_peer_session_t *peer = &session->peers[index];
@@ -105,14 +106,16 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
             else status = hc_enp_incident_read(now_us,data,available);
             if (status == ENP_RESPONSE_OK) data_length = size;
         }
-    } else if (kind == ENP_GET_TELEMETRY) {
+    } else if (kind == ENP_GET_TELEMETRY || kind == ENP_GET_DIAGNOSTICS) {
         uint64_t cursor;
         const uint8_t *args=view->body+REQUEST_FIXED;
         const size_t ceiling=peer->rx_ceiling<ENP_STANDARD_MAX?peer->rx_ceiling:ENP_STANDARD_MAX;
         const size_t overhead=ENP_HEADER_SIZE+ENP_TAG_SIZE+RESPONSE_FIXED;
         if (args_length!=3 || !enp_read_uint(args,3,1,2,&cursor) || ceiling<=overhead)
             status=ENP_RESPONSE_INVALID_ARGUMENT;
-        else status=hc_enp_telemetry_read(args[0],(uint16_t)cursor,now_us,
+        else if (kind == ENP_GET_TELEMETRY) status=hc_enp_telemetry_read(args[0],(uint16_t)cursor,now_us,
+            body+RESPONSE_FIXED,ceiling-overhead,&data_length);
+        else status=hc_enp_diagnostics_read(args[0],(uint16_t)cursor,now_us,
             body+RESPONSE_FIXED,ceiling-overhead,&data_length);
     } else {
         status = read_chunk(catalogue, peer, view->body + REQUEST_FIXED,

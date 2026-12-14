@@ -56,6 +56,7 @@ idf_component_register(
         "communication/hc_enp_state.c"
         "communication/hc_enp_safety.c"
         "communication/hc_enp_metrics.c"
+        "communication/hc_enp_diagnostics.c"
         "communication/hc_communication.c"
     INCLUDE_DIRS "." "config" "core" "diagnostics" "geometry" "render" "transport" "telemetry" "input" "animations" "communication"
     PRIV_REQUIRES esp_adc esp_driver_gpio esp_driver_spi esp_driver_uart esp_driver_ledc esp_app_format esp_timer log heap esp_system esp_hw_support mbedtls esp_wifi esp_event esp_netif nvs_flash

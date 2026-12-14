@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import tempfile
+import csv
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = r"""
@@ -12,6 +13,10 @@ FIXTURE = r"""
 #include "hc_enp_state.h"
 #include "hc_enp_safety.h"
 #include "hc_enp_metrics.h"
+#include "hc_enp_diagnostics.h"
+#include "hc_tasks.h"
+#include "hc_commands.h"
+#include "diag_expected.h"
 #include "hc_telemetry_policy.h"
 #include "hc_emergency.h"
 #include "hc_snapshots.h"
@@ -35,6 +40,21 @@ static unsigned authority_reads, authority_churn;
 static hc_safety_snapshot_t safety_state;
 static hc_telemetry_snapshot_t telemetry_state;
 static bool telemetry_copy=true;
+static hc_system_snapshot_t system_state;
+static hc_task_registry_entry_t task_state[HC_TASK_COUNT];
+static hc_command_stats_t command_state;
+static hc_input_metrics_t input_state;
+static bool system_copy=true, registry_copy=true, command_copy=true, input_copy=true;
+bool hc_snapshots_try_get_system(hc_system_snapshot_t *s)
+{ if(!system_copy) return false; *s=system_state; return true; }
+bool hc_tasks_get_entry(hc_task_id_t id,hc_task_registry_entry_t *s)
+{ if(!registry_copy||id>=HC_TASK_COUNT) return false; *s=task_state[id]; return true; }
+uint32_t hc_tasks_progress_timeout_us(hc_task_id_t id)
+{ (void)id; return 1000000; }
+bool hc_commands_get_stats(hc_command_stats_t *s)
+{ if(!command_copy) return false; *s=command_state; return true; }
+bool hc_tasks_get_input_metrics(hc_input_metrics_t *s)
+{ if(!input_copy) return false; *s=input_state; return true; }
 bool hc_snapshots_get_telemetry(hc_telemetry_snapshot_t *s)
 { if(!telemetry_copy) return false; *s=telemetry_state; return true; }
 static hc_shutdown_record_t incident_shutdown;
@@ -271,6 +291,87 @@ static void telemetry_tests(uint64_t t)
            page[27]==8 && value(page,length,44,8)==900 &&
            value(page,length,36,8)==t-500 && (value(page,length,25,2)&ENP_QUALITY_STALE));
     clock_us=(int64_t)t;
+}
+static void diagnostic_tests(uint64_t t)
+{
+    uint8_t page[166];
+    size_t length;
+    clock_us=(int64_t)t;
+    system_state=(hc_system_snapshot_t){.timestamp_us=(int64_t)t,
+        .monitor={.valid=true,.cpu={{.valid=true,.load_permille=17},{.valid=true,.load_permille=23}},
+                  .internal_heap={.free_bytes=12345},.uptime_us=t,.publication_errors=19}};
+    for(unsigned i=0;i<HC_TASK_COUNT;++i) {
+        task_state[i]=(hc_task_registry_entry_t){.config={.id=(hc_task_id_t)i,.core=0,.stack_bytes=4096},
+            .operational=true,.subsystem_status=HC_SUBSYSTEM_READY,
+            .progress={.valid=true,.timestamp_us=(int64_t)t,.max_interval_us=123,.late_intervals=0}};
+        system_state.monitor.tasks[i].runtime_valid=true;
+        system_state.monitor.tasks[i].priority=6;
+        system_state.monitor.tasks[i].stack_hwm_bytes=900;
+    }
+    state_control=(hc_control_state_t){.valid=true,.revision=5,.timestamp_us=(int64_t)t,
+        .settings_valid=true,.desired_animation_id=1,.desired_parameter=4000,
+        .desired_settings_revision=4,.desired_brightness=8,.publication_errors=3,
+        .measurement_context={.valid=true,.power_state=HC_CONTEXT_STANDBY},
+        .power={.phase=HC_POWER_PHASE_IDLE,.gate=HC_POWER_OUTPUT_LOW,.oe=HC_POWER_OUTPUT_HIGH}};
+    state_render=(hc_render_snapshot_t){.valid=true,.timestamp_us=(int64_t)t,
+        .requested_valid=true,.completed_valid=true,
+        .confirmed_user={.valid=true,.timestamp_us=(int64_t)t-1,.frame_id=2,
+            .result=HC_FRAME_COMPLETED,.metadata={.kind=HC_FRAME_USER,.animation_id=1,
+             .parameter=3900,.brightness=7,.settings_revision=3}}};
+    state_authority=(hc_emergency_state_t){.latched=true,.generation=1,.admission_epoch=1,
+        .incident_revision=1,.reason=HC_EMERGENCY_OVERCURRENT,.cause_flags=8,
+        .cause_occurrences={[3]=1}};
+    authority_tx=false; authority_copy=true; authority_churn=0;
+    safety_state=(hc_safety_snapshot_t){.revision=3,.timestamp_us=(int64_t)t,
+        .emergency_generation=1,.emergency_latched=true,.reason=HC_EMERGENCY_OVERCURRENT,
+        .cause_flags=8,.cause_occurrences={[3]=1},.recovery_blockers=2,.publication_errors=6};
+    recovery_state=(hc_recovery_record_t){.status=HC_RECOVERY_DENIED,
+        .command={.emergency_generation=1,.admission_epoch=1}};
+    command_state=(hc_command_stats_t){.accepted=123,.last_completion={.valid=true,
+        .source=HC_COMMAND_SOURCE_EC11,.operation=HC_COMMAND_OP_POWER_OFF,
+        .result=HC_COMMAND_RESULT_EXECUTED,.identifier=9,.timestamp_us=(int64_t)t-1}};
+    input_state=(hc_input_metrics_t){.valid=true,.timestamp_us=(int64_t)t,.voice_error=-5};
+    telemetry_state.revision=5; telemetry_state.timestamp_us=(int64_t)t;
+    telemetry_state.publication_errors=7;
+    telemetry_copy=true;
+    unsigned seen=0;
+    for(unsigned g=1;g<=11;++g) {
+        if(g==6||g==7||g==10) {
+            assert(hc_enp_diagnostics_read(g,0,t,page,sizeof(page),&length)==ENP_RESPONSE_UNSUPPORTED);
+            continue;
+        }
+        uint16_t cursor=0;
+        while(cursor!=UINT16_MAX) {
+            assert(hc_enp_diagnostics_read(g,cursor,t,page,sizeof(page),&length)==ENP_RESPONSE_OK);
+            assert(length<=166 && page[0]==g && value(page,length,2,2)==cursor && page[22]);
+            size_t pos=23;
+            for(unsigned j=0;j<page[22];++j,++seen) {
+                unsigned id=(unsigned)value(page,length,pos,2),width=page[pos+4];
+                unsigned q=(unsigned)value(page,length,pos+2,2);
+                assert(seen<sizeof(diag_expected)/sizeof(diag_expected[0]));
+                assert(id==diag_expected[seen].id && width==diag_expected[seen].width);
+                assert((q&(ENP_QUALITY_AVAILABLE|ENP_QUALITY_VALID))==3);
+                if(id==0x0103) assert(value(page,length,pos+21,4)==12345);
+                if(id==0x0505) assert(q&ENP_QUALITY_HISTORICAL);
+                if(id==0x090b) assert(value(page,length,pos+21,4)==0);
+                if(id==0x0911) assert(value(page,length,pos+21,4)==(uint32_t)-5);
+                if(id==0x0b02) assert(value(page,length,pos+21,4)==7);
+                pos+=21+width;
+            }
+            assert(pos==length);
+            cursor=(uint16_t)value(page,length,4,2);
+        }
+    }
+    assert(seen==sizeof(diag_expected)/sizeof(diag_expected[0]) && seen==168);
+    system_copy=false;
+    assert(hc_enp_diagnostics_read(1,0,t,page,sizeof(page),&length)==ENP_RESPONSE_OK && !page[27]);
+    assert(hc_enp_diagnostics_read(1,15,t,page,sizeof(page),&length)==ENP_RESPONSE_OK);
+    assert(page[27]==1 && (value(page,length,25,2)&ENP_QUALITY_CONFIGURED) &&
+           page[49]==0); /* configured core remains; runtime priority N/A */
+    assert(hc_enp_diagnostics_read(1,71,t,page,sizeof(page),&length)==ENP_RESPONSE_INVALID_ARGUMENT);
+    system_copy=true;
+    assert(hc_enp_diagnostics_read(9,16,t,page,48,&length)==ENP_RESPONSE_OK &&
+           length==48 && page[22]==1 && value(page,length,4,2)==17);
 }
 static unsigned rng=1;
 void esp_fill_random(void *p,size_t n) { memset(p,(int)rng++,n); }
@@ -579,6 +680,23 @@ int main(void)
         } else assert(written==84);
         assert(peer->last_exchange_us==last_valid && peer->command_watermark==43);
     }
+    diagnostic_tests(time);
+    request[20]=ENP_GET_DIAGNOSTICS; request[21]=3;
+    request[23]=9; request[24]=0; request[25]=0;
+    for(unsigned scenario=0;scenario<3;++scenario) {
+        if(scenario==1) cfg.logical[0].permissions=0;
+        if(scenario==2) {cfg.logical[0].permissions=HC_PERMISSION_READ;request[23]=10;}
+        ++h.sequence; rx.received_us=++time; clock_us=(int64_t)time;
+        assert(enp_auth_encode(&client,cfg.logical[0].key,&h,request,26,rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+        assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
+        assert(hc_enp_read_request(&lamp,&cfg,&cat,&ingress,time,reply,sizeof(reply),&written)==HC_ENP_RX_REPLY);
+        assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK);
+        static const uint8_t statuses[]={ENP_RESPONSE_OK,ENP_RESPONSE_UNAUTHORIZED,ENP_RESPONSE_UNSUPPORTED};
+        assert(view.body[20]==ENP_GET_DIAGNOSTICS && view.body[21]==statuses[scenario]);
+        if(!scenario) {assert(written<=189 && view.body[24]==9);last_valid=time;}
+        else assert(written==84);
+        assert(peer->last_exchange_us==last_valid && peer->command_watermark==43);
+    }
     enp_auth_deinit(&client); hc_enp_session_deinit(&lamp);
     assert(!lamp.boot_id && !lamp.auth.ready);
     return 0;
@@ -596,8 +714,15 @@ def main():
             "#pragma once\n#include <stdint.h>\n"
             "#define CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ 160\n#define configNUMBER_OF_CORES 2\n"
             "#define configTICK_RATE_HZ 100\n#define configMAX_PRIORITIES 25\n"
-            "typedef uint32_t StackType_t;\n")
-        (tmp/"freertos/task.h").write_text("#pragma once\ntypedef enum { eRunning } eTaskState;\n")
+            "typedef uint32_t StackType_t;\ntypedef unsigned UBaseType_t;\n")
+        (tmp/"freertos/task.h").write_text("#pragma once\ntypedef enum { eRunning } eTaskState;\ntypedef void *TaskHandle_t;\n")
+        widths = {"bool":1,"u8":1,"i8":1,"u16":2,"i16":2,"u32":4,"i32":4,"u64":8,"i64":8}
+        with (ROOT/"docs/registers/ENP_Metric_Register.csv").open(newline="", encoding="utf-8") as stream:
+            rows = [r for r in csv.DictReader(stream)
+                    if r["Catalogue"]=="diagnostic" and int(r["Group ID"]) in (1,2,3,4,5,8,9,11)]
+        rows.sort(key=lambda r:int(r["Metric ID"],0))
+        (tmp/"diag_expected.h").write_text("static const struct { unsigned id, width; } diag_expected[]={\n"
+            + "".join("{"+r["Metric ID"]+","+str(widths[r["Type"]])+"},\n" for r in rows)+"};\n")
         (tmp/"fixture.c").write_text(FIXTURE)
         src=ROOT/"main/communication"
         subprocess.run(["gcc","-std=c11","-Wall","-Wextra","-Werror","-O1","-g",
@@ -605,7 +730,7 @@ def main():
                         "-I",str(tmp),"-I",str(src),"-I",str(ROOT/"main/animations"),
                         "-I",str(ROOT/"main/core"),"-I",str(ROOT/"main/config"),"-I",str(ROOT/"main/telemetry"),
                         str(src/"enp_codec.c"),str(src/"enp_auth.c"),
-                        str(src/"hc_enp_catalogue.c"),str(src/"hc_enp_read.c"),str(src/"hc_enp_state.c"),str(src/"hc_enp_safety.c"),str(src/"hc_enp_metrics.c"),
+                        str(src/"hc_enp_catalogue.c"),str(src/"hc_enp_read.c"),str(src/"hc_enp_state.c"),str(src/"hc_enp_safety.c"),str(src/"hc_enp_metrics.c"),str(src/"hc_enp_diagnostics.c"),
                         str(src/"hc_enp_session.c"),str(tmp/"fixture.c"),"-lmbedcrypto",
                         "-o",str(tmp/"test")],check=True)
         subprocess.run([str(tmp/"test")],check=True)
@@ -614,6 +739,7 @@ def main():
     print("PASS: real GET_STATE serializer and authenticated dispatch with owner doubles, canonical validity, confirmed history, authority transition retry, permission and errors")
     print("PASS: safety/incident wire fields, absent record, retained trip, clear timestamp, authority-only, busy and authenticated read responses")
     print("PASS: operational telemetry mapping, page bounds/cursors, signed values, source freshness, sensor failures, N/A, PSU/energy validity and authenticated responses")
+    print("PASS: I.1 diagnostic pages, 168 register IDs/native widths, monitor-independent registry, historical frame, N/A, permission and ceilings")
     print("NOT RUN: target RNG, actual ESP-NOW, initiator, real Registry projection or command authorization")
 
 
