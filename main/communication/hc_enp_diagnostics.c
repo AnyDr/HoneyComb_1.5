@@ -544,7 +544,7 @@ static hc_enp_metric_sample_t communication_sample(uint8_t id)
     const bool radio=c->status==HC_SUBSYSTEM_READY;
     const bool transport=c->transport_valid;
     const bool enp=c->session_diagnostics_valid;
-#define C(v,w,ok,flags) sample((uint64_t)(v),w,valid&&(ok),c->timestamp_us,HC_COMMUNICATION_PROGRESS_TIMEOUT_US,flags)
+#define C(v,w,ok,flags) sample((uint64_t)(v),w,valid&&(ok),c->timestamp_us,HC_COMM_PROGRESS_TIMEOUT_US,flags)
     if(id<0x40) {
         switch(id) {
         case 1: return C(radio,1,true,0);
