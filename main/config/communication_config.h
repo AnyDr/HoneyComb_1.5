@@ -5,6 +5,16 @@
 #include "enp_protocol.h"
 
 /* M08.B.3: STANDARD only; physical peers, not logical ENP identities. */
+#ifndef HC_COMMUNICATION_ENABLED
+#define HC_COMMUNICATION_ENABLED 1
+#endif
+#define HC_COMM_SERVICE_MS 50U
+#define HC_COMM_RX_BATCH 8U
+_Static_assert(HC_COMMUNICATION_ENABLED == 0 || HC_COMMUNICATION_ENABLED == 1,
+               "Communication enable must be boolean");
+_Static_assert(HC_COMM_SERVICE_MS == 50 && HC_COMM_RX_BATCH == 8,
+               "Approved Communication service limits changed");
+
 #define HC_ESPNOW_COUNTRY_CODE "DE"
 #define HC_ESPNOW_CHANNEL 6U
 #define HC_ESPNOW_MAX_PEERS 6U

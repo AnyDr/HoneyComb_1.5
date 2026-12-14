@@ -9,7 +9,26 @@ on:
       - 'verification/enp_codec_test.c'
       - 'verification/test_enp.py'
       - 'verification/enp/**'
-      - 'main/config/communication_config.h'
+      - 'main/config/**'
+      - 'main/core/**'
+      - 'main/diagnostics/**'
+      - 'main/transport/**'
+      - 'main/render/**'
+      - 'main/animations/**'
+      - 'main/geometry/**'
+      - 'main/telemetry/**'
+      - 'main/input/**'
+      - 'verification/communication_test.c'
+      - 'verification/test_communication.py'
+      - 'verification/test_control.py'
+      - 'verification/test_power.py'
+      - 'verification/test_safety.py'
+      - 'verification/test_recovery_progress.py'
+      - 'verification/test_diagnostics.py'
+      - 'verification/test_transport.py'
+      - 'verification/transport_test.c'
+      - 'verification/schedule_test.c'
+      - 'verification/render_snapshot_test.c'
       - 'verification/espnow_sdk_mock.h'
       - 'verification/espnow_transport_test.c'
       - 'verification/test_espnow_transport.py'
@@ -55,3 +74,10 @@ jobs:
           # Non-PIE avoids intermittent sanitizer shadow mapping conflicts.
           python3 -B verification/test_enp.py --cc gcc --cflags=-no-pie
           python3 -B verification/test_espnow_transport.py
+          python3 -B verification/test_communication.py
+          python3 -B verification/test_control.py --cc gcc
+          python3 -B verification/test_power.py --cc gcc
+          python3 -B verification/test_safety.py --cc gcc
+          python3 -B verification/test_recovery_progress.py --cc gcc
+          python3 -B verification/test_diagnostics.py --cc gcc
+          python3 -B verification/test_transport.py --cc gcc

@@ -78,6 +78,15 @@ int main(void)
     m->tasks[HC_TASK_INPUT].registry_valid = m->tasks[HC_TASK_INPUT].operational = true;
     m->tasks[HC_TASK_RENDER].runtime_valid = true;
     m->tasks[HC_TASK_RENDER].stack_hwm_bytes = 4032;
+    m->communication_status = HC_SUBSYSTEM_READY;
+    m->communication_metrics_valid = m->communication_progress_valid = true;
+    m->communication_age_us = 42;
+    m->communication_metrics = (hc_communication_metrics_t){
+        .valid = true, .transport_valid = true, .radio_config_valid = true,
+        .status = HC_SUBSYSTEM_READY, .channel = 6, .bandwidth_mhz = 20,
+        .power_save_disabled = true, .encrypted_peers = 2,
+        .tx_capacity = 8, .tx_occupancy = 2, .tx_high_water = 4,
+        .tx_mac_success = 7, .tx_latency_valid = true, .last_tx_latency_us = 123};
     m->cpu[0].valid = true;
     m->cpu[0].load_permille = 9;
     m->standby = true;
@@ -148,7 +157,7 @@ def check_output(output, mask, details, profiling):
         (6, "Current=VALID Temp=VALID", "Current=N/A Temp=N/A"),
         (7, "Latch=SET", "Latch=N/A"),
         (8, "TaskOperational=YES ProgressFault=0", "TaskOperational=N/A"),
-        (9, "ESP-NOW=UNIMPLEMENTED Metrics=N/A", "Metrics=N/A"),
+        (9, "ESP-NOW=READY Metrics=VALID ProgressFault=NO", "Metrics=N/A"),
         (10, "RenderMailbox=VALID RenderSnapshot=VALID", "RenderMailbox=N/A RenderSnapshot=N/A"),
     ):
         if mask & (1 << bit):
@@ -167,6 +176,11 @@ def check_output(output, mask, details, profiling):
         assert "Energy AvgDC=60.000W" in valid
         assert "PSU Model=UNQUALIFIED Loss=N/A AC=N/A Efficiency=N/A PSU Energy=N/A AC Energy=N/A" in valid
         assert "Energy=N/A" in unavailable
+    if mask & (1 << 9):
+        assert "COMM Age=42us ServiceMax=0us TXQueue=2/8 HWM=4" in valid
+        assert "Channel=6 BW=20MHz PowerSaveDisabled=1 EncryptedPeers=2" in valid
+        assert "MACsuccess=7" in valid and "TX callback last=123us" in valid
+        assert "Init heap=N/A" in valid and "MACsuccess=" not in unavailable
     if mask & (1 << 5):
         assert "RENDER fault first=" in valid
         assert "generate=N/A encode=N/A" in valid

@@ -9,5 +9,6 @@ void hc_task_telemetry_entry(void *parameters);
 void hc_task_input_entry(void *parameters);
 void hc_task_monitor_entry(void *parameters);
 void hc_task_render_entry(void *parameters);
+void hc_task_communication_entry(void *parameters);
 
 #endif

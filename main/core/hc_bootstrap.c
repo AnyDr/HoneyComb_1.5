@@ -15,22 +15,36 @@
 #include "resource_config.h"
 #include "system_monitor_config.h"
 #include "task_config.h"
+#include "communication_config.h"
 
 #define HC_ACK_BIT(id) (1U << (id))
-#define HC_PREPARED_BIT(id) (1U << (6U + (id)))
-#define HC_STARTUP_RELEASE_BIT (1U << 12)
-#define HC_STARTUP_ABORT_BIT (1U << 13)
-#define HC_STARTUP_PREPARE_BIT (1U << 14)
-#define HC_MONITOR_PREPARE_BIT (1U << 15)
-#define HC_MONITOR_RELEASE_BIT (1U << 16)
-#define HC_STARTUP_RENDER_FAILED_BIT (1U << 17)
-#define HC_INPUT_PREPARE_BIT (1U << 18)
-#define HC_INPUT_RELEASE_BIT (1U << 19)
+#define HC_PREPARED_BIT(id) (1U << (7U + (id)))
+#define HC_STARTUP_RELEASE_BIT (1U << 14)
+#define HC_STARTUP_ABORT_BIT (1U << 15)
+#define HC_STARTUP_PREPARE_BIT (1U << 16)
+#define HC_MONITOR_PREPARE_BIT (1U << 17)
+#define HC_MONITOR_RELEASE_BIT (1U << 18)
+#define HC_STARTUP_RENDER_FAILED_BIT (1U << 19)
+#define HC_INPUT_PREPARE_BIT (1U << 20)
+#define HC_INPUT_RELEASE_BIT (1U << 21)
+#define HC_COMM_PREPARE_BIT (1U << 22)
+#define HC_COMM_RELEASE_BIT (1U << 23)
 #define HC_STARTUP_ACK_TIMEOUT_MS 1000U
 #define HC_STARTUP_PREPARE_TIMEOUT_MS 5000U
 
-_Static_assert(HC_TASK_COUNT == 6, "Startup event bit layout assumes six tasks");
-_Static_assert(sizeof(EventBits_t) >= 4, "Startup requires 24 usable event bits");
+#define HC_ACK_MASK ((1U << HC_TASK_COUNT) - 1U)
+#define HC_PREPARED_MASK (HC_ACK_MASK << 7U)
+#define HC_STARTUP_FLAGS (HC_STARTUP_RELEASE_BIT | HC_STARTUP_ABORT_BIT | HC_STARTUP_PREPARE_BIT | \
+    HC_MONITOR_PREPARE_BIT | HC_MONITOR_RELEASE_BIT | HC_STARTUP_RENDER_FAILED_BIT | \
+    HC_INPUT_PREPARE_BIT | HC_INPUT_RELEASE_BIT | HC_COMM_PREPARE_BIT | HC_COMM_RELEASE_BIT)
+_Static_assert(HC_TASK_SAFETY == 0 && HC_TASK_CONTROL == 1 && HC_TASK_TELEMETRY == 2 &&
+               HC_TASK_INPUT == 3 && HC_TASK_MONITOR == 4 && HC_TASK_RENDER == 5 &&
+               HC_TASK_COMMUNICATION == 6 && HC_TASK_COUNT == 7, "Task IDs/layout changed");
+_Static_assert(sizeof(EventBits_t) == 4, "Startup requires 24 usable event bits");
+_Static_assert((HC_ACK_MASK & HC_PREPARED_MASK) == 0 &&
+               ((HC_ACK_MASK | HC_PREPARED_MASK) & HC_STARTUP_FLAGS) == 0 &&
+               (HC_ACK_MASK | HC_PREPARED_MASK | HC_STARTUP_FLAGS) == 0x00ffffffU,
+               "Startup event bits overlap or use reserved bits");
 
 static const char *const TAG = "HC_BOOT";
 static EventGroupHandle_t s_startup_events;
@@ -55,7 +69,8 @@ bool hc_bootstrap_wait_prepare(hc_task_id_t id)
     return (bits & HC_STARTUP_PREPARE_BIT) != 0 &&
            (bits & HC_STARTUP_ABORT_BIT) == 0 &&
            (id != HC_TASK_MONITOR || (bits & HC_MONITOR_PREPARE_BIT) != 0) &&
-           (id != HC_TASK_INPUT || (bits & HC_INPUT_PREPARE_BIT) != 0);
+           (id != HC_TASK_INPUT || (bits & HC_INPUT_PREPARE_BIT) != 0) &&
+           (id != HC_TASK_COMMUNICATION || (bits & HC_COMM_PREPARE_BIT) != 0);
 }
 
 bool hc_bootstrap_mark_prepared(hc_task_id_t id)
@@ -101,7 +116,8 @@ bool hc_bootstrap_wait_task_release(hc_task_id_t id)
     return (bits & HC_STARTUP_RELEASE_BIT) != 0 &&
            (bits & HC_STARTUP_ABORT_BIT) == 0 &&
            (id != HC_TASK_MONITOR || (bits & HC_MONITOR_RELEASE_BIT) != 0) &&
-           (id != HC_TASK_INPUT || (bits & HC_INPUT_RELEASE_BIT) != 0);
+           (id != HC_TASK_INPUT || (bits & HC_INPUT_RELEASE_BIT) != 0) &&
+           (id != HC_TASK_COMMUNICATION || (bits & HC_COMM_RELEASE_BIT) != 0);
 }
 
 bool hc_bootstrap_mark_operation(hc_task_id_t id)
@@ -118,6 +134,7 @@ static TaskFunction_t task_entry(hc_task_id_t id)
     case HC_TASK_INPUT: return hc_task_input_entry;
     case HC_TASK_MONITOR: return hc_task_monitor_entry;
     case HC_TASK_RENDER: return hc_task_render_entry;
+    case HC_TASK_COMMUNICATION: return hc_task_communication_entry;
     default: return NULL;
     }
 }
@@ -249,7 +266,17 @@ bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
         ESP_LOGI(TAG, "HC_TASK: HC_Monitor omitted by configuration");
     }
 
+    bool communication_allowed = false;
+    if (HC_COMMUNICATION_ENABLED) {
+        communication_allowed = create_task(HC_TASK_COMMUNICATION);
+        if (!communication_allowed) hc_tasks_mark_optional_failed(HC_TASK_COMMUNICATION);
+    } else {
+        hc_tasks_mark_optional_status(HC_TASK_COMMUNICATION, HC_SUBSYSTEM_DISABLED);
+        ESP_LOGI(TAG, "HC_TASK: HC_Communication omitted by configuration");
+    }
+
     EventBits_t desired_ack = mandatory_ack |
+        (communication_allowed ? HC_ACK_BIT(HC_TASK_COMMUNICATION) : 0U) |
         (monitor_allowed ? HC_ACK_BIT(HC_TASK_MONITOR) : 0U) |
         (input_allowed ? HC_ACK_BIT(HC_TASK_INPUT) : 0U);
     EventBits_t ack = xEventGroupWaitBits(s_startup_events, desired_ack,
@@ -265,6 +292,11 @@ bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
         hc_tasks_mark_optional_status(HC_TASK_INPUT, HC_SUBSYSTEM_TIMEOUT);
         ESP_LOGW(TAG, "HC_Input ACK timeout; excluded");
     }
+    if (communication_allowed && (ack & HC_ACK_BIT(HC_TASK_COMMUNICATION)) == 0) {
+        communication_allowed = false;
+        hc_tasks_mark_optional_status(HC_TASK_COMMUNICATION, HC_SUBSYSTEM_TIMEOUT);
+        ESP_LOGW(TAG, "HC_TASK: HC_Communication ACK timeout; excluded");
+    }
     if ((ack & mandatory_ack) != mandatory_ack) {
         return abort_created_tasks("mandatory ACK timeout", monitor_status);
     }
@@ -272,8 +304,10 @@ bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
     /* PREPARE is not RELEASE. All tasks remain behind the terminal gate. */
     xEventGroupSetBits(s_startup_events, HC_STARTUP_PREPARE_BIT |
         (monitor_allowed ? HC_MONITOR_PREPARE_BIT : 0U) |
-        (input_allowed ? HC_INPUT_PREPARE_BIT : 0U));
+        (input_allowed ? HC_INPUT_PREPARE_BIT : 0U) |
+        (communication_allowed ? HC_COMM_PREPARE_BIT : 0U));
     EventBits_t desired_prepared = mandatory_prepared |
+        (communication_allowed ? HC_PREPARED_BIT(HC_TASK_COMMUNICATION) : 0U) |
         (monitor_allowed ? HC_PREPARED_BIT(HC_TASK_MONITOR) : 0U) |
         (input_allowed ? HC_PREPARED_BIT(HC_TASK_INPUT) : 0U);
     EventBits_t prepared = xEventGroupWaitBits(s_startup_events, desired_prepared,
@@ -288,6 +322,11 @@ bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
         input_allowed = false;
         hc_tasks_mark_optional_status(HC_TASK_INPUT, HC_SUBSYSTEM_TIMEOUT);
         ESP_LOGW(TAG, "HC_Input PREPARE timeout; excluded");
+    }
+    if (communication_allowed && (prepared & HC_PREPARED_BIT(HC_TASK_COMMUNICATION)) == 0) {
+        communication_allowed = false;
+        hc_tasks_mark_optional_status(HC_TASK_COMMUNICATION, HC_SUBSYSTEM_TIMEOUT);
+        ESP_LOGW(TAG, "HC_TASK: HC_Communication PREPARE timeout; excluded");
     }
     /* A failed Render never sets PREPARED. The existing bounded PREPARE wait
      * expires; retain the explicit failure cause instead of reporting only a timeout. */
@@ -306,7 +345,8 @@ bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
     }
     xEventGroupSetBits(s_startup_events, HC_STARTUP_RELEASE_BIT |
         (monitor_allowed ? HC_MONITOR_RELEASE_BIT : 0U) |
-        (input_allowed ? HC_INPUT_RELEASE_BIT : 0U));
+        (input_allowed ? HC_INPUT_RELEASE_BIT : 0U) |
+        (communication_allowed ? HC_COMM_RELEASE_BIT : 0U));
     ESP_LOGI(TAG, "Foundation startup barrier passed; RELEASE granted");
 #if HC_DIAG_ACTIVE_PROFILE
     ESP_LOGW(TAG, "Isolated diagnostic profile; normal lamp power dispatch disabled");

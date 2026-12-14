@@ -60,6 +60,9 @@ bool hc_tasks_mark_control_status(hc_subsystem_status_t status);
 bool hc_tasks_mark_input_status(hc_subsystem_status_t status);
 bool hc_tasks_publish_input_metrics(const hc_input_metrics_t *metrics);
 bool hc_tasks_get_input_metrics(hc_input_metrics_t *copy);
+/* Communication owner only publishes; readers receive an independent copy. */
+bool hc_tasks_publish_communication_metrics(const hc_communication_metrics_t *metrics);
+bool hc_tasks_get_communication_metrics(hc_communication_metrics_t *copy);
 /* One bounded best-effort value mailbox, Control producer / Input consumer.
  * Higher-priority power cues supersede pending ordinary cues. Never blocks. */
 bool hc_tasks_publish_feedback(hc_feedback_event_t event, uint64_t epoch);

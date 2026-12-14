@@ -14,6 +14,7 @@ typedef enum {
     HC_TASK_INPUT,
     HC_TASK_MONITOR,
     HC_TASK_RENDER,
+    HC_TASK_COMMUNICATION,
     HC_TASK_COUNT
 } hc_task_id_t;
 
@@ -510,6 +511,28 @@ typedef struct {
     uint64_t fire_steps, fire_dropped_steps, fire_catchup_hits;
 } hc_render_snapshot_t;
 
+/* Communication owner publishes a value copy; no SDK types, keys, or handles
+ * in the shared diagnostics ABI. Radio metadata is not authenticated liveness.
+ * No-attempt, configuration, timestamp and heap validity are independent. */
+typedef struct {
+    bool valid, transport_valid, radio_config_valid, init_heap_valid;
+    bool rx_time_valid, tx_time_valid, tx_latency_valid, tx_locked, tx_in_flight;
+    bool cleanup_complete, power_save_disabled;
+    hc_subsystem_status_t status;
+    int64_t timestamp_us;
+    uint8_t radio_state, failed_stage, channel, bandwidth_mhz, encrypted_peers;
+    uint8_t rx_capacity, rx_occupancy, rx_high_water;
+    uint8_t tx_capacity, tx_occupancy, tx_high_water;
+    int32_t last_error, cleanup_error;
+    uint32_t version;
+    uint64_t max_service_us, rx_callbacks, rx_enqueued, rx_invalid, rx_rejected, rx_drops;
+    uint64_t rx_unhandled, tx_submitted, tx_mac_success, tx_mac_fail, tx_sdk_errors;
+    uint64_t tx_timeouts, tx_unexpected_callbacks, tx_late_callbacks;
+    uint64_t tx_queue_drops, tx_submission_rejected, tx_discarded, tx_completions;
+    uint64_t last_rx_us, last_tx_us, last_tx_latency_us, max_tx_latency_us;
+    uint32_t internal_before, internal_after_init, dma_before, dma_after_init;
+} hc_communication_metrics_t;
+
 /* Diagnostics are copy-based values, not handles or mutable pointers. */
 typedef struct {
     uint32_t total_bytes;
@@ -605,6 +628,9 @@ typedef struct {
     hc_subsystem_status_t telemetry_status, safety_status, communication_status;
     /* Render diagnostics copied independently of the Control mailbox. */
     bool render_metrics_valid, communication_metrics_valid;
+    bool communication_progress_valid, communication_progress_failed, communication_metrics_stale;
+    uint64_t communication_age_us;
+    hc_communication_metrics_t communication_metrics;
     bool render_fps_valid;
     uint32_t render_fps_milli;
     uint64_t render_age_us;

@@ -13,6 +13,7 @@ static hc_task_registry_entry_t s_registry[HC_TASK_COUNT];
 static portMUX_TYPE s_registry_lock = portMUX_INITIALIZER_UNLOCKED;
 static bool s_initialized;
 static hc_input_metrics_t s_input_metrics;
+static hc_communication_metrics_t s_communication_metrics;
 static hc_input_feedback_t s_feedback;
 static uint32_t s_feedback_dropped;
 #if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
@@ -41,6 +42,7 @@ uint32_t hc_tasks_progress_timeout_us(hc_task_id_t id)
     case HC_TASK_RENDER: return HC_RENDER_PROGRESS_TIMEOUT_US;
     case HC_TASK_INPUT: return HC_INPUT_PROGRESS_TIMEOUT_US;
     case HC_TASK_MONITOR: return HC_MONITOR_PROGRESS_TIMEOUT_US;
+    case HC_TASK_COMMUNICATION: return HC_COMM_PROGRESS_TIMEOUT_US;
     default: return 0;
     }
 }
@@ -80,8 +82,11 @@ bool hc_tasks_init(void)
                HC_MONITOR_TASK_PRIORITY, HC_MONITOR_TASK_STACK_BYTES, true);
     init_entry(HC_TASK_RENDER, HC_RENDER_TASK_NAME, HC_RENDER_TASK_CORE,
                HC_RENDER_TASK_PRIORITY, HC_RENDER_TASK_STACK_BYTES, false);
+    init_entry(HC_TASK_COMMUNICATION, HC_COMMUNICATION_TASK_NAME, HC_COMMUNICATION_TASK_CORE,
+               HC_COMMUNICATION_TASK_PRIORITY, HC_COMMUNICATION_TASK_STACK_BYTES, true);
     portENTER_CRITICAL(&s_registry_lock);
     s_input_metrics = (hc_input_metrics_t){0};
+    s_communication_metrics = (hc_communication_metrics_t){0};
 #if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
     s_event_read = s_event_count = 0;
     s_event_dropped = 0;
@@ -178,7 +183,8 @@ bool hc_tasks_mark_operational(hc_task_id_t id)
         entry->startup_status = HC_STARTUP_OPERATIONAL;
         /* Task operational status is not functional readiness. Telemetry
          * has sensor acquisition only; its own snapshot describes channel readiness. */
-        if (id == HC_TASK_MONITOR) entry->subsystem_status = HC_SUBSYSTEM_INITIALIZING;
+        if (id == HC_TASK_MONITOR || id == HC_TASK_COMMUNICATION)
+            entry->subsystem_status = HC_SUBSYSTEM_INITIALIZING;
         if (id == HC_TASK_TELEMETRY) entry->subsystem_status = HC_SUBSYSTEM_DEGRADED;
     }
     portEXIT_CRITICAL(&s_registry_lock);
@@ -202,7 +208,7 @@ bool hc_tasks_mark_aborted(hc_task_id_t id)
 
 bool hc_tasks_mark_optional_status(hc_task_id_t id, hc_subsystem_status_t status)
 {
-    if ((id != HC_TASK_MONITOR && id != HC_TASK_INPUT) || (status != HC_SUBSYSTEM_DISABLED &&
+    if ((id != HC_TASK_MONITOR && id != HC_TASK_INPUT && id != HC_TASK_COMMUNICATION) || (status != HC_SUBSYSTEM_DISABLED &&
         status != HC_SUBSYSTEM_TIMEOUT && status != HC_SUBSYSTEM_FAILED)) {
         return false;
     }
@@ -280,6 +286,37 @@ bool hc_tasks_get_input_metrics(hc_input_metrics_t *copy)
     portENTER_CRITICAL(&s_registry_lock);
     bool ok = s_initialized && s_input_metrics.valid;
     if (ok) *copy = s_input_metrics;
+    portEXIT_CRITICAL(&s_registry_lock);
+    return ok;
+}
+
+bool hc_tasks_publish_communication_metrics(const hc_communication_metrics_t *metrics)
+{
+    if (!metrics || !metrics->valid || metrics->timestamp_us < 0 ||
+        (metrics->status != HC_SUBSYSTEM_NOT_INITIALIZED &&
+         metrics->status != HC_SUBSYSTEM_READY && metrics->status != HC_SUBSYSTEM_FAILED))
+        return false;
+    TaskHandle_t owner = xTaskGetCurrentTaskHandle();
+    portENTER_CRITICAL(&s_registry_lock);
+    hc_task_registry_entry_t *entry = &s_registry[HC_TASK_COMMUNICATION];
+    const bool ok = s_initialized && owner && owner == entry->handle &&
+        entry->operational && entry->startup_status == HC_STARTUP_OPERATIONAL &&
+        (!s_communication_metrics.valid ||
+         metrics->timestamp_us >= s_communication_metrics.timestamp_us);
+    if (ok) {
+        s_communication_metrics = *metrics;
+        entry->subsystem_status = metrics->status;
+    }
+    portEXIT_CRITICAL(&s_registry_lock);
+    return ok;
+}
+
+bool hc_tasks_get_communication_metrics(hc_communication_metrics_t *copy)
+{
+    if (!copy) return false;
+    portENTER_CRITICAL(&s_registry_lock);
+    const bool ok = s_initialized && s_communication_metrics.valid;
+    if (ok) *copy = s_communication_metrics;
     portEXIT_CRITICAL(&s_registry_lock);
     return ok;
 }

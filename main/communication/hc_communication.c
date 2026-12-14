@@ -1,0 +1,246 @@
+#include "hc_communication.h"
+#include "communication_config.h"
+
+#include <string.h>
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "hc_bootstrap.h"
+#include "hc_task_entries.h"
+#include "hc_tasks.h"
+
+typedef struct {
+    uint16_t length;
+    uint8_t destination[HC_ESPNOW_MAC_SIZE];
+    uint8_t data[ENP_STANDARD_MAX];
+} hc_comm_tx_t;
+
+static TaskHandle_t s_owner;
+static bool s_radio_attempted, s_tx_pending, s_cleanup_needed;
+static unsigned s_cleanup_attempts;
+static hc_comm_tx_t s_tx[HC_ESPNOW_TX_DEPTH];
+static unsigned s_read, s_count;
+static hc_communication_metrics_t s_metrics;
+
+static void inc(uint64_t *value)
+{
+    if (*value != UINT64_MAX) ++*value;
+}
+
+static bool owner(void)
+{
+    return s_owner && xTaskGetCurrentTaskHandle() == s_owner;
+}
+
+/* This module never owns keys or application permission/session state. */
+bool hc_communication_init(const uint8_t pmk[HC_ESPNOW_RADIO_KEY_SIZE],
+                           const hc_espnow_peer_t *peers, size_t count)
+{
+    hc_task_registry_entry_t entry;
+    TaskHandle_t current = xTaskGetCurrentTaskHandle();
+    if (s_owner || !current || !hc_tasks_get_entry(HC_TASK_COMMUNICATION, &entry) ||
+        entry.handle != current || !entry.operational ||
+        entry.startup_status != HC_STARTUP_OPERATIONAL) return false;
+    s_owner = current;
+    s_metrics.rx_capacity = HC_ESPNOW_RX_DEPTH;
+    s_metrics.tx_capacity = HC_ESPNOW_TX_DEPTH;
+    s_metrics.status = HC_SUBSYSTEM_NOT_INITIALIZED;
+    if (pmk || peers || count) {
+        s_radio_attempted = true;
+        const esp_err_t err = hc_espnow_start(pmk, peers, count);
+        s_metrics.last_error = err;
+        s_metrics.status = err == ESP_OK ? HC_SUBSYSTEM_READY : HC_SUBSYSTEM_FAILED;
+        /* On start failure the transport already attempted cleanup. */
+    }
+    return true;
+}
+
+static bool unicast(const uint8_t *mac)
+{
+    uint8_t bits = 0;
+    if (!mac || (mac[0] & 1U)) return false;
+    for (unsigned i = 0; i < HC_ESPNOW_MAC_SIZE; ++i) bits |= mac[i];
+    return bits != 0;
+}
+
+esp_err_t hc_communication_enqueue(const uint8_t destination[HC_ESPNOW_MAC_SIZE],
+                                   const uint8_t *packet, size_t length)
+{
+    if (!owner() || s_metrics.status != HC_SUBSYSTEM_READY) return ESP_ERR_INVALID_STATE;
+    if (!unicast(destination) || !packet || length == 0 || length > ENP_STANDARD_MAX)
+        return ESP_ERR_INVALID_ARG;
+    if (s_count == HC_ESPNOW_TX_DEPTH) {
+        inc(&s_metrics.tx_queue_drops);
+        return ESP_ERR_NO_MEM;
+    }
+    hc_comm_tx_t *slot = &s_tx[(s_read + s_count) % HC_ESPNOW_TX_DEPTH];
+    slot->length = (uint16_t)length;
+    memcpy(slot->destination, destination, sizeof(slot->destination));
+    memcpy(slot->data, packet, length);
+    ++s_count;
+    if (s_count > s_metrics.tx_high_water) s_metrics.tx_high_water = (uint8_t)s_count;
+    return ESP_OK;
+}
+
+static void fail_transport(esp_err_t error)
+{
+    s_metrics.status = HC_SUBSYSTEM_FAILED;
+    if (error != ESP_OK) s_metrics.last_error = error;
+    while (s_count) {
+        inc(&s_metrics.tx_discarded);
+        --s_count;
+    }
+    s_read = 0;
+    s_tx_pending = false;
+    s_cleanup_needed = true;
+}
+
+static bool collect_transport(void)
+{
+    hc_espnow_diagnostics_t d;
+    s_metrics.transport_valid = false;
+    s_metrics.radio_config_valid = false;
+    s_metrics.init_heap_valid = false;
+    s_metrics.rx_time_valid = s_metrics.tx_time_valid = s_metrics.tx_latency_valid = false;
+    if (!s_radio_attempted || !hc_espnow_get_diagnostics(&d)) return false;
+    s_metrics.transport_valid = true;
+    s_metrics.radio_config_valid = d.radio_config_valid;
+    s_metrics.init_heap_valid = d.init_heap_valid;
+    s_metrics.rx_time_valid = d.rx_time_valid;
+    s_metrics.tx_time_valid = d.tx_time_valid;
+    s_metrics.tx_latency_valid = d.tx_latency_valid;
+    s_metrics.tx_locked = d.tx_locked;
+    s_metrics.tx_in_flight = d.tx_in_flight;
+    s_metrics.cleanup_complete = d.cleanup_complete;
+    s_metrics.power_save_disabled = d.power_save_disabled;
+    s_metrics.radio_state = (uint8_t)d.state;
+    s_metrics.failed_stage = (uint8_t)d.failed_stage;
+    s_metrics.channel = d.channel;
+    s_metrics.bandwidth_mhz = d.bandwidth_mhz;
+    s_metrics.encrypted_peers = d.encrypted_peers;
+    s_metrics.rx_occupancy = d.rx_occupancy;
+    s_metrics.rx_high_water = d.rx_high_water;
+    s_metrics.version = d.version;
+    if (d.last_error != ESP_OK) s_metrics.last_error = d.last_error;
+    if (d.cleanup_error != ESP_OK || d.cleanup_complete)
+        s_metrics.cleanup_error = d.cleanup_error;
+    s_metrics.rx_callbacks = d.rx_callbacks;
+    s_metrics.rx_enqueued = d.rx_enqueued;
+    s_metrics.rx_invalid = d.rx_invalid;
+    s_metrics.rx_rejected = d.rx_rejected;
+    s_metrics.rx_drops = d.rx_drops;
+    s_metrics.tx_submitted = d.tx_submitted;
+    s_metrics.tx_mac_success = d.tx_mac_success;
+    s_metrics.tx_mac_fail = d.tx_mac_fail;
+    s_metrics.tx_sdk_errors = d.tx_sdk_errors;
+    s_metrics.tx_timeouts = d.tx_timeouts;
+    s_metrics.tx_unexpected_callbacks = d.tx_unexpected_callbacks;
+    s_metrics.tx_late_callbacks = d.tx_late_callbacks;
+    s_metrics.last_rx_us = d.last_rx_us;
+    s_metrics.last_tx_us = d.last_tx_us;
+    s_metrics.last_tx_latency_us = d.last_tx_latency_us;
+    s_metrics.max_tx_latency_us = d.max_tx_latency_us;
+    /* ESP32 size_t is 32 bit. Internal and DMA pools overlap. */
+    s_metrics.internal_before = (uint32_t)d.internal_before;
+    s_metrics.internal_after_init = (uint32_t)d.internal_after_init;
+    s_metrics.dma_before = (uint32_t)d.dma_before;
+    s_metrics.dma_after_init = (uint32_t)d.dma_after_init;
+    return d.state == HC_ESPNOW_READY;
+}
+
+bool hc_communication_service(void)
+{
+    if (!owner()) return false;
+    const int64_t start = esp_timer_get_time();
+    if (s_metrics.status == HC_SUBSYSTEM_READY) {
+        const esp_err_t result = hc_espnow_service();
+        hc_espnow_completion_t completion;
+        if (hc_espnow_take_completion(&completion)) {
+            inc(&s_metrics.tx_completions);
+            s_tx_pending = false;
+            /* No application receipt or retry here, including MAC_FAIL. */
+        }
+        if (result != ESP_OK) {
+            fail_transport(result);
+        } else {
+            hc_espnow_rx_t rx;
+            for (unsigned i = 0; i < HC_COMM_RX_BATCH && hc_espnow_receive(&rx); ++i) {
+                /* Until ENP session/admission integration, discard all RX.
+                 * Do not interpret it as a valid application packet. */
+                inc(&s_metrics.rx_unhandled);
+            }
+            if (!s_tx_pending && s_count) {
+                const hc_comm_tx_t *slot = &s_tx[s_read];
+                const esp_err_t err = hc_espnow_send(slot->destination, slot->data, slot->length);
+                s_read = (s_read + 1U) % HC_ESPNOW_TX_DEPTH;
+                --s_count;
+                if (err == ESP_OK) s_tx_pending = true;
+                else {
+                    inc(&s_metrics.tx_submission_rejected);
+                    s_metrics.last_error = err;
+                    /* NO_MEM is explicitly rejected; never retry implicitly. */
+                }
+            }
+        }
+    }
+
+    if (s_radio_attempted && !collect_transport() &&
+        s_metrics.status == HC_SUBSYSTEM_READY) {
+        fail_transport(s_metrics.last_error != ESP_OK ? s_metrics.last_error : ESP_ERR_INVALID_STATE);
+    }
+    /* Stop only, not restart. A transient active-callback gate may require
+     * another pass. Bound attempts and preserve owner/context until reset. */
+    if (s_cleanup_needed && s_cleanup_attempts < 5U) {
+        ++s_cleanup_attempts;
+        const esp_err_t err = hc_espnow_stop();
+        if (err != ESP_ERR_INVALID_STATE || s_cleanup_attempts == 5U)
+            s_cleanup_needed = false;
+        (void)collect_transport();
+        if (err != ESP_OK) s_metrics.cleanup_error = err;
+    }
+    s_metrics.tx_occupancy = (uint8_t)s_count;
+    const int64_t end = esp_timer_get_time();
+    if (start < 0 || end < start) return false;
+    const uint64_t duration = (uint64_t)(end - start);
+    if (duration > s_metrics.max_service_us) s_metrics.max_service_us = duration;
+    s_metrics.timestamp_us = end;
+    s_metrics.valid = true;
+    return hc_tasks_publish_communication_metrics(&s_metrics);
+}
+
+static void park(void)
+{
+    /* No deletion: callbacks and Monitor may retain the task handle. */
+    for (;;) vTaskSuspend(NULL);
+}
+
+void hc_task_communication_entry(void *parameters)
+{
+    (void)parameters;
+    const hc_task_id_t id = HC_TASK_COMMUNICATION;
+    if (!hc_tasks_mark_entry_started(id) || !hc_bootstrap_acknowledge_task(id) ||
+        !hc_bootstrap_wait_prepare(id) || !hc_bootstrap_mark_prepared(id) ||
+        !hc_bootstrap_wait_task_release(id) || !hc_bootstrap_mark_operation(id)) {
+        hc_tasks_mark_aborted(id);
+        park();
+    }
+    /* Production provisioning deliberately not implemented. No synthetic
+     * credentials, no radio initialization, no remote command path. */
+    if (!hc_communication_init(NULL, NULL, 0) || !hc_tasks_progress_start(id)) {
+        hc_tasks_mark_optional_failed(id);
+        park();
+    }
+    ESP_LOGI("HC_COMM", "Service owner released; radio not provisioned");
+    for (;;) {
+        if (!hc_communication_service() || !hc_tasks_progress_complete(id)) {
+            hc_tasks_mark_optional_failed(id);
+            ESP_LOGE("HC_COMM", "Optional service failed; owner retained");
+            park();
+        }
+        /* Ensure a blocking tick even with an always-pending RX notification.
+         * At 100 Hz, 1 + 4 ticks gives the approved nominal 50 ms wait bound. */
+        vTaskDelay(1);
+        (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(HC_COMM_SERVICE_MS) - 1U);
+    }
+}

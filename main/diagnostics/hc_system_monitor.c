@@ -245,7 +245,13 @@ static void collect_subsystems(hc_monitor_metrics_t *m)
         m->emergency_generation = emergency.generation;
         m->emergency_cause_flags = emergency.cause_flags;
     }
-    m->communication_status = HC_SUBSYSTEM_UNIMPLEMENTED;
+    const hc_monitor_task_t *comm = &m->tasks[HC_TASK_COMMUNICATION];
+    m->communication_status = comm->registry_valid ? comm->subsystem_status :
+        HC_SUBSYSTEM_UNIMPLEMENTED;
+    m->communication_progress_valid = comm->registry_valid &&
+        comm->startup_status != HC_STARTUP_DISABLED;
+    if (m->communication_progress_valid)
+        m->communication_progress_failed = hc_tasks_progress_failed(HC_TASK_MONITOR, HC_TASK_COMMUNICATION);
     /* Independently published owner metrics, not Control's mailbox. Native
      * snapshot time and completed count define the actual FPS interval. */
     m->render_metrics_valid = hc_snapshots_get_render_metrics(&m->render_metrics) &&
@@ -270,7 +276,17 @@ static void collect_subsystems(hc_monitor_metrics_t *m)
             }
         }
     }
-    m->communication_metrics_valid = false;
+    m->communication_metrics_valid = hc_tasks_get_communication_metrics(&m->communication_metrics);
+    const int64_t comm_now = esp_timer_get_time();
+    if (m->communication_metrics_valid) {
+        const int64_t stamp = m->communication_metrics.timestamp_us;
+        m->communication_metrics_valid = stamp >= 0 && comm_now >= stamp;
+        if (m->communication_metrics_valid) {
+            m->communication_age_us = (uint64_t)(comm_now - stamp);
+            m->communication_metrics_stale = m->communication_age_us >=
+                hc_tasks_progress_timeout_us(HC_TASK_COMMUNICATION);
+        }
+    }
 }
 
 static void report_stack_transitions(const hc_monitor_metrics_t *m)
@@ -552,9 +568,10 @@ static void report_system(const hc_monitor_metrics_t *m)
     ESP_LOGI(TAG, "HEAP internal Free=%" PRIu32 " Min=%" PRIu32 " Largest=%" PRIu32 " | DMA Free=%" PRIu32 " Min=%" PRIu32 " Largest=%" PRIu32 " B",
              m->internal_heap.free_bytes, m->internal_heap.minimum_free_bytes, m->internal_heap.largest_free_block,
              m->dma_heap.free_bytes, m->dma_heap.minimum_free_bytes, m->dma_heap.largest_free_block);
-    ESP_LOGI(TAG, "STACK HWM B: Safety=%s Control=%s Telemetry=%s Input=%s Monitor=%s Render=%s",
+    ESP_LOGI(TAG, "STACK HWM B: Safety=%s Control=%s Telemetry=%s Input=%s Monitor=%s Render=%s Communication=%s",
              stack[HC_TASK_SAFETY], stack[HC_TASK_CONTROL], stack[HC_TASK_TELEMETRY],
-             stack[HC_TASK_INPUT], stack[HC_TASK_MONITOR], stack[HC_TASK_RENDER]);
+             stack[HC_TASK_INPUT], stack[HC_TASK_MONITOR], stack[HC_TASK_RENDER],
+             stack[HC_TASK_COMMUNICATION]);
     ESP_LOGI(TAG, "MON Collect=%" PRIu64 "us Max=%" PRIu64 "us Missed=%" PRIu64 " PublishErrors=%" PRIu64,
              m->collection_us, m->max_collection_us, m->missed_samples, m->publication_errors);
 #if HC_SYS_MONITOR_TASK_DETAILS
@@ -834,8 +851,43 @@ static void report(const hc_system_snapshot_t *system)
     } else ESP_LOGI(TAG, "INPUT EC11/VC02/Buzzer=N/A");
 #endif
 #if HC_DIAG_COMMUNICATION_ENABLED
-    ESP_LOGI(TAG, "COMM ESP-NOW=%s Metrics=%s", status_name(m->communication_status),
-             m->communication_metrics_valid ? "VALID" : "N/A");
+    ESP_LOGI(TAG, "COMM ESP-NOW=%s Metrics=%s ProgressFault=%s", status_name(m->communication_status),
+             !m->communication_metrics_valid ? "N/A" : m->communication_metrics_stale ? "STALE" : "VALID",
+             !m->communication_progress_valid ? "N/A" : m->communication_progress_failed ? "YES" : "NO");
+    if (m->communication_metrics_valid) {
+        const hc_communication_metrics_t *v = &m->communication_metrics;
+        ESP_LOGI(TAG, "COMM Age=%" PRIu64 "us ServiceMax=%" PRIu64 "us TXQueue=%u/%u HWM=%u Drops=%" PRIu64
+                 " Discarded=%" PRIu64,
+                 m->communication_age_us, v->max_service_us, (unsigned)v->tx_occupancy,
+                 (unsigned)v->tx_capacity, (unsigned)v->tx_high_water, v->tx_queue_drops, v->tx_discarded);
+        if (v->transport_valid) {
+            ESP_LOGI(TAG, "COMM RadioState=%u InitStage=%u LastError=%" PRId32 " CleanupError=%" PRId32 " CleanupComplete=%u",
+                     (unsigned)v->radio_state, (unsigned)v->failed_stage, v->last_error,
+                     v->cleanup_error, (unsigned)v->cleanup_complete);
+            if (v->radio_config_valid)
+                ESP_LOGI(TAG, "COMM Channel=%u BW=%uMHz PowerSaveDisabled=%u EncryptedPeers=%u Version=%" PRIu32,
+                         (unsigned)v->channel, (unsigned)v->bandwidth_mhz, (unsigned)v->power_save_disabled,
+                         (unsigned)v->encrypted_peers, v->version);
+            else ESP_LOGI(TAG, "COMM RadioConfig=N/A");
+            ESP_LOGI(TAG, "COMM RX callbacks=%" PRIu64 " enqueued=%" PRIu64 " invalid=%" PRIu64
+                     " rejected=%" PRIu64 " drops=%" PRIu64 " unhandled=%" PRIu64 " Queue=%u/%u HWM=%u",
+                     v->rx_callbacks, v->rx_enqueued, v->rx_invalid, v->rx_rejected, v->rx_drops,
+                     v->rx_unhandled, (unsigned)v->rx_occupancy, (unsigned)v->rx_capacity, (unsigned)v->rx_high_water);
+            ESP_LOGI(TAG, "COMM TX submitted=%" PRIu64 " MACsuccess=%" PRIu64 " MACfail=%" PRIu64
+                     " SDKerrors=%" PRIu64 " timeout=%" PRIu64 " unexpected=%" PRIu64 " late=%" PRIu64
+                     " submissionRejected=%" PRIu64 " completions=%" PRIu64 " locked=%u pending=%u",
+                     v->tx_submitted, v->tx_mac_success, v->tx_mac_fail, v->tx_sdk_errors, v->tx_timeouts,
+                     v->tx_unexpected_callbacks, v->tx_late_callbacks, v->tx_submission_rejected,
+                     v->tx_completions, (unsigned)v->tx_locked, (unsigned)v->tx_in_flight);
+            if (v->tx_latency_valid)
+                ESP_LOGI(TAG, "COMM TX callback last=%" PRIu64 "us max=%" PRIu64 "us", v->last_tx_latency_us, v->max_tx_latency_us);
+            else ESP_LOGI(TAG, "COMM TX callback=N/A");
+            if (v->init_heap_valid)
+                ESP_LOGI(TAG, "COMM Init heap internal=%" PRIu32 "/%" PRIu32 " B DMA=%" PRIu32 "/%" PRIu32 " B",
+                         v->internal_before, v->internal_after_init, v->dma_before, v->dma_after_init);
+            else ESP_LOGI(TAG, "COMM Init heap=N/A");
+        } else ESP_LOGI(TAG, "COMM Radio metrics=N/A");
+    }
 #endif
 #if HC_DIAG_IPC_ENABLED
     ESP_LOGI(TAG, "IPC RenderMailbox=%s RenderSnapshot=%s",
