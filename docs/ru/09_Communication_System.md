@@ -46,7 +46,7 @@ HC_Communication — седьмая application task; суммарный stack b
 
 ## 3. Идентификация и общий протокол
 
-[ENP wire contract](../registers/ENP_Wire_Contract.md): M08.A.1 утверждён; форматы данных и квалификация безопасности остаются открытыми.
+[ENP wire contract](../registers/ENP_Wire_Contract.md): M08.A.1–A.3 утверждены; точное приложение нормативно; реализация и квалификация безопасности отслеживаются отдельно.
 
 Device ID uint64 постоянный, Boot Session ID uint64 новый при boot из надёжного источника случайности; Device Name/Type, hardware revision, firmware/protocol version, MAC и capabilities в Device Info. MAC — transport address, не identity/authorization. Persistent identity и pairing credentials в NVS; пользовательские settings RAM-only. Явная Little Endian serialization, без raw C structs, проверка длины/типа/flags/версии/адресов/session/permissions до действия. Major несовместим — не допускать управляющий обмен; Minor — только обратно совместимые расширения.
 
@@ -133,7 +133,9 @@ Connection Status: UNKNOWN grey, ONLINE green, STALE yellow, OFFLINE red; отд
 
 Communication group: transport readiness, channel, authorized/online peers, RSSI dBm with age, RX/TX packets, failures, queues, invalid/unauthorized, duplicate/replay, retransmissions, application RTT min/avg/max/count, catalogue sync, measured heap cost, service time/progress. Counters/quality independent of logs, no credential logs. Monitor observes optional progress; disabled Monitor не нарушает связь или Safety. TX fail count ≠ application packet loss, RSSI не доказывает online. Basic diagnostics active, detailed off.
 
-Точные schemas ENP 1.0, утверждённые Metric IDs и golden fixtures определены в [wire contract](../registers/ENP_Wire_Contract.md) и его нормативном [приложении](../registers/ENP_Finalization.md). Лимиты каталогов: 16 KiB каждый, 256 записей кроме Diagnostic 384; 299 исходных метрик (18 operational, 281 diagnostic). Passive session retention 30 min отдельно от liveness; обязательный HMAC tag 16 B; Recovery permit привязан также к incident revision помимо generation/epoch. Утверждение спецификации не подтверждает реализацию или квалификацию.
+Точные schemas ENP 1.0, утверждённые Metric IDs и golden fixtures определены в [wire contract](../registers/ENP_Wire_Contract.md) и его нормативном [приложении](../registers/ENP_Finalization.md). Лимиты каталогов: 16 KiB каждый, 256 записей кроме Diagnostic 384; 299 исходных метрик (18 operational, 281 diagnostic). Passive session retention 30 min отдельно от liveness; обязательный HMAC tag 16 B; Recovery permit привязан также к incident revision помимо generation/epoch. Утверждение спецификации не подтверждает квалификацию.
+
+M08.B.1 source: общий [codec](../../main/communication/enp_codec.h) и [authentication](../../main/communication/enp_auth.h) реализуют STANDARD framing, проверяемые Little Endian integer fields, валидированные borrowed body views и статические схемы. Контекст Mbed TLS принадлежит вызывающему owner и переиспользуется; codec не выделяет память. Authentication и структурная валидация не заменяют проверки session/permissions/admission. Descriptor-dependent значения, catalogue stream/CRC, wired framing, sessions и owner integration остаются отдельными этапами. Нет runtime-инициализации, изменений radio/tasks. [Native harness](../../verification/test_enp.py) добавлен; квалификация M08.B.2 pending. [Исходники Mbed TLS для ESP-IDF 5.5.1](https://github.com/espressif/mbedtls/tree/b5d87eaa6748b7a6fa70593178c08b4480e9b71e), md.h/constant_time.h/platform_util.h.
 
 ## 8. Реестры и источники
 
@@ -143,7 +145,7 @@ Communication group: transport readiness, channel, authorized/online peers, RSSI
 
 - [ ] **COM-O01 — ESP-NOW Transport.** Fixed channel/country, 20 MHz, power save, encrypted peers/SDK limits, RF stability, STANDARD 250 B compatibility и negotiated size bounds; EXTENDED квалифицируется отдельно до включения.
 - [ ] **COM-O02 — Communication Task.** Core/priority/stack, optional startup, bounded callbacks/queues/TX ownership, measured RAM/CPU/ADC coexistence и progress under mixed load.
-- [ ] **COM-O03 — Protocol.** До кодирования утвердить exact wire contract: payload layouts/IDs, version/length/flags, framing, integer/sequence bounds и golden vectors; malformed/unsupported packets не меняют состояние.
+- [ ] **COM-O03 — Protocol.** Exact contract утверждён; common codec source применён. Квалифицировать payload layouts/IDs, version/length/flags, framing, integer/sequence bounds и golden vectors; malformed/unsupported packets не меняют состояние.
 - [ ] **COM-O04 — Identity & Security.** Provisioning, key storage, unique identity/boot entropy, authenticated ingress, unauthorized/broadcast rejection, trusted manual recovery provenance.
 - [ ] **COM-O05 — Receipt ACK & Replay.** Challenge/token/session, retry/duplicate/eviction/reconnect/reset/wrap, bounded registry, admission atomicity, rate limit, lost receipt ACK, no execution ACK, stale recovery rejected.
 - [ ] **COM-O06 — Catalogue & Subscriptions.** Canonical CRC/version/cache, chunks/loss/mismatch, bounds, независимые группы и fresh state/Safety; ONLINE во время синхронизации каталогов, без использования непроверенных зависимых определений.

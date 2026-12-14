@@ -46,7 +46,7 @@ HC_Communication is the seventh application task; total stack budget 28672 B. Op
 
 ## 3. Identity and common protocol
 
-[ENP wire contract](../registers/ENP_Wire_Contract.md): approved M08.A.1; remaining data schemas and security qualification pending.
+[ENP wire contract](../registers/ENP_Wire_Contract.md): M08.A.1–A.3 approved; exact annex governs; implementation and security qualification tracked separately.
 
 Persistent uint64 Device ID, new uint64 Boot Session ID each boot from reliable randomness; Device Name/Type, hardware revision, firmware/protocol version, MAC and capabilities in Device Info. MAC is transport address, not identity/authorization. Persistent identity and pairing credentials in NVS; user settings RAM-only. Explicit Little Endian serialization, no raw C structs; validate length/type/flags/version/address/session/permissions before action. Incompatible Major blocks control exchange; Minor only backwards-compatible extensions.
 
@@ -133,7 +133,9 @@ Same application packet over ESP-NOW and USB/UART; wired COBS framing + CRC32 (C
 
 Communication group: transport readiness, channel, authorized/online peers, RSSI dBm with age, RX/TX packets, failures, queues, invalid/unauthorized, duplicate/replay, retransmissions, application RTT min/avg/max/count, catalogue sync, measured heap cost, service time/progress. Counters/quality independent of logs, no credential logs. Monitor observes optional progress; disabling Monitor does not impair network or Safety. TX fail count is not application packet loss, RSSI does not prove online. Basic diagnostics active, detailed off.
 
-ENP 1.0 exact schemas, approved metric IDs and golden fixtures are defined in the [wire contract](../registers/ENP_Wire_Contract.md) and its normative [annex](../registers/ENP_Finalization.md). Catalogue bounds: 16 KiB each, 256 records except Diagnostic 384; 299 initial metrics (18 operational, 281 diagnostic). Passive session retention 30 min, separate from liveness; mandatory HMAC tag 16 B; Recovery permit bound to incident revision as well as generation/epoch. Specification approval does not establish implementation or qualification.
+ENP 1.0 exact schemas, approved metric IDs and golden fixtures are defined in the [wire contract](../registers/ENP_Wire_Contract.md) and its normative [annex](../registers/ENP_Finalization.md). Catalogue bounds: 16 KiB each, 256 records except Diagnostic 384; 299 initial metrics (18 operational, 281 diagnostic). Passive session retention 30 min, separate from liveness; mandatory HMAC tag 16 B; Recovery permit bound to incident revision as well as generation/epoch. Specification approval does not establish qualification.
+
+M08.B.1 source: common [codec](../../main/communication/enp_codec.h) and [authentication](../../main/communication/enp_auth.h) implement STANDARD framing, checked little-endian integer fields, validated borrowed body views and static schemas. Mbed TLS context is caller-owned and reusable; no codec allocation. Authentication and structural validation are not session/permission/admission checks. Descriptor-dependent values, catalogue stream/CRC, wired framing, sessions and owner integration remain separate. No runtime initialization or radio/task changes. [Native harness](../../verification/test_enp.py) added; M08.B.2 qualification pending. [ESP-IDF 5.5.1 Mbed TLS source](https://github.com/espressif/mbedtls/tree/b5d87eaa6748b7a6fa70593178c08b4480e9b71e), md.h/constant_time.h/platform_util.h.
 
 ## 8. Registers and sources
 
@@ -143,7 +145,7 @@ ENP 1.0 exact schemas, approved metric IDs and golden fixtures are defined in th
 
 - [ ] **COM-O01 — ESP-NOW Transport.** Fixed channel/country, 20 MHz, power save, encrypted peers/SDK limits, RF stability, STANDARD 250 B compatibility and negotiated size bounds; EXTENDED separately qualified before enabling.
 - [ ] **COM-O02 — Communication Task.** Core/priority/stack, optional startup, bounded callbacks/queues/TX ownership, measured RAM/CPU/ADC coexistence and progress under mixed load.
-- [ ] **COM-O03 — Protocol.** Approve exact wire contract before coding: payload layouts/IDs, version/length/flags, framing, integer/sequence bounds and golden vectors; malformed/unsupported packets do not mutate state.
+- [ ] **COM-O03 — Protocol.** Exact contract approved; common codec source applied. Qualify payload layouts/IDs, version/length/flags, framing, integer/sequence bounds and golden vectors; malformed/unsupported packets do not mutate state.
 - [ ] **COM-O04 — Identity & Security.** Provisioning, key storage, unique identity/boot entropy, authenticated ingress, unauthorized/broadcast rejection, trusted manual recovery provenance.
 - [ ] **COM-O05 — Receipt ACK & Replay.** Challenge/token/session, retry/duplicate/eviction/reconnect/reset/wrap, bounded registry, admission atomicity, rate limit, lost receipt ACK, no execution ACK, stale recovery rejected.
 - [ ] **COM-O06 — Catalogue & Subscriptions.** Canonical CRC/version/cache, chunks/loss/mismatch, bounds, independent groups and fresh state/Safety; ONLINE while catalogues synchronize, no use of unvalidated catalogue-dependent definitions.
