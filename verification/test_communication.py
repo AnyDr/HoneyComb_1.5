@@ -17,6 +17,11 @@ BaseType_t xTaskCreatePinnedToCore(TaskFunction_t entry, const char *name, uint3
     void *param, UBaseType_t priority, TaskHandle_t *out, BaseType_t core);
 uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t wait);
 """
+    headers["esp_app_desc.h"] = """#pragma once
+#include <stdint.h>
+typedef struct { char version[32]; uint8_t app_elf_sha256[32]; } esp_app_desc_t;
+const esp_app_desc_t *esp_app_get_description(void);
+"""
     headers["freertos/event_groups.h"] = """#pragma once
 #include "FreeRTOS.h"
 typedef uint32_t EventBits_t;

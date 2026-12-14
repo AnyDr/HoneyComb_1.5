@@ -6,6 +6,7 @@
 
 #include <string.h>
 #include "esp_log.h"
+#include "esp_app_desc.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -27,6 +28,28 @@ static unsigned s_read, s_count;
 static hc_communication_metrics_t s_metrics;
 static hc_provisioning_t s_provisioning;
 static hc_enp_session_t s_session;
+static hc_catalogue_t s_catalogue;
+
+static bool prepare_catalogue(void)
+{
+    const esp_app_desc_t *app = esp_app_get_description();
+    if (!app) return false;
+    /* Prefix of actual ELF SHA-256 fits the 48-byte metadata field. */
+    static const char digits[] = "0123456789abcdef";
+    char build_id[33];
+    for (unsigned i = 0; i < 16; ++i) {
+        build_id[2u*i] = digits[app->app_elf_sha256[i] >> 4];
+        build_id[2u*i+1u] = digits[app->app_elf_sha256[i] & 15u];
+    }
+    build_id[32] = 0;
+    hc_catalogue_identity_t identity = {
+        .device_id = s_provisioning.device_id, .device_type = s_provisioning.device_type,
+        .name = s_provisioning.name, .hardware_revision = "",
+        .firmware_version = app->version, .mcu = "ESP32", .build_id = build_id
+    };
+    memcpy(identity.mac, s_provisioning.mac, sizeof(identity.mac));
+    return hc_catalogue_init(&s_catalogue, &identity);
+}
 
 static void inc(uint64_t *value)
 {
@@ -105,6 +128,7 @@ static void fail_transport(esp_err_t error)
     s_tx_pending = false;
     s_cleanup_needed = true;
     hc_enp_session_deinit(&s_session);
+    memset(&s_catalogue, 0, sizeof(s_catalogue));
     hc_provisioning_clear(&s_provisioning);
 }
 
@@ -178,24 +202,25 @@ bool hc_communication_service(void)
         } else {
             hc_espnow_rx_t rx;
             for (unsigned i = 0; i < HC_COMM_RX_BATCH && hc_espnow_receive(&rx); ++i) {
-                /* Only the authenticated INIT/CHALLENGE subset is active.
-                 * Every other message is discarded; Control remains local. */
+                /* HELLO lifecycle and ordinary session/replay gate only.
+                 * No ordinary service dispatch or Control admission in block B. */
                 uint8_t reply[ENP_STANDARD_MAX];
                 size_t written = 0;
+                hc_enp_ingress_t ingress;
                 const int64_t now = esp_timer_get_time();
-                const hc_enp_init_result_t handled = s_session.auth.ready && now >= 0 ?
-                    hc_enp_session_challenge(&s_session, &s_provisioning, &rx,
-                                             (uint64_t)now, reply, sizeof(reply), &written) :
-                    HC_ENP_INIT_IGNORED;
-                if (handled == HC_ENP_INIT_ERROR) {
+                const hc_enp_rx_result_t handled = s_session.auth.ready && now >= 0 ?
+                    hc_enp_session_receive(&s_session, &s_provisioning, &s_catalogue, &rx,
+                                            (uint64_t)now, reply, sizeof(reply), &written,
+                                            &ingress) : HC_ENP_RX_IGNORED;
+                if (handled == HC_ENP_RX_ERROR) {
                     fail_transport(ESP_FAIL);
                     break;
                 }
-                if (handled == HC_ENP_INIT_REPLY) {
+                if (handled == HC_ENP_RX_REPLY) {
                     const esp_err_t queued = hc_communication_enqueue(rx.source, reply, written);
-                    ESP_LOGI("HC_COMM", "HELLO INIT authenticated t=%" PRIu64
-                             " CHALLENGE enqueue=%d; no session installed",
-                             rx.received_us, (int)queued);
+                    ESP_LOGI("HC_COMM", "HELLO authenticated t=%" PRIu64
+                             " stage=%u enqueue=%d", rx.received_us,
+                             (unsigned)reply[ENP_HEADER_SIZE], (int)queued);
                 } else inc(&s_metrics.rx_unhandled);
             }
             if (!s_tx_pending && s_count) {
@@ -293,7 +318,7 @@ void hc_task_communication_entry(void *parameters)
         hc_espnow_diagnostics_t radio;
         if (!hc_espnow_get_diagnostics(&radio) ||
             memcmp(radio.mac, s_provisioning.mac, HC_ESPNOW_MAC_SIZE) ||
-            !hc_enp_session_init(&s_session)) {
+            !prepare_catalogue() || !hc_enp_session_init(&s_session)) {
             fail_transport(ESP_ERR_INVALID_STATE);
         }
     }

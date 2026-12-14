@@ -23,10 +23,17 @@ esp_err_t hc_provisioning_read_mac(uint8_t mac[HC_ESPNOW_MAC_SIZE])
 #include "hc_enp_session.h"
 bool hc_enp_session_init(hc_enp_session_t *s) { (void)s; return false; }
 void hc_enp_session_deinit(hc_enp_session_t *s) { assert(s); memset(s,0,sizeof(*s)); }
-hc_enp_init_result_t hc_enp_session_challenge(hc_enp_session_t *s,
-    const hc_provisioning_t *c, const hc_espnow_rx_t *r, uint64_t now,
-    uint8_t *p, size_t cap, size_t *n)
-{ (void)s; (void)c; (void)r; (void)now; (void)p; (void)cap; *n=0; return HC_ENP_INIT_IGNORED; }
+hc_enp_rx_result_t hc_enp_session_receive(hc_enp_session_t *s,
+    const hc_provisioning_t *c, const hc_catalogue_t *catalogue,
+    const hc_espnow_rx_t *r, uint64_t now,
+    uint8_t *p, size_t cap, size_t *n, hc_enp_ingress_t *ingress)
+{ (void)s; (void)c; (void)catalogue; (void)r; (void)now; (void)p; (void)cap;
+  (void)ingress; *n=0; return HC_ENP_RX_IGNORED; }
+#include "esp_app_desc.h"
+const esp_app_desc_t *esp_app_get_description(void)
+{ static const esp_app_desc_t app={.version="fixture"}; return &app; }
+bool hc_catalogue_init(hc_catalogue_t *c, const hc_catalogue_identity_t *i)
+{ (void)c; (void)i; return false; }
 #include "communication_config.h"
 #include "system_monitor_config.h"
 #include "freertos/event_groups.h"
