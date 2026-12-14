@@ -232,7 +232,8 @@ bool hc_communication_service(void)
                 if (handled == HC_ENP_RX_ORDINARY && ingress.view.header.type == ENP_HEARTBEAT)
                     handled = hc_enp_session_heartbeat(&s_session, &s_provisioning, &ingress,
                         (uint64_t)now, reply, sizeof(reply), &written);
-                else if (handled == HC_ENP_RX_ORDINARY && ingress.view.header.type == ENP_REQUEST)
+                else if (handled == HC_ENP_RX_ORDINARY &&
+                    (ingress.view.header.type == ENP_REQUEST || ingress.view.header.type == ENP_SUBSCRIPTION))
                     handled = hc_enp_read_request(&s_session, &s_provisioning, &s_catalogue,
                         &ingress, (uint64_t)now, reply, sizeof(reply), &written);
                 else if (handled == HC_ENP_RX_ORDINARY && ingress.view.header.type == ENP_COMMAND)

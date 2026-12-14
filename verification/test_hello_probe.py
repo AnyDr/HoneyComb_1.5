@@ -871,7 +871,7 @@ int main(void)
         safety_state.timestamp_us=clock_us; \
         assert(enp_auth_encode(&client,cfg.logical[0].key,&h,(buf),(len),rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n; \
         assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY); \
-        assert(((kind)==ENP_REQUEST?hc_enp_read_request(&lamp,&cfg,&cat,&ingress,time,reply,sizeof(reply),&written): \
+        assert((((kind)==ENP_REQUEST || (kind)==ENP_SUBSCRIPTION)?hc_enp_read_request(&lamp,&cfg,&cat,&ingress,time,reply,sizeof(reply),&written): \
             hc_enp_command_request(&ledger,&lamp,&cfg,&ingress,time,reply,sizeof(reply),&written))==HC_ENP_RX_REPLY); \
         assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK); \
     } while(0)
@@ -933,6 +933,53 @@ int main(void)
     assert(view.body[22]==ENP_RECEIPT_RATE_LIMITED && !peer->permit.deadline_us && submits==25);
     QUERY(106,76); assert(view.body[21]==ENP_RESPONSE_STALE);
     QUERY(107,77); assert(view.body[21]==ENP_RESPONSE_OK);
+    /* Actual authenticated subscription mutations, independently of command IDs. */
+    cfg.logical[0].permissions|=HC_PERMISSION_READ;
+    uint8_t subscription[31]={0};
+    memcpy(subscription,peer->responder,16);
+    subscription[20]=ENP_SUBSCRIPTION_REPLACE;
+    assert(enp_write_uint(subscription,31,16,4,200));
+    assert(enp_write_uint(subscription,31,21,2,HC_SUB_TELEMETRY|HC_SUB_STATE));
+    assert(enp_write_uint(subscription,31,23,4,5000));
+    assert(enp_write_uint(subscription,31,27,4,30000));
+    EXCHANGE(ENP_SUBSCRIPTION,subscription,31);
+    assert(view.body[20]==ENP_SUBSCRIPTION_RESULT && view.body[21]==ENP_RESPONSE_OK);
+    const uint64_t lease_deadline=peer->subscription.deadline_us;
+    time+=1000000;
+    EXCHANGE(ENP_SUBSCRIPTION,subscription,31);
+    assert(view.body[21]==ENP_RESPONSE_OK && peer->subscription.deadline_us==lease_deadline &&
+        value(view.body,view.body_length,30,4)<30000);
+    subscription[20]=ENP_SUBSCRIPTION_RENEW;
+    EXCHANGE(ENP_SUBSCRIPTION,subscription,31);
+    assert(view.body[21]==ENP_RESPONSE_INVALID_ARGUMENT);
+    assert(enp_write_uint(subscription,31,16,4,201));
+    EXCHANGE(ENP_SUBSCRIPTION,subscription,31);
+    assert(view.body[21]==ENP_RESPONSE_OK && peer->subscription.deadline_us>lease_deadline);
+    assert(enp_write_uint(subscription,31,16,4,199));
+    EXCHANGE(ENP_SUBSCRIPTION,subscription,31);
+    assert(view.body[21]==ENP_RESPONSE_STALE);
+    uint8_t get_sub[23]={0};
+    memcpy(get_sub,peer->responder,16);
+    get_sub[20]=ENP_GET_SUBSCRIPTIONS;
+    assert(enp_write_uint(get_sub,23,16,4,202));
+    EXCHANGE(ENP_REQUEST,get_sub,23);
+    assert(view.body[21]==ENP_RESPONSE_OK &&
+        value(view.body,view.body_length,24,2)==(HC_SUB_TELEMETRY|HC_SUB_STATE));
+    /* Keep the permit and command watermark tests independent of lease time. */
+    assert(enp_write_uint(subscription,31,16,4,203));
+    subscription[20]=ENP_SUBSCRIPTION_CLEAR;
+    memset(subscription+21,0,10);
+    EXCHANGE(ENP_SUBSCRIPTION,subscription,31);
+    assert(view.body[21]==ENP_RESPONSE_OK && !peer->subscription.mask);
+    EXCHANGE(ENP_SUBSCRIPTION,subscription,31);
+    assert(view.body[21]==ENP_RESPONSE_OK && !peer->subscription.deadline_us);
+    assert(enp_write_uint(subscription,31,16,4,204));
+    subscription[20]=ENP_SUBSCRIPTION_REPLACE;
+    assert(enp_write_uint(subscription,31,21,2,HC_SUB_SAFETY));
+    assert(enp_write_uint(subscription,31,23,4,5000));
+    assert(enp_write_uint(subscription,31,27,4,30000));
+    EXCHANGE(ENP_SUBSCRIPTION,subscription,31);
+    assert(view.body[21]==ENP_RESPONSE_OK && peer->subscription.mask==HC_SUB_SAFETY);
     /* Existing HELLO install resets the entire per-session permit record.
      * Duplicate CONFIRM must not reset it; verified in the earlier fixture. */
     h.type=ENP_HELLO; h.sequence=0;
@@ -945,7 +992,8 @@ int main(void)
     rx.received_us=++time;
     assert(enp_auth_encode(&client,cfg.logical[0].key,&h,body,sizeof(body),rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
     assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_REPLY);
-    assert(!peer->permit.deadline_us && !peer->permit.query_id && peer->command_watermark==76);
+    assert(!peer->permit.deadline_us && !peer->permit.query_id && peer->command_watermark==76 &&
+        !peer->subscription.mask && !peer->subscription.query_id && !peer->subscription.deadline_us);
     #undef QUERY
     #undef EXCHANGE
     enp_auth_deinit(&client); hc_enp_session_deinit(&lamp);

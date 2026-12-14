@@ -127,6 +127,59 @@ stale:
     return p->status;
 }
 
+/* Lease time is local monotonic time. Round remaining milliseconds down:
+ * the reported lifetime never extends the authoritative deadline. */
+static uint32_t subscription_remaining(const hc_enp_subscription_t *s,uint64_t now)
+{
+    return s->mask && s->deadline_us>now ?
+        (uint32_t)((s->deadline_us-now)/1000u):0;
+}
+static void subscription_result(const hc_enp_subscription_t *s,uint64_t now,uint8_t *out)
+{
+    const uint32_t remaining=subscription_remaining(s,now);
+    (void)enp_write_uint(out,10,0,2,remaining?s->mask:0);
+    (void)enp_write_uint(out,10,2,4,remaining?HC_SUB_PERIOD_MS:0);
+    (void)enp_write_uint(out,10,6,4,remaining);
+}
+static enp_response_status_t subscription_mutate(hc_enp_subscription_t *s,
+    uint32_t query,const uint8_t *args,size_t length,uint64_t now)
+{
+    uint64_t mask,period,lease;
+    if (length!=11 || !query ||
+        !enp_read_uint(args,length,1,2,&mask) ||
+        !enp_read_uint(args,length,3,4,&period) ||
+        !enp_read_uint(args,length,7,4,&lease) ||
+        (mask&~(uint64_t)HC_SUB_MASK) ||
+        (args[0]==ENP_SUBSCRIPTION_CLEAR ? (mask||period||lease) :
+        ((args[0]!=ENP_SUBSCRIPTION_REPLACE && args[0]!=ENP_SUBSCRIPTION_RENEW) ||
+         !mask || period!=HC_SUB_PERIOD_MS || !lease || lease>HC_SUB_MAX_LEASE_MS)))
+        return ENP_RESPONSE_INVALID_ARGUMENT;
+    if (query<s->query_id) return ENP_RESPONSE_STALE;
+    if (query==s->query_id) {
+        if (s->operation!=args[0] || s->request_mask!=mask ||
+            s->request_period_ms!=period || s->request_lease_ms!=lease)
+            return ENP_RESPONSE_INVALID_ARGUMENT;
+        return s->status;
+    }
+    s->query_id=query;
+    s->operation=args[0];
+    s->request_mask=(uint16_t)mask;
+    s->request_period_ms=(uint32_t)period;
+    s->request_lease_ms=(uint32_t)lease;
+    if (args[0]==ENP_SUBSCRIPTION_CLEAR) {
+        s->mask=0; s->deadline_us=0;
+    } else {
+        if (args[0]==ENP_SUBSCRIPTION_RENEW &&
+            (!subscription_remaining(s,now) || s->mask!=mask))
+            return s->status=ENP_RESPONSE_STALE;
+        if (now>UINT64_MAX-lease*1000u)
+            return s->status=ENP_RESPONSE_NOT_READY;
+        s->mask=(uint16_t)mask;
+        s->deadline_us=now+lease*1000u;
+    }
+    return s->status=ENP_RESPONSE_OK;
+}
+
 hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
     const hc_provisioning_t *config, const hc_catalogue_t *catalogue,
     const hc_enp_ingress_t *ingress, uint64_t now_us,
@@ -140,11 +193,14 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
         return HC_ENP_RX_ERROR;
 
     const enp_packet_view_t *view = &ingress->view;
-    if (view->header.type != ENP_REQUEST || !view->body ||
-        view->body_length < REQUEST_FIXED) return HC_ENP_RX_IGNORED;
-    const uint8_t kind = view->body[20];
+    const bool mutation=view->header.type==ENP_SUBSCRIPTION;
+    if ((!mutation && view->header.type!=ENP_REQUEST) || !view->body ||
+        (mutation?view->body_length!=31:view->body_length<REQUEST_FIXED))
+        return HC_ENP_RX_IGNORED;
+    const uint8_t kind=mutation?ENP_SUBSCRIPTION_RESULT:view->body[20];
     if (kind != ENP_GET_SUMMARY && kind != ENP_GET_CHUNK && kind != ENP_GET_STATE &&
-        kind != ENP_GET_SAFETY && kind != ENP_GET_INCIDENT && kind != ENP_GET_TELEMETRY && kind != ENP_GET_DIAGNOSTICS && kind != ENP_GET_PERMIT)
+        kind != ENP_GET_SAFETY && kind != ENP_GET_INCIDENT && kind != ENP_GET_TELEMETRY && kind != ENP_GET_DIAGNOSTICS && kind != ENP_GET_PERMIT &&
+        kind != ENP_GET_SUBSCRIPTIONS && !mutation)
         return HC_ENP_RX_IGNORED;
     const unsigned index = ingress->peer_index;
     hc_enp_peer_session_t *peer = &session->peers[index];
@@ -158,10 +214,11 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
         return HC_ENP_RX_IGNORED;
 
     uint64_t query, args_length;
-    if (!enp_read_uint(view->body, view->body_length, 16, 4, &query) || !query ||
-        !enp_read_uint(view->body, view->body_length, 21, 2, &args_length) ||
-        args_length != view->body_length - REQUEST_FIXED)
+    if (!enp_read_uint(view->body,view->body_length,16,4,&query) || !query)
         return HC_ENP_RX_IGNORED;
+    if (mutation) args_length=11;
+    else if (!enp_read_uint(view->body,view->body_length,21,2,&args_length) ||
+        args_length!=view->body_length-REQUEST_FIXED) return HC_ENP_RX_IGNORED;
 
     uint8_t body[ENP_BODY_MAX] = {0};
     size_t data_length = 0;
@@ -185,7 +242,19 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
         status = ENP_RESPONSE_UNAUTHORIZED;
     } else if (!catalogue || !catalogue->ready)
         status = ENP_RESPONSE_NOT_READY;
-    else if (kind == ENP_GET_SUMMARY) {
+    else if (mutation || kind==ENP_GET_SUBSCRIPTIONS) {
+        if (peer->rx_ceiling<ENP_HEADER_SIZE+ENP_TAG_SIZE+RESPONSE_FIXED+10)
+            status=ENP_RESPONSE_INVALID_ARGUMENT;
+        else {
+            status=mutation?subscription_mutate(&peer->subscription,(uint32_t)query,
+                view->body+20,(size_t)args_length,now_us):
+                args_length?ENP_RESPONSE_INVALID_ARGUMENT:ENP_RESPONSE_OK;
+            if (status==ENP_RESPONSE_OK) {
+                subscription_result(&peer->subscription,now_us,body+RESPONSE_FIXED);
+                data_length=10;
+            }
+        }
+    } else if (kind == ENP_GET_SUMMARY) {
         if (args_length) status = ENP_RESPONSE_INVALID_ARGUMENT;
         else status = hc_catalogue_summary(catalogue, true, body + RESPONSE_FIXED,
                          sizeof(body) - RESPONSE_FIXED, &data_length) ?

@@ -36,6 +36,23 @@ typedef struct {
     uint8_t token[ENP_TOKEN_SIZE];
 } hc_enp_permit_t;
 
+/* One bounded lease and latest mutation receipt per installed session.
+ * Retain mutation ID/arguments/result after CLEAR or expiry; a new HELLO
+ * resets the whole record, not the command watermark. */
+#define HC_SUB_PERIOD_MS 5000u
+#define HC_SUB_MAX_LEASE_MS 30000u
+#define HC_SUB_MASK 0x3fffu
+#define HC_SUB_STATE (1u<<11)
+#define HC_SUB_SAFETY (1u<<12)
+#define HC_SUB_TELEMETRY (1u<<13)
+typedef struct {
+    uint64_t deadline_us;
+    uint32_t query_id, request_period_ms, request_lease_ms;
+    uint16_t mask, request_mask;
+    uint8_t operation;
+    enp_response_status_t status;
+} hc_enp_subscription_t;
+
 /* Responder-side installed session. Retain source_boot and command watermark
  * even after token expiry, until a fresh handshake proves a new peer boot.
  * The command receipt service advances the watermark, not HELLO retries. */
@@ -46,6 +63,7 @@ typedef struct {
     uint16_t tx_ceiling, rx_ceiling;
     uint32_t rx_sequence, tx_sequence, command_watermark, probe_query;
     hc_enp_permit_t permit;
+    hc_enp_subscription_t subscription;
     uint64_t rtt_count, rtt_sum_us, rtt_min_us, rtt_max_us, rtt_last_us;
 } hc_enp_peer_session_t;
 
