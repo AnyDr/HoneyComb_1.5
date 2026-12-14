@@ -233,6 +233,12 @@ static bool read_query(uint8_t kind, const uint8_t *args, size_t length, answer_
             if (answer->body[21] == ENP_RESPONSE_OK) return true;
             ESP_LOGW(TAG, "READ kind=%u query=%" PRIu32 " status=%u",
                      (unsigned)kind, query, (unsigned)answer->body[21]);
+            /* A contended owner copy is not a permanent failure. Retry
+             * the same read query, with a fresh authenticated sequence. */
+            if (answer->body[21] == ENP_RESPONSE_BUSY && i+1u < HC_HELLO_MAX_REPLIES) {
+                if (!idle_until(now()+UINT64_C(20000))) return false;
+                continue;
+            }
             return false;
         }
     }
@@ -354,6 +360,292 @@ static bool active_heartbeat(void)
     return passed==3;
 }
 
+/* Independent acceptance list from ENP_Metric_Register.csv, checked by
+ * check_test_peer.py. No dynamic catalogue-sized cache, no product UI. */
+typedef struct { uint16_t id; uint8_t type; } expected_metric_t;
+static const expected_metric_t telemetry_expected[] = {
+    {0x0701, ENP_VALUE_I64}, {0x0702, ENP_VALUE_I64}, {0x0703, ENP_VALUE_I16}, {0x0704, ENP_VALUE_U64},
+    {0x0705, ENP_VALUE_U64}, {0x0706, ENP_VALUE_U64}, {0x0707, ENP_VALUE_U64}, {0x0708, ENP_VALUE_U64},
+    {0x0709, ENP_VALUE_U64}, {0x070a, ENP_VALUE_U64}, {0x070b, ENP_VALUE_U64}, {0x070c, ENP_VALUE_U64},
+    {0x070d, ENP_VALUE_U64}, {0x070e, ENP_VALUE_U64}, {0x070f, ENP_VALUE_U64}, {0x0710, ENP_VALUE_U64},
+    {0x0711, ENP_VALUE_U64}, {0x0712, ENP_VALUE_U64},
+};
+
+static const expected_metric_t diagnostic_expected[] = {
+    {0x0101, ENP_VALUE_U16}, {0x0102, ENP_VALUE_U16}, {0x0103, ENP_VALUE_U32}, {0x0104, ENP_VALUE_U32},
+    {0x0105, ENP_VALUE_U32}, {0x0106, ENP_VALUE_U32}, {0x0107, ENP_VALUE_U32}, {0x0108, ENP_VALUE_U32},
+    {0x0109, ENP_VALUE_U32}, {0x010a, ENP_VALUE_U32}, {0x010b, ENP_VALUE_U64}, {0x010c, ENP_VALUE_I32},
+    {0x010d, ENP_VALUE_U64}, {0x010e, ENP_VALUE_U64}, {0x010f, ENP_VALUE_U64}, {0x0120, ENP_VALUE_U8},
+    {0x0121, ENP_VALUE_U32}, {0x0122, ENP_VALUE_U32}, {0x0123, ENP_VALUE_U32}, {0x0124, ENP_VALUE_BOOL},
+    {0x0125, ENP_VALUE_U8}, {0x0126, ENP_VALUE_U32}, {0x0127, ENP_VALUE_U32}, {0x0128, ENP_VALUE_U8},
+    {0x0129, ENP_VALUE_U32}, {0x012a, ENP_VALUE_U32}, {0x012b, ENP_VALUE_U32}, {0x012c, ENP_VALUE_BOOL},
+    {0x012d, ENP_VALUE_U8}, {0x012e, ENP_VALUE_U32}, {0x012f, ENP_VALUE_U32}, {0x0130, ENP_VALUE_U8},
+    {0x0131, ENP_VALUE_U32}, {0x0132, ENP_VALUE_U32}, {0x0133, ENP_VALUE_U32}, {0x0134, ENP_VALUE_BOOL},
+    {0x0135, ENP_VALUE_U8}, {0x0136, ENP_VALUE_U32}, {0x0137, ENP_VALUE_U32}, {0x0138, ENP_VALUE_U8},
+    {0x0139, ENP_VALUE_U32}, {0x013a, ENP_VALUE_U32}, {0x013b, ENP_VALUE_U32}, {0x013c, ENP_VALUE_BOOL},
+    {0x013d, ENP_VALUE_U8}, {0x013e, ENP_VALUE_U32}, {0x013f, ENP_VALUE_U32}, {0x0140, ENP_VALUE_U8},
+    {0x0141, ENP_VALUE_U32}, {0x0142, ENP_VALUE_U32}, {0x0143, ENP_VALUE_U32}, {0x0144, ENP_VALUE_BOOL},
+    {0x0145, ENP_VALUE_U8}, {0x0146, ENP_VALUE_U32}, {0x0147, ENP_VALUE_U32}, {0x0148, ENP_VALUE_U8},
+    {0x0149, ENP_VALUE_U32}, {0x014a, ENP_VALUE_U32}, {0x014b, ENP_VALUE_U32}, {0x014c, ENP_VALUE_BOOL},
+    {0x014d, ENP_VALUE_U8}, {0x014e, ENP_VALUE_U32}, {0x014f, ENP_VALUE_U32}, {0x0150, ENP_VALUE_U8},
+    {0x0151, ENP_VALUE_U32}, {0x0152, ENP_VALUE_U32}, {0x0153, ENP_VALUE_U32}, {0x0154, ENP_VALUE_BOOL},
+    {0x0155, ENP_VALUE_U8}, {0x0156, ENP_VALUE_U32}, {0x0157, ENP_VALUE_U32}, {0x0201, ENP_VALUE_U8},
+    {0x0202, ENP_VALUE_U32}, {0x0204, ENP_VALUE_U64}, {0x0205, ENP_VALUE_U64}, {0x0206, ENP_VALUE_U64},
+    {0x0207, ENP_VALUE_BOOL}, {0x0301, ENP_VALUE_U32}, {0x0302, ENP_VALUE_U32}, {0x0303, ENP_VALUE_U32},
+    {0x0304, ENP_VALUE_U32}, {0x0305, ENP_VALUE_U32}, {0x0306, ENP_VALUE_U8}, {0x0307, ENP_VALUE_U16},
+    {0x0308, ENP_VALUE_U8}, {0x0309, ENP_VALUE_U32}, {0x0321, ENP_VALUE_U32}, {0x0322, ENP_VALUE_U32},
+    {0x0324, ENP_VALUE_U32}, {0x0325, ENP_VALUE_U32}, {0x0326, ENP_VALUE_U32}, {0x0327, ENP_VALUE_U32},
+    {0x0328, ENP_VALUE_U32}, {0x0329, ENP_VALUE_U32}, {0x032a, ENP_VALUE_U32}, {0x032b, ENP_VALUE_U32},
+    {0x032c, ENP_VALUE_U32}, {0x032d, ENP_VALUE_U32}, {0x0342, ENP_VALUE_U32}, {0x0344, ENP_VALUE_U32},
+    {0x0345, ENP_VALUE_U32}, {0x0347, ENP_VALUE_U32}, {0x0348, ENP_VALUE_U32}, {0x0349, ENP_VALUE_U32},
+    {0x034a, ENP_VALUE_U32}, {0x034b, ENP_VALUE_U32}, {0x034d, ENP_VALUE_U32}, {0x0401, ENP_VALUE_U8},
+    {0x0402, ENP_VALUE_U8}, {0x0403, ENP_VALUE_U8}, {0x0404, ENP_VALUE_U8}, {0x0405, ENP_VALUE_U32},
+    {0x0406, ENP_VALUE_U32}, {0x0407, ENP_VALUE_U64}, {0x0408, ENP_VALUE_BOOL}, {0x0501, ENP_VALUE_U16},
+    {0x0502, ENP_VALUE_I32}, {0x0503, ENP_VALUE_U8}, {0x0504, ENP_VALUE_U64}, {0x0505, ENP_VALUE_U16},
+    {0x0506, ENP_VALUE_I32}, {0x0507, ENP_VALUE_U8}, {0x0508, ENP_VALUE_U64}, {0x0509, ENP_VALUE_U64},
+    {0x050a, ENP_VALUE_U64}, {0x050b, ENP_VALUE_U64}, {0x050c, ENP_VALUE_U64}, {0x0601, ENP_VALUE_U32},
+    {0x0602, ENP_VALUE_U32}, {0x0603, ENP_VALUE_U64}, {0x0604, ENP_VALUE_U64}, {0x0605, ENP_VALUE_U64},
+    {0x0606, ENP_VALUE_U64}, {0x0607, ENP_VALUE_U64}, {0x0608, ENP_VALUE_U64}, {0x0609, ENP_VALUE_U64},
+    {0x060a, ENP_VALUE_U64}, {0x060b, ENP_VALUE_U64}, {0x060c, ENP_VALUE_U64}, {0x060d, ENP_VALUE_U64},
+    {0x060e, ENP_VALUE_U64}, {0x060f, ENP_VALUE_U8}, {0x0610, ENP_VALUE_U64}, {0x0611, ENP_VALUE_U64},
+    {0x0612, ENP_VALUE_U64}, {0x0613, ENP_VALUE_U64}, {0x0614, ENP_VALUE_U64}, {0x0615, ENP_VALUE_U64},
+    {0x0616, ENP_VALUE_U8}, {0x0617, ENP_VALUE_U8}, {0x0618, ENP_VALUE_U8}, {0x0619, ENP_VALUE_U32},
+    {0x061a, ENP_VALUE_U32}, {0x061b, ENP_VALUE_U32}, {0x061c, ENP_VALUE_U32}, {0x061d, ENP_VALUE_U32},
+    {0x061e, ENP_VALUE_U64}, {0x061f, ENP_VALUE_U64}, {0x0620, ENP_VALUE_U64}, {0x0621, ENP_VALUE_U64},
+    {0x0622, ENP_VALUE_U64}, {0x0720, ENP_VALUE_I32}, {0x0721, ENP_VALUE_I32}, {0x0722, ENP_VALUE_I32},
+    {0x0723, ENP_VALUE_U16}, {0x0724, ENP_VALUE_U16}, {0x0725, ENP_VALUE_I32}, {0x0726, ENP_VALUE_I32},
+    {0x0727, ENP_VALUE_U8}, {0x0728, ENP_VALUE_U8}, {0x0729, ENP_VALUE_U8}, {0x072a, ENP_VALUE_U8},
+    {0x072b, ENP_VALUE_U8}, {0x072c, ENP_VALUE_U32}, {0x072d, ENP_VALUE_BOOL}, {0x072e, ENP_VALUE_BOOL},
+    {0x0731, ENP_VALUE_I64}, {0x0732, ENP_VALUE_I16}, {0x0801, ENP_VALUE_BOOL}, {0x0802, ENP_VALUE_U32},
+    {0x0803, ENP_VALUE_U8}, {0x0804, ENP_VALUE_U32}, {0x0805, ENP_VALUE_U32}, {0x0806, ENP_VALUE_BOOL},
+    {0x0807, ENP_VALUE_U8}, {0x0808, ENP_VALUE_U8}, {0x0809, ENP_VALUE_U8}, {0x080a, ENP_VALUE_U32},
+    {0x080b, ENP_VALUE_U32}, {0x080c, ENP_VALUE_U32}, {0x080d, ENP_VALUE_U32}, {0x080e, ENP_VALUE_U32},
+    {0x080f, ENP_VALUE_U32}, {0x0810, ENP_VALUE_U64}, {0x0811, ENP_VALUE_U32}, {0x0901, ENP_VALUE_BOOL},
+    {0x0902, ENP_VALUE_BOOL}, {0x0903, ENP_VALUE_BOOL}, {0x0904, ENP_VALUE_U8}, {0x0905, ENP_VALUE_U32},
+    {0x0906, ENP_VALUE_U32}, {0x0907, ENP_VALUE_U32}, {0x0908, ENP_VALUE_U32}, {0x0909, ENP_VALUE_U32},
+    {0x090a, ENP_VALUE_U32}, {0x090b, ENP_VALUE_U32}, {0x090c, ENP_VALUE_U32}, {0x090d, ENP_VALUE_U32},
+    {0x090e, ENP_VALUE_U32}, {0x090f, ENP_VALUE_BOOL}, {0x0910, ENP_VALUE_I32}, {0x0911, ENP_VALUE_I32},
+    {0x0912, ENP_VALUE_I32}, {0x0a01, ENP_VALUE_BOOL}, {0x0a02, ENP_VALUE_U8}, {0x0a03, ENP_VALUE_U8},
+    {0x0a04, ENP_VALUE_U8}, {0x0a05, ENP_VALUE_U64}, {0x0a06, ENP_VALUE_U64}, {0x0a07, ENP_VALUE_U64},
+    {0x0a08, ENP_VALUE_U64}, {0x0a09, ENP_VALUE_U64}, {0x0a0a, ENP_VALUE_U64}, {0x0a0b, ENP_VALUE_U64},
+    {0x0a0c, ENP_VALUE_U64}, {0x0a0d, ENP_VALUE_U64}, {0x0a0e, ENP_VALUE_U64}, {0x0a0f, ENP_VALUE_U64},
+    {0x0a10, ENP_VALUE_U8}, {0x0a11, ENP_VALUE_U8}, {0x0a12, ENP_VALUE_U8}, {0x0a13, ENP_VALUE_I32},
+    {0x0a14, ENP_VALUE_U64}, {0x0a40, ENP_VALUE_U64}, {0x0a41, ENP_VALUE_I8}, {0x0a42, ENP_VALUE_U8},
+    {0x0a43, ENP_VALUE_U64}, {0x0a44, ENP_VALUE_U64}, {0x0a45, ENP_VALUE_U64}, {0x0a46, ENP_VALUE_U64},
+    {0x0a47, ENP_VALUE_U64}, {0x0a48, ENP_VALUE_I8}, {0x0a49, ENP_VALUE_U8}, {0x0a4a, ENP_VALUE_U64},
+    {0x0a4b, ENP_VALUE_U64}, {0x0a4c, ENP_VALUE_U64}, {0x0a4d, ENP_VALUE_U64}, {0x0a4e, ENP_VALUE_U64},
+    {0x0a4f, ENP_VALUE_I8}, {0x0a50, ENP_VALUE_U8}, {0x0a51, ENP_VALUE_U64}, {0x0a52, ENP_VALUE_U64},
+    {0x0a53, ENP_VALUE_U64}, {0x0a54, ENP_VALUE_U64}, {0x0a55, ENP_VALUE_U64}, {0x0a56, ENP_VALUE_I8},
+    {0x0a57, ENP_VALUE_U8}, {0x0a58, ENP_VALUE_U64}, {0x0a59, ENP_VALUE_U64}, {0x0a5a, ENP_VALUE_U64},
+    {0x0a5b, ENP_VALUE_U64}, {0x0a5c, ENP_VALUE_U64}, {0x0a5d, ENP_VALUE_I8}, {0x0a5e, ENP_VALUE_U8},
+    {0x0a5f, ENP_VALUE_U64}, {0x0a60, ENP_VALUE_U64}, {0x0a61, ENP_VALUE_U64}, {0x0a62, ENP_VALUE_U64},
+    {0x0a63, ENP_VALUE_U64}, {0x0a64, ENP_VALUE_I8}, {0x0a65, ENP_VALUE_U8}, {0x0a66, ENP_VALUE_U64},
+    {0x0a67, ENP_VALUE_U64}, {0x0a68, ENP_VALUE_U64}, {0x0a69, ENP_VALUE_U64}, {0x0b01, ENP_VALUE_U32},
+    {0x0b02, ENP_VALUE_U32}, {0x0b03, ENP_VALUE_U32}, {0x0b04, ENP_VALUE_U32}, {0x0b05, ENP_VALUE_U32},
+    {0x0b06, ENP_VALUE_U64},
+};
+
+static bool verify_state_and_safety(void)
+{
+    answer_t answer;
+    bool got_state=false;
+    for (unsigned attempt=0;attempt<3;++attempt) {
+        if (!read_query(ENP_GET_STATE,NULL,0,&answer) ||
+            answer.length!=24+ENP_STATE_SIZE) return false;
+        const uint8_t *s=answer.body+24;
+        uint64_t valid, revision, faults, generation, brightness, effect;
+        if (!enp_read_uint(s,ENP_STATE_SIZE,20,2,&valid) ||
+            !enp_read_uint(s,ENP_STATE_SIZE,8,4,&revision) ||
+            !enp_read_uint(s,ENP_STATE_SIZE,31,4,&faults) ||
+            !enp_read_uint(s,ENP_STATE_SIZE,35,4,&generation) ||
+            !enp_read_uint(s,ENP_STATE_SIZE,47,2,&effect) ||
+            !enp_read_uint(s,ENP_STATE_SIZE,55,1,&brightness)) return false;
+        /* Authority is mandatory; isolated fresh boot must never be ACTIVE
+         * or permit TX. Missing optional owner copies can be transient. */
+        if (!(valid&16u) || s[26] || generation ||
+            ((valid&1u) && (s[22]!=2 || s[23]!=0 || s[24]!=1 || s[25]!=2 || faults)) ||
+            (valid&8u)) {
+            ESP_LOGE(TAG,"GET_STATE unexpected authority/power/confirmed record");
+            return false;
+        }
+        if ((valid&23u)==23u && revision && effect) {
+            ESP_LOGI(TAG,"GET_STATE PASS validity=%04" PRIX64 " state=%u Gate=%u OE=%u TX=%u revision=%" PRIu64 " effect=%" PRIu64 " brightness=%" PRIu64,
+                valid,(unsigned)s[22],(unsigned)s[24],(unsigned)s[25],(unsigned)s[26],
+                revision,effect,brightness);
+            hc_enp_session_note_exchange(peer(),answer.received_us);
+            got_state=true; break;
+        }
+        if (!idle_until(now()+UINT64_C(20000))) return false;
+    }
+    if (!got_state) { ESP_LOGE(TAG,"GET_STATE missing required owner data"); return false; }
+
+    bool got_safety=false;
+    for (unsigned attempt=0;attempt<3;++attempt) {
+        if (!read_query(ENP_GET_SAFETY,NULL,0,&answer) ||
+            answer.length!=24+ENP_SAFETY_SIZE) return false;
+        const uint8_t *s=answer.body+24;
+        uint64_t valid, generation, incident, causes, blockers;
+        if (!enp_read_uint(s,ENP_SAFETY_SIZE,32,2,&valid) ||
+            !enp_read_uint(s,ENP_SAFETY_SIZE,20,4,&generation) ||
+            !enp_read_uint(s,ENP_SAFETY_SIZE,24,8,&incident) ||
+            !enp_read_uint(s,ENP_SAFETY_SIZE,36,4,&causes) ||
+            !enp_read_uint(s,ENP_SAFETY_SIZE,40,4,&blockers)) return false;
+        if (!(valid&1u) || s[34] || s[35] || s[44] || s[48] ||
+            generation || incident || causes || (valid&4u)) {
+            ESP_LOGE(TAG,"GET_SAFETY unexpected latch/authority/recovery");
+            return false;
+        }
+        if (valid&2u) {
+            ESP_LOGI(TAG,"GET_SAFETY PASS validity=%04" PRIX64 " latch=%u blockers=%08" PRIX64 " current=%u temperature=%u",
+                valid,(unsigned)s[34],blockers,(unsigned)s[46],(unsigned)s[47]);
+            hc_enp_session_note_exchange(peer(),answer.received_us);
+            got_safety=true; break;
+        }
+        if (!idle_until(now()+UINT64_C(20000))) return false;
+    }
+    if (!got_safety) { ESP_LOGE(TAG,"GET_SAFETY missing coherent Safety owner data"); return false; }
+    if (!read_query(ENP_GET_INCIDENT,NULL,0,&answer) ||
+        answer.length!=24+ENP_INCIDENT_SIZE) return false;
+    for (size_t i=24;i<answer.length;++i)
+        if (answer.body[i]) { ESP_LOGE(TAG,"Unexpected incident after fresh isolated boot"); return false; }
+    hc_enp_session_note_exchange(peer(),answer.received_us);
+    ESP_LOGI(TAG,"GET_INCIDENT PASS: canonical absent record (no fault injection)");
+    return true;
+}
+
+/* Require only known invariants of the present two-device isolated test.
+ * Other sensor/energy/diagnostic values may be valid, invalid or N/A.
+ * Missing values are not interpreted as zero. */
+static bool metric_invariant(uint16_t id,uint8_t width,uint64_t raw)
+{
+    if (id==0x0708 || id==0x0709 || id==0x070c || id==0x070d || id==0x0710 ||
+        id==0x0601 || id==0x0602 || (id>=0x0a0e && id<=0x0a10) ||
+        (id>=0x0a44 && id<=0x0a69)) return width==0;
+    if (id>=0x0120 && id<=0x0157) {
+        const unsigned f=(id-0x0120u)%8u;
+        if (f==4) return width==1 && raw==1;  /* task operational */
+        if (f==7) return width==4 && raw==0;  /* late intervals */
+    }
+    switch(id) {
+    case 0x0403: return width==1 && raw==1; /* commanded Gate LOW */
+    case 0x0404: return width==1 && raw==2; /* commanded OE HIGH */
+    case 0x0408: case 0x0801: return width==1 && !raw;
+    case 0x0802: case 0x0804: return width==4 && !raw;
+    case 0x0609: case 0x0613: case 0x0614: case 0x0615:
+        return width==8 && !raw;
+    case 0x0616: return width==1 && raw==2;
+    case 0x0a01: case 0x0a03: return width==1 && raw==1;
+    case 0x0a02: return width==1 && raw==6;
+    case 0x0a40: return width==8 && raw==config.device_id;
+    case 0x0a43: return width==8 && !raw; /* responder does not initiate probes */
+    default: return true;
+    }
+}
+
+static void log_selected(uint16_t id,uint8_t type,uint16_t quality,
+                         uint8_t width,uint64_t raw,const uint8_t *data)
+{
+    /* A small representative set for cross-check with lamp Monitor, not a
+     * second UI or 299-line dump. Native units and quality are retained. */
+    const bool selected=(id>=0x0701 && id<=0x0703) ||
+        (id>=0x0101 && id<=0x0108) || id==0x0153 || id==0x0156 ||
+        id==0x0720 || id==0x0722 || id==0x0727 ||
+        id==0x0a05 || id==0x0a06 || id==0x0a07 || id==0x0a0a ||
+        id==0x0a0b || id==0x0a0c || id==0x0a0d || id==0x0a13 ||
+        id==0x0a14 || id==0x0a41 || id==0x0a43 || id==0x0a44;
+    if (!selected) return;
+    if (!width) {
+        ESP_LOGI(TAG,"Metric %04x N/A quality=%04x",(unsigned)id,(unsigned)quality);
+        return;
+    }
+    if (type==ENP_VALUE_I8 || type==ENP_VALUE_I16 ||
+        type==ENP_VALUE_I32 || type==ENP_VALUE_I64) {
+        int64_t signed_value;
+        if (enp_read_int(data,width,0,width,&signed_value))
+            ESP_LOGI(TAG,"Metric %04x value=%" PRId64 " quality=%04x",
+                (unsigned)id,signed_value,(unsigned)quality);
+    } else ESP_LOGI(TAG,"Metric %04x value=%" PRIu64 " quality=%04x",
+                (unsigned)id,raw,(unsigned)quality);
+}
+
+static bool verify_metric_group(uint8_t kind,uint8_t group,const expected_metric_t *expected,
+                                size_t count)
+{
+    uint16_t cursor=0;
+    unsigned valid_count=0, absent_count=0, pages=0;
+    if (!count || count>=UINT16_MAX) return false;
+    do {
+        uint8_t args[3]={group,0,0};
+        if (!enp_write_uint(args,sizeof(args),1,2,cursor)) return false;
+        answer_t answer;
+        if (!read_query(kind,args,sizeof(args),&answer) ||
+            answer.length<24u+23u) return false;
+        const uint8_t *p=answer.body+24;
+        const size_t size=answer.length-24u;
+        uint64_t first,next,captured,serialized;
+        const unsigned n=p[22];
+        if (p[0]!=group || p[1] || !n ||
+            !enp_read_uint(p,size,2,2,&first) || first!=cursor ||
+            !enp_read_uint(p,size,4,2,&next) ||
+            !enp_read_uint(p,size,6,8,&captured) ||
+            !enp_read_uint(p,size,14,8,&serialized) || serialized<captured ||
+            (size_t)cursor+n>count ||
+            next!=((size_t)cursor+n==count?UINT16_MAX:(uint64_t)cursor+n))
+            return false;
+        size_t pos=23;
+        for (unsigned j=0;j<n;++j) {
+            if (pos>size || size-pos<21) return false;
+            uint64_t id,q,sequence,timestamp,raw=0;
+            const uint8_t width=p[pos+4];
+            const expected_metric_t *want=&expected[cursor+j];
+            if (width>size-pos-21 ||
+                !enp_read_uint(p,size,pos,2,&id) || id!=want->id ||
+                !enp_read_uint(p,size,pos+2,2,&q) ||
+                !enp_read_uint(p,size,pos+5,8,&sequence) ||
+                !enp_read_uint(p,size,pos+13,8,&timestamp) ||
+                ((q&ENP_QUALITY_TIMESTAMP_VALID)?timestamp>serialized:timestamp!=0) ||
+                (!(q&ENP_QUALITY_SEQUENCE_VALID) && sequence) ||
+                !!(q&ENP_QUALITY_VALID)!=!!width ||
+                !enp_metric_value_valid(want->type,p+pos+21,width) ||
+                (width && !enp_read_uint(p,size,pos+21,width,&raw)) ||
+                !metric_invariant((uint16_t)id,width,raw)) {
+                ESP_LOGE(TAG,"Metric %04x validation FAIL",(unsigned)want->id);
+                return false;
+            }
+            if (width) ++valid_count; else ++absent_count;
+            log_selected((uint16_t)id,want->type,(uint16_t)q,width,raw,p+pos+21);
+            pos+=21u+width;
+        }
+        if (pos!=size) return false;
+        ++pages;
+        hc_enp_session_note_exchange(peer(),answer.received_us);
+        cursor=(uint16_t)next;
+    } while (cursor!=UINT16_MAX);
+    ESP_LOGI(TAG,"%s group=%u metrics=%u valid=%u N/A=%u pages=%u PASS",
+        kind==ENP_GET_TELEMETRY?"TELEMETRY":"DIAGNOSTICS",(unsigned)group,
+        (unsigned)count,valid_count,absent_count,pages);
+    return valid_count+absent_count==count;
+}
+
+static bool verify_application_reads(void)
+{
+    if (!verify_state_and_safety() ||
+        !verify_metric_group(ENP_GET_TELEMETRY,7,telemetry_expected,
+                             sizeof(telemetry_expected)/sizeof(telemetry_expected[0])))
+        return false;
+    const size_t total=sizeof(diagnostic_expected)/sizeof(diagnostic_expected[0]);
+    size_t index=0;
+    for (unsigned group=1;group<=11;++group) {
+        const size_t first=index;
+        while(index<total && (diagnostic_expected[index].id>>8)==group) ++index;
+        if (!verify_metric_group(ENP_GET_DIAGNOSTICS,(uint8_t)group,
+                                  diagnostic_expected+first,index-first)) return false;
+    }
+    if (index!=total) return false;
+    ESP_LOGI(TAG,"APPLICATION READ SERVICES PASS: State/Safety/Incident + 18/281 metrics");
+    return true;
+}
+
 static bool run(void)
 {
     if (!connect() || !wake_summary() || !verify_catalogues() || !active_heartbeat()) return false;
@@ -383,7 +675,7 @@ static bool run(void)
         return false;
     }
     ESP_LOGI(TAG,"Reconnect PASS: new tokens, same boot, summary unchanged");
-    return true;
+    return verify_application_reads();
 }
 
 void app_main(void)
@@ -413,7 +705,7 @@ void app_main(void)
     transport_ok=hc_espnow_get_diagnostics(&radio)&&!memcmp(radio.mac,config.mac,6)&&
         hc_enp_session_init(&session);
     const bool passed=transport_ok&&run();
-    ESP_LOGI(TAG,"SESSION/CATALOGUE TEST %s; MACsuccess=%" PRIu32 " MACfail=%" PRIu32
+    ESP_LOGI(TAG,"SESSION/CATALOGUE/READ TEST %s; MACsuccess=%" PRIu32 " MACfail=%" PRIu32
              " transport_ok=%d; no commands",passed?"PASS":"FAIL",mac_success,mac_fail,transport_ok);
     hc_enp_session_deinit(&session);
     hc_provisioning_clear(&config);

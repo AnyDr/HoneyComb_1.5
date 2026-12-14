@@ -2,6 +2,8 @@
 from pathlib import Path
 import subprocess
 import tempfile
+import csv
+import re
 
 ROOT = Path(__file__).resolve().parents[1]
 HEADERS = {
@@ -14,6 +16,15 @@ HEADERS = {
 }
 
 def main():
+    source = (ROOT/"verification/espnow_test_peer/main/main.c").read_text(encoding="utf-8")
+    with (ROOT/"docs/registers/ENP_Metric_Register.csv").open(newline="", encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream))
+    for kind, count in (("telemetry",18),("diagnostic",281)):
+        expected = sorted((int(r["Metric ID"],0),r["Type"].upper()) for r in rows if r["Catalogue"]==kind)
+        match = re.search(r"\b"+kind+r"_expected\[\]\s*=\s*\{(.*?)\};",source,re.S)
+        assert match is not None, kind
+        actual = [(int(i,16),t) for i,t in re.findall(r"\{(0x[0-9a-fA-F]+),\s*ENP_VALUE_([A-Z0-9]+)\}",match.group(1))]
+        assert len(actual)==count and actual==expected, (kind, "metric ID/type list differs from register")
     with tempfile.TemporaryDirectory() as directory:
         tmp = Path(directory)
         for name, content in HEADERS.items():
@@ -23,7 +34,7 @@ def main():
         subprocess.run(["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                         "-fsyntax-only", "-I", str(tmp), "-I", str(ROOT/"main/communication"),
                         str(ROOT/"verification/espnow_test_peer/main/main.c")], check=True)
-    print("PASS: verification-only Test Peer C syntax and shared API compile; NOT a target Build/RF test")
+    print("PASS: verification-only Test Peer C syntax/shared API and independent 18/281 metric ID/type lists; NOT a target Build/RF test")
 
 if __name__ == "__main__":
     main()
