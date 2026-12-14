@@ -3,6 +3,7 @@
 #include "hc_enp_session.h"
 #include "hc_enp_read.h"
 #include "hc_enp_command.h"
+#include "hc_enp_push.h"
 #include <inttypes.h>
 #include "communication_config.h"
 
@@ -16,11 +17,6 @@
 #include "hc_task_entries.h"
 #include "hc_tasks.h"
 
-typedef enum {
-    HC_TX_SAFETY,HC_TX_RECEIPT,HC_TX_PROTOCOL,HC_TX_STATE,
-    HC_TX_TELEMETRY,HC_TX_DIAGNOSTICS,HC_TX_CATALOGUE,HC_TX_RAW,
-    HC_TX_CLASS_COUNT
-} hc_tx_priority_t;
 #define HC_TX_REPLY_MAX_AGE_US HC_HELLO_STAGE_US
 typedef struct {
     uint64_t queued_us;
@@ -326,8 +322,30 @@ bool hc_communication_service(void)
                                  (unsigned)reply[ENP_HEADER_SIZE], (int)queued);
                 } else if (handled != HC_ENP_RX_HANDLED) inc(&s_metrics.rx_unhandled);
             }
-            if (!s_tx_pending && s_count) {
-                const unsigned selected=select_tx();
+            if (!s_tx_pending && s_metrics.status==HC_SUBSYSTEM_READY) {
+                const unsigned selected=s_count?select_tx():0;
+                const hc_tx_priority_t limit=s_count?(hc_tx_priority_t)s_tx[selected].priority:HC_TX_CLASS_COUNT;
+                uint8_t push_packet[ENP_STANDARD_MAX];
+                unsigned push_peer=0;
+                size_t push_length=0;
+                const uint64_t push_now=(uint64_t)esp_timer_get_time();
+                hc_enp_rx_result_t push=hc_enp_push_prepare(&s_session,&s_provisioning,push_now,
+                    limit,&push_peer,push_packet,sizeof(push_packet),&push_length);
+                if (push==HC_ENP_RX_REPLY) {
+                    push=hc_enp_session_finalize(&s_session,&s_provisioning,push_peer,
+                        (uint64_t)esp_timer_get_time(),push_packet,sizeof(push_packet),&push_length);
+                    if (push==HC_ENP_RX_REPLY) {
+                        const uint8_t *mac=s_provisioning.physical[s_provisioning.logical[push_peer].physical_index].mac;
+                        const esp_err_t err=hc_espnow_send(mac,push_packet,push_length);
+                        if (err==ESP_OK) s_tx_pending=true;
+                        else {
+                            inc(&s_metrics.tx_submission_rejected);
+                            s_metrics.last_error=err;
+                        }
+                    } else inc(&s_metrics.tx_discarded);
+                }
+                if (push==HC_ENP_RX_ERROR) fail_transport(ESP_FAIL);
+                else if (push==HC_ENP_RX_IGNORED && s_count) {
                 hc_comm_tx_t *slot=&s_tx[selected];
                 const uint64_t now=(uint64_t)esp_timer_get_time();
                 size_t length=slot->length;
@@ -349,6 +367,7 @@ bool hc_communication_service(void)
                 } else inc(&s_metrics.tx_discarded);
                 remove_tx(selected);
                 if (final==HC_ENP_RX_ERROR) fail_transport(ESP_FAIL);
+                }
             }
         }
     }

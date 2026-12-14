@@ -126,6 +126,25 @@ hc_enp_rx_result_t hc_enp_session_finalize(hc_enp_session_t *session,
         return HC_ENP_RX_IGNORED;
     }
     uint8_t *body=packet+ENP_HEADER_SIZE;
+    const hc_enp_subscription_t *subscription=&peer->subscription;
+    uint16_t push_mask=0;
+    switch (view.header.type) {
+    case ENP_STATE_UPDATE: push_mask=HC_SUB_STATE; break;
+    case ENP_SAFETY_EVENT: push_mask=HC_SUB_SAFETY; break;
+    case ENP_TELEMETRY: push_mask=HC_SUB_TELEMETRY; break;
+    case ENP_DIAGNOSTICS: push_mask=(uint16_t)(1u<<(body[16]-1u)); break;
+    case ENP_HEARTBEAT:
+        if (body[16]==ENP_HEARTBEAT_PROBE) push_mask=HC_SUB_MASK;
+        break;
+    default: break;
+    }
+    if (push_mask && (!(subscription->mask&push_mask) ||
+        !subscription->push.armed || subscription->deadline_us<=now_us ||
+        !(config->logical[index].permissions&HC_PERMISSION_READ) ||
+        hc_enp_session_availability(peer,now_us)==HC_PEER_OFFLINE))
+        return HC_ENP_RX_IGNORED;
+    const bool arm=view.header.type==ENP_RESPONSE && body[20]==ENP_SUBSCRIPTION_RESULT &&
+                   body[21]==ENP_RESPONSE_OK;
     if (view.header.type==ENP_RESPONSE && body[21]==ENP_RESPONSE_OK) {
         uint64_t query;
         if (!enp_read_uint(body,view.body_length,16,4,&query)) return HC_ENP_RX_ERROR;
@@ -154,6 +173,8 @@ hc_enp_rx_result_t hc_enp_session_finalize(hc_enp_session_t *session,
     if (enp_auth_encode(&session->auth,config->logical[index].key,&header,body,
                         view.body_length,packet,capacity,written)!=ENP_OK) return HC_ENP_RX_ERROR;
     peer->tx_sequence=header.sequence;
+    if (arm && subscription->mask && subscription->deadline_us>now_us)
+        peer->subscription.push.armed=true;
     return HC_ENP_RX_REPLY;
 }
 

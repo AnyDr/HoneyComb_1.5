@@ -45,12 +45,23 @@ typedef struct {
 #define HC_SUB_STATE (1u<<11)
 #define HC_SUB_SAFETY (1u<<12)
 #define HC_SUB_TELEMETRY (1u<<13)
+/* Exact semantic signatures exclude changing sample/frame timestamps.
+ * One cursor per stream, no retained serialized pages. */
+typedef struct {
+    uint64_t next_cycle_us, incident_revision;
+    uint16_t telemetry_cursor, diagnostic_cursor, diagnostic_pending;
+    uint8_t diagnostic_group, diagnostic_start;
+    bool armed, state_seen, safety_seen, telemetry_pending;
+    uint8_t state_signature[61], safety_signature[37];
+} hc_enp_push_state_t;
+
 typedef struct {
     uint64_t deadline_us;
     uint32_t query_id, request_period_ms, request_lease_ms;
     uint16_t mask, request_mask;
     uint8_t operation;
     enp_response_status_t status;
+    hc_enp_push_state_t push;
 } hc_enp_subscription_t;
 
 /* Responder-side installed session. Retain source_boot and command watermark

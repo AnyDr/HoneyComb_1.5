@@ -10,6 +10,7 @@ FIXTURE = r"""
 #include <string.h>
 #include "hc_enp_session.h"
 #include "hc_enp_read.h"
+#include "hc_enp_push.h"
 #include "hc_enp_command.h"
 #include "hc_enp_state.h"
 #include "hc_enp_safety.h"
@@ -1024,6 +1025,61 @@ int main(void)
     peer->initiator[0]^=1;
     assert(hc_enp_session_finalize(&lamp,&cfg,0,time,first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_IGNORED);
     assert(!first_len && peer->tx_sequence==seq_before+2);
+    peer->initiator[0]^=1;
+    /* Real push scheduler, selected before final sequence. No lease means
+     * no autonomous output. Explicit lease creates bounded event/page work. */
+    unsigned selected=99;
+    assert(hc_enp_push_prepare(&lamp,&cfg,time,HC_TX_CLASS_COUNT,&selected,
+        first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_IGNORED);
+    state_authority=(hc_emergency_state_t){0};
+    safety_state=(hc_safety_snapshot_t){.revision=1,.timestamp_us=(int64_t)time};
+    state_control.valid=false; state_render.valid=false;
+    clock_us=(int64_t)time;
+    peer->subscription=(hc_enp_subscription_t){.mask=HC_SUB_SAFETY|HC_SUB_STATE|HC_SUB_TELEMETRY|1u,
+        .deadline_us=time+30000000,.push={.armed=true,.next_cycle_us=time+5000000}};
+    assert(hc_enp_push_prepare(&lamp,&cfg,time,HC_TX_RECEIPT,&selected,
+        first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_REPLY && selected==0);
+    assert(hc_enp_session_finalize(&lamp,&cfg,selected,time,first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_REPLY);
+    assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,first_draft,first_len,&view)==ENP_OK &&
+        view.header.type==ENP_SAFETY_EVENT && view.body[16]==ENP_SAFETY_CURRENT);
+    assert(hc_enp_push_prepare(&lamp,&cfg,time,HC_TX_RECEIPT,&selected,
+        first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_IGNORED);
+    assert(hc_enp_push_prepare(&lamp,&cfg,time,HC_TX_CLASS_COUNT,&selected,
+        first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_REPLY);
+    assert(hc_enp_session_finalize(&lamp,&cfg,selected,time,first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_REPLY);
+    assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,first_draft,first_len,&view)==ENP_OK &&
+        view.header.type==ENP_HEARTBEAT);
+    assert(hc_enp_push_prepare(&lamp,&cfg,time,HC_TX_CLASS_COUNT,&selected,
+        first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_REPLY);
+    assert(hc_enp_session_finalize(&lamp,&cfg,selected,time,first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_REPLY);
+    assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,first_draft,first_len,&view)==ENP_OK &&
+        view.header.type==ENP_STATE_UPDATE);
+    assert(hc_enp_push_prepare(&lamp,&cfg,time,HC_TX_CLASS_COUNT,&selected,
+        first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_IGNORED);
+    /* One periodic cycle, a real operational page before diagnostic pages.
+     * Hold owner data coherent; emulate valid application exchanges. */
+    time+=5000000; clock_us=(int64_t)time;
+    peer->last_exchange_us=time;
+    safety_state.timestamp_us=clock_us;
+    telemetry_copy=true;
+    telemetry_state=(hc_telemetry_snapshot_t){.revision=1,.timestamp_us=clock_us,.release_us=0};
+    unsigned telem_pages=0,diag_pages=0;
+    for (unsigned step=0;step<40;++step) {
+        hc_enp_rx_result_t r=hc_enp_push_prepare(&lamp,&cfg,time,HC_TX_CLASS_COUNT,&selected,
+            first_draft,sizeof(first_draft),&first_len);
+        if (r==HC_ENP_RX_IGNORED) break;
+        assert(r==HC_ENP_RX_REPLY && selected==0);
+        assert(hc_enp_session_finalize(&lamp,&cfg,selected,time,first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_REPLY);
+        assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,first_draft,first_len,&view)==ENP_OK);
+        if (view.header.type==ENP_TELEMETRY) { assert(!diag_pages); ++telem_pages; }
+        if (view.header.type==ENP_DIAGNOSTICS) ++diag_pages;
+    }
+    assert(telem_pages && diag_pages && !peer->subscription.push.telemetry_pending &&
+        !peer->subscription.push.diagnostic_pending);
+    time=peer->subscription.deadline_us; clock_us=(int64_t)time;
+    peer->last_exchange_us=time;
+    assert(hc_enp_push_prepare(&lamp,&cfg,time,HC_TX_CLASS_COUNT,&selected,
+        first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_IGNORED);
     }
     #undef QUERY
     #undef EXCHANGE
@@ -1060,7 +1116,7 @@ def main():
                         "-I",str(tmp),"-I",str(src),"-I",str(ROOT/"main/animations"),
                         "-I",str(ROOT/"main/core"),"-I",str(ROOT/"main/config"),"-I",str(ROOT/"main/telemetry"),"-I",str(ROOT/"main/render"),
                         str(src/"enp_codec.c"),str(src/"enp_auth.c"),
-                        str(src/"hc_enp_catalogue.c"),str(src/"hc_enp_read.c"),str(src/"hc_enp_state.c"),str(src/"hc_enp_safety.c"),str(src/"hc_enp_metrics.c"),str(src/"hc_enp_diagnostics.c"),
+                        str(src/"hc_enp_catalogue.c"),str(src/"hc_enp_read.c"),str(src/"hc_enp_push.c"),str(src/"hc_enp_state.c"),str(src/"hc_enp_safety.c"),str(src/"hc_enp_metrics.c"),str(src/"hc_enp_diagnostics.c"),
                         str(src/"hc_enp_session.c"),str(src/"hc_enp_receipts.c"),str(src/"hc_enp_command.c"),str(ROOT/"main/render/hc_render_schedule.c"),str(tmp/"fixture.c"),"-lmbedcrypto",
                         "-o",str(tmp/"test")],check=True)
         subprocess.run([str(tmp/"test")],check=True)

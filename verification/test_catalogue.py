@@ -65,7 +65,7 @@ def main():
         "Animation Parameters", "Temperature Monitoring", "Current Monitoring",
         "Power Monitoring", "Energy Monitoring", "Safety Protection", "Manual Recovery",
         "Remote Diagnostics", "Telemetry Subscriptions", "Diagnostic Subscriptions"]
-    assert streams[2] == [struct.pack("<HHB", i, 1, int(i in (1,2,3,4,5,6,7,8,9,10,11)))+text(name)
+    assert streams[2] == [struct.pack("<HHB", i, 1, 1)+text(name)
                           for i, name in enumerate(expected_capabilities, 1)]
     widths = {1:1, 2:1, 3:1, 4:2, 5:2, 6:4, 7:4, 8:8, 9:8}
     for ident, record in enumerate(streams[3], 2):

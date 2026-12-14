@@ -142,7 +142,7 @@ static void subscription_result(const hc_enp_subscription_t *s,uint64_t now,uint
     (void)enp_write_uint(out,10,6,4,remaining);
 }
 static enp_response_status_t subscription_mutate(hc_enp_subscription_t *s,
-    uint32_t query,const uint8_t *args,size_t length,uint64_t now)
+    uint32_t query,const uint8_t *args,size_t length,uint64_t now,uint16_t ceiling)
 {
     uint64_t mask,period,lease;
     if (length!=11 || !query ||
@@ -168,7 +168,13 @@ static enp_response_status_t subscription_mutate(hc_enp_subscription_t *s,
     s->request_lease_ms=(uint32_t)lease;
     if (args[0]==ENP_SUBSCRIPTION_CLEAR) {
         s->mask=0; s->deadline_us=0;
+        memset(&s->push,0,sizeof(s->push));
     } else {
+        /* Safety subscription includes the entire retained incident, not
+         * a silently truncated or permanently unsendable record. */
+        if ((mask&HC_SUB_SAFETY) &&
+            ceiling<ENP_HEADER_SIZE+ENP_TAG_SIZE+17u+ENP_INCIDENT_SIZE)
+            return s->status=ENP_RESPONSE_INVALID_ARGUMENT;
         if (args[0]==ENP_SUBSCRIPTION_RENEW &&
             (!subscription_remaining(s,now) || s->mask!=mask))
             return s->status=ENP_RESPONSE_STALE;
@@ -176,6 +182,11 @@ static enp_response_status_t subscription_mutate(hc_enp_subscription_t *s,
             return s->status=ENP_RESPONSE_NOT_READY;
         s->mask=(uint16_t)mask;
         s->deadline_us=now+lease*1000u;
+        if (args[0]==ENP_SUBSCRIPTION_REPLACE) {
+            memset(&s->push,0,sizeof(s->push));
+            const uint64_t interval=(uint64_t)HC_SUB_PERIOD_MS*1000u;
+            s->push.next_cycle_us=now>UINT64_MAX-interval?UINT64_MAX:now+interval;
+        }
     }
     return s->status=ENP_RESPONSE_OK;
 }
@@ -247,7 +258,7 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
             status=ENP_RESPONSE_INVALID_ARGUMENT;
         else {
             status=mutation?subscription_mutate(&peer->subscription,(uint32_t)query,
-                view->body+20,(size_t)args_length,now_us):
+                view->body+20,(size_t)args_length,now_us,peer->rx_ceiling):
                 args_length?ENP_RESPONSE_INVALID_ARGUMENT:ENP_RESPONSE_OK;
             if (status==ENP_RESPONSE_OK) {
                 subscription_result(&peer->subscription,now_us,body+RESPONSE_FIXED);
@@ -297,7 +308,10 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
     hc_enp_rx_result_t result = hc_enp_session_encode(session, config, index, now_us,
         ENP_RESPONSE, body, RESPONSE_FIXED + data_length, packet, capacity, written);
     /* A denied/mismatched/malformed request cannot renew availability. */
-    if (result == HC_ENP_RX_REPLY && status == ENP_RESPONSE_OK)
+    if (result == HC_ENP_RX_REPLY && status == ENP_RESPONSE_OK) {
         hc_enp_session_note_exchange(peer, ingress->received_us);
+        if (mutation && !session->defer_tx && peer->subscription.mask &&
+            peer->subscription.deadline_us>now_us) peer->subscription.push.armed=true;
+    }
     return result;
 }

@@ -39,6 +39,10 @@ hc_enp_rx_result_t hc_enp_session_heartbeat(hc_enp_session_t *s, const hc_provis
 hc_enp_rx_result_t hc_enp_session_finalize(hc_enp_session_t *s,const hc_provisioning_t *c,
     unsigned i,uint64_t now,uint8_t *p,size_t cap,size_t *n)
 { (void)s; (void)c; (void)i; (void)now; (void)p; (void)cap; *n=0; return HC_ENP_RX_IGNORED; }
+#include "hc_enp_push.h"
+hc_enp_rx_result_t hc_enp_push_prepare(hc_enp_session_t *s,const hc_provisioning_t *c,
+    uint64_t now,hc_tx_priority_t limit,unsigned *selected,uint8_t *p,size_t cap,size_t *n)
+{ (void)s; (void)c; (void)now; (void)limit; (void)selected; (void)p; (void)cap; *n=0; return HC_ENP_RX_IGNORED; }
 #include "hc_enp_read.h"
 hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *s, const hc_provisioning_t *c,
     const hc_catalogue_t *catalogue, const hc_enp_ingress_t *i, uint64_t now,

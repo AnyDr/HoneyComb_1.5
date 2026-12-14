@@ -119,8 +119,8 @@ static bool capability(record_t *r, size_t index)
     start(r);
     integer(r, index + 1, 2);
     integer(r, 1, 2);
-    /* Control, reads and manual recovery implemented; subscriptions pending. */
-    integer(r, index <= 10, 1);
+    /* All thirteen registered services implemented; qualification separate. */
+    integer(r, 1, 1);
     string(r, capabilities[index], 48, false);
     return finish(r);
 }
