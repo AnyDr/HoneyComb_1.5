@@ -33,7 +33,7 @@ bool hc_enp_metric_page_append(hc_enp_metric_page_t *p,uint16_t id,
         (!(s->quality&ENP_QUALITY_VALID) && s->width) ||
         ((s->quality&(ENP_QUALITY_FRESH|ENP_QUALITY_STALE))==
          (ENP_QUALITY_FRESH|ENP_QUALITY_STALE)) ||
-        HC_METRIC_SAMPLE_HEADER+s->width>p->capacity-p->used)
+        (size_t)HC_METRIC_SAMPLE_HEADER+s->width>p->capacity-p->used)
         return false;
     uint8_t *out=p->out+p->used;
     const size_t size=HC_METRIC_SAMPLE_HEADER+s->width;
