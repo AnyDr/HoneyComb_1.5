@@ -171,6 +171,9 @@ typedef struct {
     /* Advances on both a trip and successful final recovery. Commands
      * observed/queued in the latched epoch cannot execute after recovery. */
     uint64_t admission_epoch;
+    /* Communication-only one-shot qualification; zero for ordinary/local commands.
+     * Revision survives FIFO and all pre-commit Recovery checks. */
+    uint64_t recovery_incident_revision, recovery_permit_deadline_us;
 } hc_command_t;
 
 /* Input-owned diagnostic record, copied through the existing registry lock.

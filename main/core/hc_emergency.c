@@ -184,8 +184,15 @@ hc_command_result_t hc_network_command_admission(hc_command_t *c)
     else if (c->emergency_generation != s_emergency.generation ||
              c->admission_epoch != s_emergency.admission_epoch ||
              s_emergency.generation == UINT32_MAX || s_emergency.admission_epoch == UINT64_MAX ||
-             (s_emergency.latched && c->operation != HC_COMMAND_OP_POWER_OFF))
+             (s_emergency.latched && c->operation != HC_COMMAND_OP_POWER_OFF &&
+              !hc_command_manual_recovery(c)) ||
+             (c->recovery_incident_revision &&
+              (!s_emergency.latched || c->recovery_incident_revision!=s_emergency.incident_revision ||
+               s_emergency.incident_revision==UINT64_MAX || now<=s_emergency.timestamp_us ||
+               s_tx_permission || s_tx_reserved)))
         result = HC_COMMAND_RESULT_SAFETY_BLOCKED;
+    else if (c->recovery_incident_revision && (uint64_t)now>=c->recovery_permit_deadline_us)
+        result = HC_COMMAND_RESULT_EXPIRED;
     else if (c->operation != HC_COMMAND_OP_POWER_OFF &&
              (s_render_fault.count || s_power_fault.count))
         result = HC_COMMAND_RESULT_FAULT_BLOCKED;
@@ -547,13 +554,19 @@ static bool recovery_same(const hc_command_t *c)
         c->session_id == r->session_id && c->identifier == r->identifier &&
         c->timestamp_us == r->timestamp_us && c->operation == r->operation &&
         c->origin == r->origin && c->emergency_generation == r->emergency_generation &&
-        c->admission_epoch == r->admission_epoch;
+        c->admission_epoch == r->admission_epoch &&
+        c->recovery_incident_revision == r->recovery_incident_revision &&
+        c->recovery_permit_deadline_us == r->recovery_permit_deadline_us;
 }
 
 static bool recovery_live_locked(const hc_command_t *c, int64_t now)
 {
     return s_initialized && s_emergency.latched &&
         hc_command_manual_recovery(c) &&
+        (!c->recovery_incident_revision ||
+         (c->recovery_incident_revision==s_emergency.incident_revision &&
+          s_emergency.incident_revision!=UINT64_MAX &&
+          c->timestamp_us>=0 && (uint64_t)c->timestamp_us<c->recovery_permit_deadline_us)) &&
         c->emergency_generation == s_emergency.generation &&
         c->admission_epoch == s_emergency.admission_epoch &&
         s_emergency.generation != UINT32_MAX && s_emergency.admission_epoch != UINT64_MAX &&

@@ -13,6 +13,12 @@ static inline bool hc_command_valid(const hc_command_t *c)
         return false;
     if (c->source == HC_COMMAND_SOURCE_ESPNOW && (!c->device_id || !c->session_id))
         return false;
+    if (c->recovery_incident_revision || c->recovery_permit_deadline_us) {
+        if (!c->recovery_incident_revision || c->recovery_incident_revision==UINT64_MAX ||
+            !c->recovery_permit_deadline_us || c->source!=HC_COMMAND_SOURCE_ESPNOW ||
+            c->origin!=HC_COMMAND_ORIGIN_MANUAL || c->operation!=HC_COMMAND_OP_POWER_ON)
+            return false;
+    }
     switch (c->operation) {
     case HC_COMMAND_OP_POWER_TOGGLE:
         return c->source == HC_COMMAND_SOURCE_EC11;
@@ -42,12 +48,14 @@ static inline bool hc_command_valid(const hc_command_t *c)
 
 /* Local explicit manual sources retain their existing Recovery semantics.
  * Ordinary network interactive intent is NOT a manual recovery grant.
- * Network Recovery remains unavailable until the separate permit service. */
+ * Only Communication can supply network qualification. */
 static inline bool hc_command_manual_recovery(const hc_command_t *c)
 {
     return hc_command_valid(c) && c->origin == HC_COMMAND_ORIGIN_MANUAL &&
-        (c->source == HC_COMMAND_SOURCE_EC11 || c->source == HC_COMMAND_SOURCE_VC02) &&
-        (c->operation == HC_COMMAND_OP_POWER_ON || c->operation == HC_COMMAND_OP_POWER_TOGGLE);
+        (((c->source == HC_COMMAND_SOURCE_EC11 || c->source == HC_COMMAND_SOURCE_VC02) &&
+          (c->operation == HC_COMMAND_OP_POWER_ON || c->operation == HC_COMMAND_OP_POWER_TOGGLE)) ||
+         (c->source == HC_COMMAND_SOURCE_ESPNOW && c->recovery_incident_revision &&
+          c->operation == HC_COMMAND_OP_POWER_ON));
 }
 
 static inline uint8_t hc_brightness_adjust(uint8_t raw, int32_t delta)

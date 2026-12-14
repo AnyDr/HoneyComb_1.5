@@ -817,7 +817,7 @@ int main(void)
         if(op==10) assert(submitted.args.raw==200);
     }
     /* Duplicate retry, conflict, denied role/permission, cached refusal,
-     * unsupported OTA, no manual recovery qualification in M. */
+     * unsupported OTA, reject manual recovery without a permit. */
     for(unsigned scenario=0;scenario<8;++scenario) {
         if(scenario==1) command[36]=0;
         if(scenario>=2) {
@@ -845,11 +845,109 @@ int main(void)
         assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK);
         static const uint8_t want[]={ENP_RECEIPT_ACCEPTED,ENP_RECEIPT_REQUEST_ID_CONFLICT,
             ENP_RECEIPT_UNAUTHORIZED,ENP_RECEIPT_UNAUTHORIZED,ENP_RECEIPT_UNAUTHORIZED,
-            ENP_RECEIPT_SAFETY_BLOCKED,ENP_RECEIPT_UNSUPPORTED,ENP_RECEIPT_UNSUPPORTED};
+            ENP_RECEIPT_SAFETY_BLOCKED,ENP_RECEIPT_UNSUPPORTED,ENP_RECEIPT_SAFETY_BLOCKED};
         assert(view.body[22]==want[scenario]);
     }
     assert(submits==13 && ledger.duplicates==2 && ledger.retransmissions==2 &&
            ledger.conflicts==1 && peer->command_watermark==62);
+    /* Actual authenticated permit request and command service with owner doubles.
+     * Time progresses independently of the synthetic controller's clock. */
+    time+=2000000; clock_us=(int64_t)time;
+    state_authority=(hc_emergency_state_t){.latched=true,.generation=3,
+        .admission_epoch=7,.incident_revision=9,.reason=HC_EMERGENCY_OVERCURRENT,
+        .cause_flags=1u<<HC_EMERGENCY_OVERCURRENT};
+    safety_state=(hc_safety_snapshot_t){.revision=1,.timestamp_us=clock_us,
+        .emergency_latched=true,.emergency_generation=3,.recovery_eligible=true,
+        .reason=HC_EMERGENCY_OVERCURRENT,.cause_flags=1u<<HC_EMERGENCY_OVERCURRENT};
+    authority_tx=false; submit_result=HC_COMMAND_RESULT_ACCEPTED;
+    uint8_t permit_request[39]={0},token[16];
+    memcpy(permit_request,peer->responder,16);
+    permit_request[20]=ENP_GET_PERMIT; permit_request[21]=16;
+    assert(enp_write_uint(permit_request,39,23,4,63));
+    assert(enp_write_uint(permit_request,39,27,4,3));
+    assert(enp_write_uint(permit_request,39,31,8,7));
+    #define EXCHANGE(kind,buf,len) do { \
+        h.type=(kind); ++h.sequence; rx.received_us=++time; clock_us=(int64_t)time; \
+        safety_state.timestamp_us=clock_us; \
+        assert(enp_auth_encode(&client,cfg.logical[0].key,&h,(buf),(len),rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n; \
+        assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY); \
+        assert(((kind)==ENP_REQUEST?hc_enp_read_request(&lamp,&cfg,&cat,&ingress,time,reply,sizeof(reply),&written): \
+            hc_enp_command_request(&ledger,&lamp,&cfg,&ingress,time,reply,sizeof(reply),&written))==HC_ENP_RX_REPLY); \
+        assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK); \
+    } while(0)
+    #define QUERY(q,id) do { assert(enp_write_uint(permit_request,39,16,4,(q))); \
+        assert(enp_write_uint(permit_request,39,23,4,(id))); \
+        EXCHANGE(ENP_REQUEST,permit_request,39); } while(0)
+    cfg.logical[0].permissions=HC_PERMISSION_CONTROL;
+    QUERY(100,63); assert(view.body[21]==ENP_RESPONSE_UNAUTHORIZED);
+    cfg.logical[0].permissions|=HC_PERMISSION_MANUAL_RECOVERY;
+    QUERY(101,63); assert(view.body[21]==ENP_RESPONSE_OK && written==128);
+    memcpy(token,view.body+52,16);
+    const uint64_t deadline=peer->permit.deadline_us;
+    time+=100000;
+    QUERY(101,63); assert(view.body[21]==ENP_RESPONSE_OK &&
+        !memcmp(token,view.body+52,16) && peer->permit.deadline_us==deadline &&
+        value(view.body,view.body_length,48,4)<5000);
+    QUERY(101,64); assert(view.body[21]==ENP_RESPONSE_INVALID_ARGUMENT);
+    QUERY(100,63); assert(view.body[21]==ENP_RESPONSE_STALE);
+    assert(enp_write_uint(command,52,16,4,63));
+    assert(enp_write_uint(command,52,20,2,ENP_POWER_ON));
+    command[34]=ENP_INTENT_MANUAL_RECOVERY; command[35]=0;
+    memcpy(command+36,token,16);
+    EXCHANGE(ENP_COMMAND,command,52);
+    assert(view.body[22]==ENP_RECEIPT_ACCEPTED && submits==14 &&
+        submitted.recovery_incident_revision==9 && submitted.recovery_permit_deadline_us==deadline);
+    EXCHANGE(ENP_COMMAND,command,52);
+    assert(view.body[22]==ENP_RECEIPT_ACCEPTED && submits==14);
+    QUERY(101,63); assert(view.body[21]==ENP_RESPONSE_STALE);
+    QUERY(102,64); assert(view.body[21]==ENP_RESPONSE_OK);
+    memcpy(command+36,view.body+52,16); command[36]^=1;
+    assert(enp_write_uint(command,52,16,4,64));
+    EXCHANGE(ENP_COMMAND,command,52);
+    assert(view.body[22]==ENP_RECEIPT_SAFETY_BLOCKED && !peer->permit.deadline_us && submits==14);
+    QUERY(103,65); assert(view.body[21]==ENP_RESPONSE_OK);
+    time=peer->permit.deadline_us;
+    QUERY(103,65); assert(view.body[21]==ENP_RESPONSE_STALE);
+    QUERY(104,65); assert(view.body[21]==ENP_RESPONSE_OK);
+    ++state_authority.incident_revision;
+    QUERY(104,65); assert(view.body[21]==ENP_RESPONSE_STALE);
+    QUERY(105,65); assert(view.body[21]==ENP_RESPONSE_OK);
+    memcpy(command+36,view.body+52,16);
+    assert(enp_write_uint(command,52,16,4,65)); submit_result=HC_COMMAND_RESULT_BUSY;
+    EXCHANGE(ENP_COMMAND,command,52);
+    assert(view.body[22]==ENP_RECEIPT_BUSY && !peer->permit.deadline_us && submits==15);
+    QUERY(105,65); assert(view.body[21]==ENP_RESPONSE_STALE);
+    /* Fill remaining per-source quota, then retire a permit without admit(). */
+    time+=1000000; submit_result=HC_COMMAND_RESULT_ACCEPTED;
+    command[34]=ENP_INTENT_INTERACTIVE;
+    for(unsigned id=66;id<76;++id) {
+        assert(enp_write_uint(command,52,16,4,id));
+        EXCHANGE(ENP_COMMAND,command,36);
+        assert(view.body[22]==ENP_RECEIPT_ACCEPTED);
+    }
+    QUERY(106,76); assert(view.body[21]==ENP_RESPONSE_OK);
+    command[34]=ENP_INTENT_MANUAL_RECOVERY;
+    memcpy(command+36,view.body+52,16);
+    assert(enp_write_uint(command,52,16,4,76));
+    EXCHANGE(ENP_COMMAND,command,52);
+    assert(view.body[22]==ENP_RECEIPT_RATE_LIMITED && !peer->permit.deadline_us && submits==25);
+    QUERY(106,76); assert(view.body[21]==ENP_RESPONSE_STALE);
+    QUERY(107,77); assert(view.body[21]==ENP_RESPONSE_OK);
+    /* Existing HELLO install resets the entire per-session permit record.
+     * Duplicate CONFIRM must not reset it; verified in the earlier fixture. */
+    h.type=ENP_HELLO; h.sequence=0;
+    body[0]=ENP_HELLO_INIT; body[1]=99; memset(body+17,0,16);
+    rx.received_us=++time;
+    assert(enp_auth_encode(&client,cfg.logical[0].key,&h,body,sizeof(body),rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+    assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_REPLY);
+    assert(peer->permit.deadline_us);
+    body[0]=ENP_HELLO_CONFIRM; memcpy(body+17,lamp.pending[0].responder,16);
+    rx.received_us=++time;
+    assert(enp_auth_encode(&client,cfg.logical[0].key,&h,body,sizeof(body),rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+    assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_REPLY);
+    assert(!peer->permit.deadline_us && !peer->permit.query_id && peer->command_watermark==76);
+    #undef QUERY
+    #undef EXCHANGE
     enp_auth_deinit(&client); hc_enp_session_deinit(&lamp);
     assert(!lamp.boot_id && !lamp.auth.ready);
     return 0;
@@ -893,7 +991,7 @@ def main():
     print("PASS: safety/incident wire fields, absent record, retained trip, clear timestamp, authority-only, busy and authenticated read responses")
     print("PASS: operational telemetry mapping, page bounds/cursors, signed values, source freshness, sensor failures, N/A, PSU/energy validity and authenticated responses")
     print("PASS: all 281 diagnostic register IDs/native widths, owner validity, FPS windows, sensor history, radio/RSSI/RTT and unimplemented metrics N/A, permission and ceilings")
-    print("PASS: authenticated command dispatch, all 12 operation mappings, exact duplicate/conflict, roles, refusal and no recovery permit in M")
+    print("PASS: authenticated command dispatch, all 12 operation mappings, exact duplicate/conflict, roles, refusal, permit retry/expiry/revision/retirement and reconnect")
     print("NOT RUN: target RNG, actual ESP-NOW, initiator, real Registry projection or physical command execution")
 
 

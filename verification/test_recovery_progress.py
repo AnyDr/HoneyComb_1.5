@@ -137,6 +137,36 @@ static void network_authority_tests(void)
     c.admission_epoch=0;
     assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_SAFETY_BLOCKED);
     assert(!hc_tx_admission_allowed());
+    /* A qualified network ON still needs the exact live incident at both
+     * admission and Safety commit; permit lifetime is checked before FIFO. */
+    c.operation=HC_COMMAND_OP_POWER_ON; c.admission_epoch=1;
+    hc_emergency_state_t e;
+    assert(hc_emergency_get(&e));
+    c.recovery_incident_revision=e.incident_revision;
+    c.recovery_permit_deadline_us=(uint64_t)now;
+    assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_EXPIRED);
+    c.recovery_permit_deadline_us=(uint64_t)now+5000000;
+    assert(hc_command_manual_recovery(&c));
+    assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_ACCEPTED);
+    owner=HC_TASK_SAFETY; ++now;
+    assert(hc_emergency_publish(HC_EMERGENCY_OVERCURRENT));
+    owner=HC_TASK_CONTROL;
+    assert(!hc_recovery_request(&c)); /* same-generation cause after FIFO */
+    owner=HC_TASK_COMMUNICATION;
+    assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_SAFETY_BLOCKED);
+    assert(hc_emergency_get(&e));
+    c.recovery_incident_revision=e.incident_revision; ++c.identifier; ++now;
+    assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_ACCEPTED);
+    owner=HC_TASK_CONTROL; assert(hc_recovery_request(&c));
+    owner=HC_TASK_SAFETY; assert(hc_recovery_resolve(&c,0));
+    owner=HC_TASK_CONTROL;
+#if !HC_DIAG_ACTIVE_PROFILE
+    assert(hc_recovery_request_commit(&c));
+#endif
+    owner=HC_TASK_SAFETY; ++now;
+    assert(hc_emergency_publish(HC_EMERGENCY_OVERCURRENT));
+    assert(!hc_recovery_resolve(&c,0));
+    assert(hc_emergency_get(&e) && e.latched && !hc_tx_admission_allowed());
 }
 
 static void recovery_ipc_tests(void)

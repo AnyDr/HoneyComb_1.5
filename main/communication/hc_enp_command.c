@@ -9,6 +9,7 @@ typedef struct {
     hc_enp_session_t *session;
     const hc_provisioning_t *config;
     unsigned index;
+    uint64_t now_us;
 } admission_t;
 
 static enp_receipt_t receipt_for(hc_command_result_t result)
@@ -42,20 +43,32 @@ static enp_receipt_t admit(void *context,const enp_packet_view_t *view)
     if (!enp_read_uint(p,n,16,4,&id) || !enp_read_uint(p,n,20,2,&op) ||
         !enp_read_uint(p,n,22,8,&epoch) || !enp_read_uint(p,n,30,4,&generation))
         return ENP_RECEIPT_INVALID_ARGUMENT;
-    /* Block N will add a separate one-shot qualification. Interactive
-     * intent alone never confers recovery authority. */
+    /* A wire intent alone is not recovery qualification. */
+    uint64_t recovery_revision=0,recovery_deadline=0;
     if (p[34]==ENP_INTENT_MANUAL_RECOVERY) {
         if (!(peer->permissions&HC_PERMISSION_MANUAL_RECOVERY)) {
             if (a->session->metrics.unauthorized!=UINT64_MAX) ++a->session->metrics.unauthorized;
             return ENP_RECEIPT_UNAUTHORIZED;
         }
-        return ENP_RECEIPT_UNSUPPORTED;
+        hc_enp_permit_t *permit=&a->session->peers[a->index].permit;
+        if (permit->status!=ENP_RESPONSE_OK || !permit->deadline_us ||
+            permit->request_id!=id || permit->generation!=generation ||
+            permit->epoch!=epoch || memcmp(p+36,permit->token,ENP_TOKEN_SIZE))
+            return ENP_RECEIPT_SAFETY_BLOCKED;
+        if (a->now_us>=permit->deadline_us) return ENP_RECEIPT_EXPIRED;
+        recovery_revision=permit->incident_revision;
+        recovery_deadline=permit->deadline_us;
+        /* Single Communication owner. Consume before the synchronous FIFO
+         * adapter even if authority/readiness/queue later rejects the command. */
+        permit->deadline_us=0;
+        permit->status=ENP_RESPONSE_STALE;
     }
     hc_command_t c={
         .source=HC_COMMAND_SOURCE_ESPNOW,.device_id=peer->id,
         .session_id=view->header.source_boot,.identifier=(uint32_t)id,
         .origin=p[34]==ENP_INTENT_AUTOMATION?HC_COMMAND_ORIGIN_AUTOMATION:HC_COMMAND_ORIGIN_MANUAL,
-        .timestamp_us=-1,.emergency_generation=(uint32_t)generation,.admission_epoch=epoch
+        .timestamp_us=-1,.emergency_generation=(uint32_t)generation,.admission_epoch=epoch,
+        .recovery_incident_revision=recovery_revision,.recovery_permit_deadline_us=recovery_deadline
     };
     int64_t delta;
     uint64_t animation,parameter;
@@ -125,11 +138,17 @@ hc_enp_rx_result_t hc_enp_command_request(hc_enp_receipts_t *ledger,
     uint64_t id,op;
     if (!enp_read_uint(v->body,v->body_length,16,4,&id) ||
         !enp_read_uint(v->body,v->body_length,20,2,&op)) return HC_ENP_RX_IGNORED;
-    admission_t context={.session=session,.config=config,.index=index};
+    admission_t context={.session=session,.config=config,.index=index,.now_us=now_us};
     enp_receipt_t receipt;
     const uint64_t duplicates=ledger->duplicates;
     if (!hc_enp_receipt_process(ledger,index,v,&peer->command_watermark,now_us,
                                 admit,&context,&receipt)) return HC_ENP_RX_IGNORED;
+    /* The ledger retires IDs even without invoking admit() (rate/capacity).
+     * A future permit cannot survive retirement of its target command ID. */
+    if (peer->permit.deadline_us && peer->permit.request_id<=peer->command_watermark) {
+        peer->permit.deadline_us=0;
+        peer->permit.status=ENP_RESPONSE_STALE;
+    }
     if (!hc_enp_receipt_reply_allowed(ledger,index,now_us)) return HC_ENP_RX_HANDLED;
     uint8_t body[23]={0};
     if (!enp_write_uint(body,sizeof(body),16,4,id) ||

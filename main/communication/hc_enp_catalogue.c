@@ -119,9 +119,8 @@ static bool capability(record_t *r, size_t index)
     start(r);
     integer(r, index + 1, 2);
     integer(r, 1, 2);
-    /* Ordinary control and read services implemented. Manual recovery
-     * and subscriptions remain unavailable; live readiness is separate. */
-    integer(r, index <= 8 || index == 10, 1);
+    /* Control, reads and manual recovery implemented; subscriptions pending. */
+    integer(r, index <= 10, 1);
     string(r, capabilities[index], 48, false);
     return finish(r);
 }
@@ -150,10 +149,10 @@ typedef struct {
 #define ACTIVE STATE_ACTIVE
 #define GUARD CMD_DYNAMIC_GUARD
 /* Wire definitions, not an alternative admission authority. Ordinary
- * command support is advertised; manual recovery stays unavailable in M. */
+ * command support and the explicit manual recovery variant are advertised. */
 static const command_t commands[] = {
     {ENP_ADJUST_BRIGHTNESS, "ADJUST_BRIGHTNESS", ACTIVE, GUARD, 1, {&raw_delta}},
-    {ENP_POWER_ON, "POWER_ON", STATE_STANDBY | STATE_STARTING | ACTIVE, GUARD | CMD_RECOVERY_VARIANT, 0, {0}},
+    {ENP_POWER_ON, "POWER_ON", STATE_STANDBY | STATE_STARTING | ACTIVE | STATE_EMERGENCY, GUARD | CMD_RECOVERY_VARIANT, 0, {0}},
     {ENP_POWER_OFF, "POWER_OFF", STATE_STANDBY | ACTIVE | STATE_STOPPING | STATE_EMERGENCY, GUARD, 0, {0}},
     {ENP_SELECT_ANIMATION, "SELECT_ANIMATION", ACTIVE, GUARD, 1, {&animation_id}},
     {ENP_NEXT_ANIMATION, "NEXT_ANIMATION", ACTIVE, GUARD, 0, {0}},
@@ -179,7 +178,7 @@ static bool command(record_t *r, size_t index)
     string(r, c->name, 48, false);
     integer(r, PERM_CONTROL, 1);
     integer(r, c->states, 2);
-    integer(r, (c->flags & ~CMD_RECOVERY_VARIANT) | CMD_SUPPORTED, 1);
+    integer(r, c->flags | CMD_SUPPORTED, 1);
     integer(r, c->count, 1);
     for (size_t j = 0; j < c->count; ++j) {
         const arg_t *a = c->args[j];

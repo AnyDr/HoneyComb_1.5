@@ -46,6 +46,87 @@ static enp_response_status_t read_chunk(const hc_catalogue_t *catalogue,
     return ENP_RESPONSE_OK;
 }
 
+/* This is qualification to submit a future command, not latch-clear
+ * authorization. Reuse the coherent, age-checked Safety owner copy. */
+static enp_response_status_t permit_safety(uint64_t now, uint32_t generation,
+    uint64_t epoch, uint64_t *revision, uint64_t *captured)
+{
+    uint8_t safety[ENP_SAFETY_SIZE];
+    const enp_response_status_t status=hc_enp_safety_read(now,safety,sizeof(safety));
+    if (status!=ENP_RESPONSE_OK) return status;
+    uint64_t validity,actual_generation,actual_epoch;
+    if (!enp_read_uint(safety,sizeof(safety),32,2,&validity) ||
+        !enp_read_uint(safety,sizeof(safety),20,4,&actual_generation) ||
+        !enp_read_uint(safety,sizeof(safety),12,8,&actual_epoch) ||
+        !enp_read_uint(safety,sizeof(safety),24,8,revision) ||
+        !enp_read_uint(safety,sizeof(safety),0,8,captured)) return ENP_RESPONSE_NOT_READY;
+    if ((validity&3)!=3) return ENP_RESPONSE_NOT_READY;
+    if (!safety[34] || !safety[44] || safety[48] || !*revision ||
+        *revision==UINT64_MAX || generation==UINT32_MAX || epoch==UINT64_MAX ||
+        generation!=actual_generation || epoch!=actual_epoch)
+        return ENP_RESPONSE_SAFETY_BLOCKED;
+    return ENP_RESPONSE_OK;
+}
+
+static enp_response_status_t read_permit(hc_enp_peer_session_t *peer,
+    uint32_t query,const uint8_t *args,size_t length,uint64_t now,uint8_t *out)
+{
+    uint64_t id,generation,epoch;
+    if (length!=16 || !enp_read_uint(args,length,0,4,&id) || !id ||
+        !enp_read_uint(args,length,4,4,&generation) ||
+        !enp_read_uint(args,length,8,8,&epoch)) return ENP_RESPONSE_INVALID_ARGUMENT;
+    hc_enp_permit_t *p=&peer->permit;
+    if (query<p->query_id) return ENP_RESPONSE_STALE;
+    const bool retry=query==p->query_id;
+    if (retry) {
+        if (p->request_id!=id || p->generation!=generation || p->epoch!=epoch)
+            return ENP_RESPONSE_INVALID_ARGUMENT;
+        if (p->status!=ENP_RESPONSE_OK) return p->status;
+        if (!p->deadline_us || now>=p->deadline_us || id<=peer->command_watermark)
+            goto stale;
+    } else {
+        /* Retire the previous permit even if the replacement is refused.
+         * Never regenerate a result for the same mutation ID. */
+        *p=(hc_enp_permit_t){.query_id=query,.request_id=(uint32_t)id,
+            .generation=(uint32_t)generation,.epoch=epoch,.status=ENP_RESPONSE_STALE};
+        if (id<=peer->command_watermark) return p->status;
+    }
+    uint64_t revision,captured;
+    const enp_response_status_t status=permit_safety(now,(uint32_t)generation,epoch,&revision,&captured);
+    if (status!=ENP_RESPONSE_OK) {
+        /* A transient copy failure on retry must not mint another permit. */
+        if (!retry || status==ENP_RESPONSE_SAFETY_BLOCKED) {
+            p->status=status;
+            p->deadline_us=0;
+        }
+        return status;
+    }
+    if (retry) {
+        if (revision!=p->incident_revision || captured>=p->deadline_us) goto stale;
+    } else {
+        if (now>UINT64_MAX-HC_PERMIT_LIFETIME_US ||
+            captured>=now+HC_PERMIT_LIFETIME_US ||
+            !hc_enp_random_nonzero(p->token,sizeof(p->token))) {
+            p->status=ENP_RESPONSE_NOT_READY;
+            return p->status;
+        }
+        p->incident_revision=revision;
+        p->deadline_us=now+HC_PERMIT_LIFETIME_US;
+        p->status=ENP_RESPONSE_OK;
+    }
+    const uint64_t remaining=(p->deadline_us-captured)/1000u;
+    if (!remaining) goto stale;
+    memcpy(out,args,16);
+    (void)enp_write_uint(out,44,16,8,p->incident_revision);
+    (void)enp_write_uint(out,44,24,4,remaining);
+    memcpy(out+28,p->token,ENP_TOKEN_SIZE);
+    return ENP_RESPONSE_OK;
+stale:
+    p->deadline_us=0;
+    p->status=ENP_RESPONSE_STALE;
+    return p->status;
+}
+
 hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
     const hc_provisioning_t *config, const hc_catalogue_t *catalogue,
     const hc_enp_ingress_t *ingress, uint64_t now_us,
@@ -63,7 +144,7 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
         view->body_length < REQUEST_FIXED) return HC_ENP_RX_IGNORED;
     const uint8_t kind = view->body[20];
     if (kind != ENP_GET_SUMMARY && kind != ENP_GET_CHUNK && kind != ENP_GET_STATE &&
-        kind != ENP_GET_SAFETY && kind != ENP_GET_INCIDENT && kind != ENP_GET_TELEMETRY && kind != ENP_GET_DIAGNOSTICS)
+        kind != ENP_GET_SAFETY && kind != ENP_GET_INCIDENT && kind != ENP_GET_TELEMETRY && kind != ENP_GET_DIAGNOSTICS && kind != ENP_GET_PERMIT)
         return HC_ENP_RX_IGNORED;
     const unsigned index = ingress->peer_index;
     hc_enp_peer_session_t *peer = &session->peers[index];
@@ -72,7 +153,8 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
         view->header.source_id != config->logical[index].id ||
         view->header.destination_id != config->device_id ||
         view->header.source_boot != peer->source_boot ||
-        view->header.destination_boot != session->boot_id)
+        view->header.destination_boot != session->boot_id ||
+        memcmp(view->body,peer->local_is_initiator?peer->initiator:peer->responder,ENP_TOKEN_SIZE))
         return HC_ENP_RX_IGNORED;
 
     uint64_t query, args_length;
@@ -84,7 +166,21 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
     uint8_t body[ENP_BODY_MAX] = {0};
     size_t data_length = 0;
     enp_response_status_t status;
-    if (!(config->logical[index].permissions & HC_PERMISSION_READ)) {
+    if (kind==ENP_GET_PERMIT) {
+        const hc_logical_peer_t *source=&config->logical[index];
+        const unsigned required=HC_PERMISSION_CONTROL|HC_PERMISSION_MANUAL_RECOVERY;
+        if (config->role!=HC_ROLE_EXECUTOR || source->role!=HC_ROLE_CONTROLLER ||
+            (source->permissions&required)!=required) {
+            if (session->metrics.unauthorized!=UINT64_MAX) ++session->metrics.unauthorized;
+            status=ENP_RESPONSE_UNAUTHORIZED;
+        } else if (peer->rx_ceiling<ENP_HEADER_SIZE+ENP_TAG_SIZE+RESPONSE_FIXED+44)
+            status=ENP_RESPONSE_INVALID_ARGUMENT;
+        else {
+            status=read_permit(peer,(uint32_t)query,view->body+REQUEST_FIXED,
+                (size_t)args_length,now_us,body+RESPONSE_FIXED);
+            if (status==ENP_RESPONSE_OK) data_length=44;
+        }
+    } else if (!(config->logical[index].permissions & HC_PERMISSION_READ)) {
         if (session->metrics.unauthorized != UINT64_MAX) ++session->metrics.unauthorized;
         status = ENP_RESPONSE_UNAUTHORIZED;
     } else if (!catalogue || !catalogue->ready)

@@ -25,6 +25,17 @@ typedef struct {
     uint8_t replies;
 } hc_hello_pending_t;
 
+/* One latest mutation receipt per installed session. A new HELLO install
+ * clears this record along with the tokens; boot and logical IDs are implicit
+ * in the owning immutable peer slot and session. Zero deadline = retired. */
+#define HC_PERMIT_LIFETIME_US UINT64_C(5000000)
+typedef struct {
+    uint32_t query_id, request_id, generation;
+    uint64_t epoch, incident_revision, deadline_us;
+    enp_response_status_t status;
+    uint8_t token[ENP_TOKEN_SIZE];
+} hc_enp_permit_t;
+
 /* Responder-side installed session. Retain source_boot and command watermark
  * even after token expiry, until a fresh handshake proves a new peer boot.
  * The command receipt service advances the watermark, not HELLO retries. */
@@ -34,6 +45,7 @@ typedef struct {
     uint8_t initiator[ENP_TOKEN_SIZE], responder[ENP_TOKEN_SIZE];
     uint16_t tx_ceiling, rx_ceiling;
     uint32_t rx_sequence, tx_sequence, command_watermark, probe_query;
+    hc_enp_permit_t permit;
     uint64_t rtt_count, rtt_sum_us, rtt_min_us, rtt_max_us, rtt_last_us;
 } hc_enp_peer_session_t;
 
