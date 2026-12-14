@@ -980,6 +980,10 @@ int main(void)
     assert(enp_write_uint(subscription,31,23,4,5000));
     assert(enp_write_uint(subscription,31,27,4,30000));
     EXCHANGE(ENP_SUBSCRIPTION,subscription,31);
+    assert(view.body[21]==ENP_RESPONSE_INVALID_ARGUMENT && !peer->subscription.mask);
+    peer->rx_ceiling=250;
+    assert(enp_write_uint(subscription,31,16,4,205));
+    EXCHANGE(ENP_SUBSCRIPTION,subscription,31);
     assert(view.body[21]==ENP_RESPONSE_OK && peer->subscription.mask==HC_SUB_SAFETY);
     /* Existing HELLO install resets the entire per-session permit record.
      * Duplicate CONFIRM must not reset it; verified in the earlier fixture. */
