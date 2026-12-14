@@ -2,7 +2,9 @@
 
 Verification-only XIAO ESP32-C3 project, ESP-IDF 5.5.1. Open this directory as a separate VS Code ESP-IDF project, target esp32c3. USB Serial/JTAG console. Actual connected C3 and 4 MiB embedded Flash confirmed by esptool; verify generated and installed partition tables before provisioning. No independent qualification, UI, recovery, or product firmware.
 
-M08.B.5.2: six authenticated HELLO INIT/CHALLENGE exchanges at ten-second intervals, up to three attempts per exchange. Logs MAC outcome separately from authenticated ENP reply. Elapsed time is local since first submission, includes retries if any; not one-way latency. No CONFIRM/READY, ONLINE, catalogue or control traffic at this checkpoint.
+Session Lifecycle block E: full authenticated HELLO INIT/CHALLENGE/CONFIRM/READY, cached summary comparison, all seven catalogue streams (record framing/count/CRC32, including approved metric reference CRCs), three correlated active Heartbeats, 13 s passive silence followed by retained-session summary, then an explicit fresh same-boot handshake and summary. One finite run, bounded retries and reconnect attempts; MAC outcomes separate from ENP success. No deliberate RF interruption or command/subscription producer. Expected current production counts: 1/13/12/19/19/18/281. Terminal result `SESSION/CATALOGUE TEST PASS` or `FAIL`; capture both logs through terminal result and final lamp report. Nominal procedure approximately tens of seconds, no independent peer qualification.
+
+For the current already-provisioned ESP32/C3 pair, keep both working NVS partitions unchanged. Flash only the normal application build (bootloader/partition table as generated if needed); do not regenerate credentials, Erase Flash, or write NVS. Existing common experimental PMK is valid; the canonical generator PMK applies only on a future coordinated provisioning.
 
 ## Offline setup
 
@@ -30,6 +32,6 @@ The example MACs are not real device addresses. Full direct links are generated 
 
 3. Each output ID directory contains a secret-bearing nvs.csv and nvs.bin. The master is 32 raw bytes and must never be copied to either device. Keep protected offline backups; do not share these files, raw NVS or potentially secret-bearing Core Dumps.
 4. Before separately authorized NVS writes, use ESP-IDF 5.5.1 parttool.py to read and securely back up each existing NVS partition, confirm actual partition name, offset and size, and confirm replacement is permitted. A full NVS image overwrites the partition, not just the enp namespace; do not write if other required NVS data would be lost. Do not Erase Flash. The tool does not write any device.
-5. Under authorized RF procedure, reset lamp before starting Test Peer, capture both Serial Monitor logs for about 60 s. No separate peer qualification. Stop if unexpected power state, reset, protection event or unstable operation.
+5. Under authorized RF procedure, reset lamp before starting Test Peer, capture both Serial Monitor logs through the terminal result and a final lamp report. No separate peer qualification. Stop if unexpected power state, reset, protection event or unstable operation.
 
 Provisioning contract: see chapter 09. Native checks exercise lamp format and authenticated responder with synthetic keys, not real SDK or RF.

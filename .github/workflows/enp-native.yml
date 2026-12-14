@@ -22,6 +22,8 @@ on:
       - 'verification/test_communication.py'
       - 'verification/test_provisioning.py'
       - 'verification/test_hello_probe.py'
+      - 'verification/espnow_test_peer/**'
+      - 'verification/check_test_peer.py'
       - 'verification/test_catalogue.py'
       - 'verification/catalogue_test.c'
       - 'tools/generate_enp_metrics.py'
@@ -85,6 +87,7 @@ jobs:
           python3 -B verification/test_communication.py
           python3 -B verification/test_provisioning.py
           python3 -B verification/test_hello_probe.py
+          python3 -B verification/check_test_peer.py
           python3 -B verification/test_catalogue.py
           python3 -B verification/test_control.py --cc gcc
           python3 -B verification/test_power.py --cc gcc
