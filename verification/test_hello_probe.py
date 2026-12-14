@@ -996,6 +996,7 @@ int main(void)
         !peer->subscription.mask && !peer->subscription.query_id && !peer->subscription.deadline_us);
     /* Ordinary owner drafts consume no sequence. Selecting the later
      * receipt before the earlier heartbeat yields increasing wire sequence. */
+    {
     lamp.defer_tx=true;
     const uint32_t seq_before=peer->tx_sequence;
     uint8_t hb[29]={0},ack[23]={0},first_draft[250],second_draft[250];
@@ -1023,6 +1024,7 @@ int main(void)
     peer->initiator[0]^=1;
     assert(hc_enp_session_finalize(&lamp,&cfg,0,time,first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_IGNORED);
     assert(!first_len && peer->tx_sequence==seq_before+2);
+    }
     #undef QUERY
     #undef EXCHANGE
     enp_auth_deinit(&client); hc_enp_session_deinit(&lamp);
