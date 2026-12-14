@@ -50,3 +50,9 @@ CONFIG_FREERTOS_RUN_TIME_COUNTER_TYPE_U64=y
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 CONFIG_ESP_COREDUMP_DATA_FORMAT_ELF=y
 CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT=y
+
+# M08.B.3 radio configuration defaults; effective generated config checked
+# by communication_config.h and initialization readback. No boot radio init.
+CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y
+CONFIG_ESP_WIFI_ESPNOW_MAX_ENCRYPT_NUM=7
+# CONFIG_ESP_WIFI_STA_DISCONNECTED_PM_ENABLE is not set

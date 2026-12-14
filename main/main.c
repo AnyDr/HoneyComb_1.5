@@ -18,6 +18,7 @@
 #include "system_transition_config.h"
 #include "animation_config.h"
 #include "input_config.h"
+#include "communication_config.h"
 #include "hc_bootstrap.h"
 #include "sdkconfig.h"
 

@@ -9,6 +9,10 @@ on:
       - 'verification/enp_codec_test.c'
       - 'verification/test_enp.py'
       - 'verification/enp/**'
+      - 'main/config/communication_config.h'
+      - 'verification/espnow_sdk_mock.h'
+      - 'verification/espnow_transport_test.c'
+      - 'verification/test_espnow_transport.py'
       - '.github/workflows/enp-native.yml'
 
 permissions:
@@ -50,3 +54,4 @@ jobs:
           test "$actual" = "$GITHUB_SHA"
           # Non-PIE avoids intermittent sanitizer shadow mapping conflicts.
           python3 -B verification/test_enp.py --cc gcc --cflags=-no-pie
+          python3 -B verification/test_espnow_transport.py

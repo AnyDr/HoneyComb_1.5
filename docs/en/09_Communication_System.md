@@ -20,8 +20,8 @@ flowchart TD
 | Parameter | Value |
 |---|---|
 | Transport | ESP-NOW, 2.4 GHz, STA without AP association |
-| Channel | Fixed common channel; initial 6; qualify region/RF/coexistence |
-| Channel width / power save | 20 MHz / disabled |
+| Channel | Fixed common channel; initial 6; initial country DE; qualify region/RF/coexistence |
+| Channel width / power save | HT20 / disabled, including disconnected PM |
 | Packet ceiling | STANDARD: 250 B (initial implementation); EXTENDED: up to 1470 B (future qualified profile), including application header |
 | ESP-NOW v1 / v2 payload limit | 250 / 1470 B |
 | SDK peer limit | 20 total; encrypted ≤17; default 7 |
@@ -34,7 +34,7 @@ flowchart TD
 | Service / progress target | Event-driven, check ≤50 ms / 1000 ms |
 | Application TWDT | No |
 | RX / TX queue | 8 / 8 packets; 4000 B payload capacity combined |
-| TX in flight | 1 |
+| TX in flight | 1; callback deadline 250 ms (initial, qualify) |
 
 SDK limits apply per radio interface/peer list, not the entire ecosystem. A broadcast peer, when used, occupies a total-list entry. Encrypted RX requires peers on both sides with matching LMK. No default PMK or unencrypted fallback. Channel 6 provisional; qualify actual country/channel/SDK config and Wi-Fi resource cost. Limits source: ESP-IDF 5.5.1 documentation below.
 
@@ -135,7 +135,9 @@ Communication group: transport readiness, channel, authorized/online peers, RSSI
 
 ENP 1.0 exact schemas, approved metric IDs and golden fixtures are defined in the [wire contract](../registers/ENP_Wire_Contract.md) and its normative [annex](../registers/ENP_Finalization.md). Catalogue bounds: 16 KiB each, 256 records except Diagnostic 384; 299 initial metrics (18 operational, 281 diagnostic). Passive session retention 30 min, separate from liveness; mandatory HMAC tag 16 B; Recovery permit bound to incident revision as well as generation/epoch. Specification approval does not establish qualification.
 
-M08.B.1 source: common [codec](../../main/communication/enp_codec.h) and [authentication](../../main/communication/enp_auth.h) implement STANDARD framing, checked little-endian integer fields, validated borrowed body views and static schemas. Mbed TLS context is caller-owned and reusable; no codec allocation. Authentication and structural validation are not session/permission/admission checks. Descriptor-dependent values, catalogue stream/CRC, wired framing, sessions and owner integration remain separate. No runtime initialization or radio/task changes. [Native harness](../../verification/test_enp.py) added; M08.B.2 qualification pending. [ESP-IDF 5.5.1 Mbed TLS source](https://github.com/espressif/mbedtls/tree/b5d87eaa6748b7a6fa70593178c08b4480e9b71e), md.h/constant_time.h/platform_util.h.
+M08.B.1 source: common [codec](../../main/communication/enp_codec.h) and [authentication](../../main/communication/enp_auth.h) implement STANDARD framing, checked little-endian integer fields, validated borrowed body views and static schemas. Mbed TLS context is caller-owned and reusable; no codec allocation. Authentication and structural validation are not session/permission/admission checks. Descriptor-dependent values, catalogue stream/CRC, wired framing, sessions and owner integration remain separate. No runtime initialization or radio/task changes. [Native harness](../../verification/test_enp.py) added; M08.B.2 native qualification PASS (CI run 49187211974); target/integrated checks pending. [ESP-IDF 5.5.1 Mbed TLS source](https://github.com/espressif/mbedtls/tree/b5d87eaa6748b7a6fa70593178c08b4480e9b71e), md.h/constant_time.h/platform_util.h.
+
+M08.B.3 [Transport Layer](../../main/communication/hc_espnow_transport.h) source applied; not invoked by bootstrap. Single future Communication owner, explicit validated PMK and 1..6 encrypted physical peers, no key persistence in this module, no broadcast or plaintext fallback. Configured DE/6/HT20/STA/RAM/no power save, readback before READY. NVS initialization does not erase; netif/default event loop retained until reset. Static RX queue 8, 250 B opaque payload ceiling, copied MAC/RSSI/time metadata, physical MAC filter and drop-new, no application authentication in callbacks. Gate plus active callback count, static lifetime and owner notification index 0. Single retained TX completion; 250 ms timeout or uncertain callback locks new TX, no automatic retry/restart. SDK NO_MEM rejection may be retried explicitly by owner. Explicit stop after completion/timeout; reverse acquired-handle cleanup, no claim of SDK internal teardown quiescence. TX queue and actual owner task remain B.4. Owner diagnostics record readback, validity, counts, sampled queue high-water, timestamps, callback latency and before/after heap; no application liveness/RTT yet. [SDK-double tests](../../verification/test_espnow_transport.py) added to existing CI; native run pending, real SDK/SMP/RF/resource qualification remains B.5. Sources: [ESP-NOW header](https://github.com/espressif/esp-idf/blob/v5.5.1/components/esp_wifi/include/esp_now.h), [Wi-Fi API](https://github.com/espressif/esp-idf/blob/v5.5.1/components/esp_wifi/include/esp_wifi.h), [Kconfig](https://github.com/espressif/esp-idf/blob/v5.5.1/components/esp_wifi/Kconfig), [netif API](https://github.com/espressif/esp-idf/blob/v5.5.1/components/esp_netif/include/esp_netif.h). SDK header ESP_NOW_MAX_ENCRYPT_PEER_NUM=6 versus Kconfig range 0..17; selected 6 within both, effective capacity >=6.
 
 ## 8. Registers and sources
 
