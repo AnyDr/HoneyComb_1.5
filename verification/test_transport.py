@@ -117,6 +117,7 @@ esp_err_t esp_timer_stop(esp_timer_handle_t timer);
 esp_err_t esp_timer_delete(esp_timer_handle_t timer);
 """,
     "freertos/FreeRTOS.h": """#pragma once
+#include <stddef.h> /* Matches ESP-IDF 5.5.1 FreeRTOS.h. */
 #include <stdint.h>
 #include "sdkconfig.h"
 #define configNUMBER_OF_CORES 2
