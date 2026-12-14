@@ -11,6 +11,8 @@ FIXTURE = r"""
 #include "hc_enp_read.h"
 #include "hc_enp_state.h"
 #include "hc_enp_safety.h"
+#include "hc_enp_metrics.h"
+#include "hc_telemetry_policy.h"
 #include "hc_emergency.h"
 #include "hc_snapshots.h"
 #include "animation_registry.h"
@@ -31,6 +33,10 @@ static hc_emergency_state_t state_authority;
 static bool control_copy=true, render_copy=true, authority_copy=true, authority_tx;
 static unsigned authority_reads, authority_churn;
 static hc_safety_snapshot_t safety_state;
+static hc_telemetry_snapshot_t telemetry_state;
+static bool telemetry_copy=true;
+bool hc_snapshots_get_telemetry(hc_telemetry_snapshot_t *s)
+{ if(!telemetry_copy) return false; *s=telemetry_state; return true; }
 static hc_shutdown_record_t incident_shutdown;
 static hc_recovery_record_t recovery_state;
 static bool safety_copy=true, shutdown_copy=true, recovery_copy=true;
@@ -174,6 +180,97 @@ static void safety_tests(uint64_t t)
     state_authority=(hc_emergency_state_t){0};
     safety_state=(hc_safety_snapshot_t){.revision=4,.timestamp_us=(int64_t)t};
     recovery_state=(hc_recovery_record_t){0};
+}
+static void telemetry_tests(uint64_t t)
+{
+    uint8_t page[166];
+    size_t length;
+    clock_us=(int64_t)t;
+    const int64_t release=(int64_t)t-20000000;
+    telemetry_state=(hc_telemetry_snapshot_t){.revision=8,.timestamp_us=(int64_t)t,
+        .release_us=release,.current={.enabled=true,.initialized=true,.calibration_available=true,
+        .latest_attempt={.available=true,.valid=true,.calibration_available=true,
+        .sequence=17,.started_us=(int64_t)t-1000,.completed_us=(int64_t)t-500,
+        .valid_samples=HC_CURRENT_SAMPLE_COUNT,.current_ua=-12345,.power_uw=-148140,
+        .extrapolated=true}},.temperature={.enabled=true,.initialized=true,
+        .latest_attempt={.available=true,.valid=true,.sampled_valid=true,.sequence=8,
+        .started_us=(int64_t)t-1000,.sampled_us=(int64_t)t-700,.completed_us=(int64_t)t-500,
+        .temperature_q4=-16}},.energy={.initialized=true,.peak_valid=true,
+        .peak_current_ua=123,.peak_power_uw=1476,.accounted_us=99,.extrapolated_us=3,
+        .session={.uwh=42},.intervals_accounted=2}};
+    uint16_t cursor=0;
+    unsigned seen=0;
+    while(cursor!=UINT16_MAX) {
+        assert(hc_enp_telemetry_read(7,cursor,t,page,sizeof(page),&length)==ENP_RESPONSE_OK);
+        assert(length<=166 && page[0]==7 && value(page,length,2,2)==cursor &&
+               value(page,length,6,8)==t && value(page,length,14,8)==t && page[22]);
+        size_t pos=23;
+        for(unsigned j=0;j<page[22];++j,++seen) {
+            assert(value(page,length,pos,2)==0x0701u+seen);
+            unsigned q=(unsigned)value(page,length,pos+2,2),width=page[pos+4];
+            if(seen==0 || seen==1) {
+                assert((q&(ENP_QUALITY_VALID|ENP_QUALITY_FRESH|ENP_QUALITY_EXTRAPOLATED))==
+                       (ENP_QUALITY_VALID|ENP_QUALITY_FRESH|ENP_QUALITY_EXTRAPOLATED));
+                assert(width==8 && value(page,length,pos+5,8)==17 &&
+                    value(page,length,pos+13,8)==t-500);
+                assert(value(page,length,pos+21,8)==(uint64_t)(int64_t)(seen?-148140:-12345));
+                assert(!!(q&ENP_QUALITY_CALCULATED)==(seen==1));
+            } else if(seen==2) {
+                assert(width==2 && value(page,length,pos+21,2)==(uint16_t)-16 &&
+                       value(page,length,pos+13,8)==t-700);
+            } else if(seen==7||seen==8||seen==11||seen==12||seen==15) {
+                assert(!width && !q);
+            } else {
+                assert(width==8 && (q&ENP_QUALITY_VALID) && !(q&ENP_QUALITY_SEQUENCE_VALID));
+                if(seen==9||seen==10) assert((q&ENP_QUALITY_HISTORICAL) &&
+                    !(q&ENP_QUALITY_TIMESTAMP_VALID));
+                else assert(value(page,length,pos+13,8)==t);
+            }
+            pos+=21+width;
+        }
+        assert(pos==length);
+        cursor=(uint16_t)value(page,length,4,2);
+        assert(cursor==UINT16_MAX||cursor==seen);
+    }
+    assert(seen==18);
+    clock_us+=(int64_t)HC_CURRENT_CACHE_MAX_AGE_US+1000;
+    assert(hc_enp_telemetry_read(7,0,t,page,sizeof(page),&length)==ENP_RESPONSE_OK);
+    unsigned q=(unsigned)value(page,length,25,2);
+    assert((q&ENP_QUALITY_STALE) && !(q&ENP_QUALITY_FRESH) &&
+           value(page,length,36,8)==t-500);
+    telemetry_state.current.latest_attempt.saturated=true;
+    telemetry_state.temperature.latest_attempt.valid=false;
+    telemetry_state.temperature.latest_attempt.sampled_valid=false;
+    telemetry_state.temperature.latest_attempt.sensor_status=HC_DS18B20_MISSING;
+    assert(hc_enp_telemetry_read(7,0,t,page,sizeof(page),&length)==ENP_RESPONSE_OK);
+    q=(unsigned)value(page,length,25,2);
+    assert((q&ENP_QUALITY_SATURATED) && (q&ENP_QUALITY_ERROR) && page[27]==0);
+    q=(unsigned)value(page,length,67,2);
+    assert((q&ENP_QUALITY_ERROR) && !(q&ENP_QUALITY_TIMESTAMP_VALID) && page[69]==0);
+    telemetry_state.energy.dc_overflow=true;
+    assert(hc_enp_telemetry_read(7,3,t,page,sizeof(page),&length)==ENP_RESPONSE_OK);
+    assert(page[27]==0 && (value(page,length,25,2)&ENP_QUALITY_ERROR));
+    assert(hc_enp_telemetry_read(1,0,t,page,sizeof(page),&length)==ENP_RESPONSE_UNSUPPORTED && !length);
+    assert(hc_enp_telemetry_read(7,18,t,page,sizeof(page),&length)==ENP_RESPONSE_INVALID_ARGUMENT);
+    assert(hc_enp_telemetry_read(7,9,t,page,51,&length)==ENP_RESPONSE_INVALID_ARGUMENT);
+    assert(hc_enp_telemetry_read(7,9,t,page,52,&length)==ENP_RESPONSE_OK &&
+           length==52 && page[22]==1 && value(page,length,4,2)==10);
+    telemetry_copy=false;
+    assert(hc_enp_telemetry_read(7,0,t,page,sizeof(page),&length)==ENP_RESPONSE_BUSY);
+    telemetry_copy=true;
+    telemetry_state.current.enabled=false;
+    assert(hc_enp_telemetry_read(7,0,t,page,sizeof(page),&length)==ENP_RESPONSE_OK &&
+           !value(page,length,25,2) && !page[27]);
+    telemetry_state.energy.psu_model_qualified=true;
+    telemetry_state.energy.ac_power_valid=true;
+    telemetry_state.energy.last_attempt_sequence=17;
+    telemetry_state.energy.ac_power_uw=900;
+    telemetry_state.current.enabled=true;
+    telemetry_state.current.latest_attempt.saturated=false;
+    assert(hc_enp_telemetry_read(7,12,t,page,sizeof(page),&length)==ENP_RESPONSE_OK &&
+           page[27]==8 && value(page,length,44,8)==900 &&
+           value(page,length,36,8)==t-500 && (value(page,length,25,2)&ENP_QUALITY_STALE));
+    clock_us=(int64_t)t;
 }
 static unsigned rng=1;
 void esp_fill_random(void *p,size_t n) { memset(p,(int)rng++,n); }
@@ -459,6 +556,29 @@ int main(void)
         } else assert(written==84);
         assert(peer->last_exchange_us==last_valid && peer->command_watermark==43);
     }
+    telemetry_tests(time);
+    request[20]=ENP_GET_TELEMETRY; request[21]=3;
+    request[23]=7; request[24]=0; request[25]=0;
+    peer->rx_ceiling=189;
+    for(unsigned scenario=0;scenario<5;++scenario) {
+        if(scenario==1) request[23]=1;
+        if(scenario==2) {request[23]=7; request[24]=18;}
+        if(scenario==3) {request[24]=0; cfg.logical[0].permissions=0;}
+        if(scenario==4) {cfg.logical[0].permissions=HC_PERMISSION_READ; telemetry_copy=false;}
+        ++h.sequence; rx.received_us=++time; clock_us=(int64_t)time;
+        assert(enp_auth_encode(&client,cfg.logical[0].key,&h,request,26,rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+        assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
+        assert(hc_enp_read_request(&lamp,&cfg,&cat,&ingress,time,reply,sizeof(reply),&written)==HC_ENP_RX_REPLY);
+        assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK);
+        static const uint8_t statuses[]={ENP_RESPONSE_OK,ENP_RESPONSE_UNSUPPORTED,
+            ENP_RESPONSE_INVALID_ARGUMENT,ENP_RESPONSE_UNAUTHORIZED,ENP_RESPONSE_BUSY};
+        assert(view.body[20]==ENP_GET_TELEMETRY && view.body[21]==statuses[scenario]);
+        if(!scenario) {
+            assert(written<=189 && view.body[24]==7 && view.body[46]>0);
+            last_valid=time;
+        } else assert(written==84);
+        assert(peer->last_exchange_us==last_valid && peer->command_watermark==43);
+    }
     enp_auth_deinit(&client); hc_enp_session_deinit(&lamp);
     assert(!lamp.boot_id && !lamp.auth.ready);
     return 0;
@@ -483,9 +603,9 @@ def main():
         subprocess.run(["gcc","-std=c11","-Wall","-Wextra","-Werror","-O1","-g",
                         "-fsanitize=address,undefined","-fno-sanitize-recover=all","-no-pie",
                         "-I",str(tmp),"-I",str(src),"-I",str(ROOT/"main/animations"),
-                        "-I",str(ROOT/"main/core"),"-I",str(ROOT/"main/config"),
+                        "-I",str(ROOT/"main/core"),"-I",str(ROOT/"main/config"),"-I",str(ROOT/"main/telemetry"),
                         str(src/"enp_codec.c"),str(src/"enp_auth.c"),
-                        str(src/"hc_enp_catalogue.c"),str(src/"hc_enp_read.c"),str(src/"hc_enp_state.c"),str(src/"hc_enp_safety.c"),
+                        str(src/"hc_enp_catalogue.c"),str(src/"hc_enp_read.c"),str(src/"hc_enp_state.c"),str(src/"hc_enp_safety.c"),str(src/"hc_enp_metrics.c"),
                         str(src/"hc_enp_session.c"),str(tmp/"fixture.c"),"-lmbedcrypto",
                         "-o",str(tmp/"test")],check=True)
         subprocess.run([str(tmp/"test")],check=True)
@@ -493,6 +613,7 @@ def main():
     print("PASS: authenticated catalogue summary/chunk, retry, CRC/version and range/ceiling/permission rejection, liveness isolation")
     print("PASS: real GET_STATE serializer and authenticated dispatch with owner doubles, canonical validity, confirmed history, authority transition retry, permission and errors")
     print("PASS: safety/incident wire fields, absent record, retained trip, clear timestamp, authority-only, busy and authenticated read responses")
+    print("PASS: operational telemetry mapping, page bounds/cursors, signed values, source freshness, sensor failures, N/A, PSU/energy validity and authenticated responses")
     print("NOT RUN: target RNG, actual ESP-NOW, initiator, real Registry projection or command authorization")
 
 
