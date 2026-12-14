@@ -1,5 +1,5 @@
-/* Verification-only ENP initiator. One owner, one outstanding transaction,
- * no command, subscription, recovery, UI or product firmware. */
+/* Verification-only ENP initiator. One owner, one outstanding transaction.
+ * Isolated STANDBY command checks only: no ON, recovery, subscriptions or UI. */
 #include <inttypes.h>
 #include <string.h>
 #include "esp_log.h"
@@ -98,7 +98,10 @@ static bool match(const expectation_t *expected, const hc_espnow_rx_t *rx,
             if (result == HC_ENP_RX_ERROR) transport_ok = false;
             if (result != HC_ENP_RX_HANDLED) return false;
         } else {
-            if (view.body[20] != expected->kind ||
+            uint64_t kind;
+            const size_t width=expected->type==ENP_COMMAND_ACK?2:1;
+            if (!enp_read_uint(view.body,view.body_length,20,width,&kind) ||
+                kind!=expected->kind ||
                 !enp_read_uint(view.body, view.body_length, 16, 4, &query) ||
                 query != expected->query) return false;
         }
@@ -215,9 +218,10 @@ static bool connect(void)
     return false;
 }
 
-static bool read_query(uint8_t kind, const uint8_t *args, size_t length, answer_t *answer)
+static bool read_query_status(uint8_t kind, const uint8_t *args, size_t length,
+                              uint8_t want, answer_t *answer)
 {
-    uint8_t body[36] = {0}, packet[ENP_STANDARD_MAX];
+    uint8_t body[39] = {0}, packet[ENP_STANDARD_MAX];
     if (length > sizeof(body)-23 || query_id == UINT32_MAX) return false;
     const uint32_t query = ++query_id;
     body[20] = kind;
@@ -230,7 +234,7 @@ static bool read_query(uint8_t kind, const uint8_t *args, size_t length, answer_
         if (hc_enp_session_encode(&session, &config, 0, now(), ENP_REQUEST,
             body, 23+length, packet, sizeof(packet), &written) != HC_ENP_RX_REPLY) return false;
         if (exchange(packet, written, &expected, answer)) {
-            if (answer->body[21] == ENP_RESPONSE_OK) return true;
+            if (answer->body[21] == want) return true;
             ESP_LOGW(TAG, "READ kind=%u query=%" PRIu32 " status=%u",
                      (unsigned)kind, query, (unsigned)answer->body[21]);
             /* A contended owner copy is not a permanent failure. Retry
@@ -244,6 +248,11 @@ static bool read_query(uint8_t kind, const uint8_t *args, size_t length, answer_
     }
     ESP_LOGW(TAG, "READ kind=%u query=%" PRIu32 " no valid response", (unsigned)kind, query);
     return false;
+}
+
+static bool read_query(uint8_t kind,const uint8_t *args,size_t length,answer_t *answer)
+{
+    return read_query_status(kind,args,length,ENP_RESPONSE_OK,answer);
 }
 
 static bool wake_summary(void)
@@ -519,8 +528,11 @@ static bool verify_state_and_safety(void)
 static bool metric_invariant(uint16_t id,uint8_t width,uint64_t raw)
 {
     if (id==0x0708 || id==0x0709 || id==0x070c || id==0x070d || id==0x0710 ||
-        id==0x0601 || id==0x0602 || (id>=0x0a0e && id<=0x0a10) ||
+        id==0x0601 || id==0x0602 ||
         (id>=0x0a44 && id<=0x0a69)) return width==0;
+    /* Before this run's first command the receipt service is valid and empty. */
+    if (id==0x0a0e || id==0x0a0f) return width==8 && raw==0;
+    if (id==0x0a10) return width==1 && raw==0;
     if (id>=0x0120 && id<=0x0157) {
         const unsigned f=(id-0x0120u)%8u;
         if (f==4) return width==1 && raw==1;  /* task operational */
@@ -551,7 +563,8 @@ static void log_selected(uint16_t id,uint8_t type,uint16_t quality,
         (id>=0x0101 && id<=0x0108) || id==0x0153 || id==0x0156 ||
         id==0x0720 || id==0x0722 || id==0x0727 ||
         id==0x0a05 || id==0x0a06 || id==0x0a07 || id==0x0a0a ||
-        id==0x0a0b || id==0x0a0c || id==0x0a0d || id==0x0a13 ||
+        id==0x0a0b || id==0x0a0c || id==0x0a0d ||
+        (id>=0x0a0e && id<=0x0a10) || id==0x0a13 ||
         id==0x0a14 || id==0x0a41 || id==0x0a43 || id==0x0a44;
     if (!selected) return;
     if (!width) {
@@ -646,6 +659,169 @@ static bool verify_application_reads(void)
     return true;
 }
 
+/* Read a bounded consecutive diagnostic slice; codec already verifies
+ * whole sample framing. No new lamp API or execution ACK. */
+typedef struct { uint8_t width; uint64_t raw; } observation_t;
+static bool observe(uint8_t group,uint16_t cursor,uint16_t first_id,
+                    observation_t *out,size_t count)
+{
+    size_t done=0;
+    while (done<count) {
+        uint8_t args[3]={group,0,0};
+        answer_t answer;
+        if (!enp_write_uint(args,3,1,2,cursor) ||
+            !read_query(ENP_GET_DIAGNOSTICS,args,3,&answer) || answer.length<47)
+            return false;
+        const uint8_t *p=answer.body+24;
+        const size_t n=answer.length-24;
+        uint64_t first,next;
+        if (p[0]!=group || p[1] || !p[22] ||
+            !enp_read_uint(p,n,2,2,&first) || first!=cursor ||
+            !enp_read_uint(p,n,4,2,&next)) return false;
+        size_t pos=23;
+        for (unsigned i=0;i<p[22];++i) {
+            uint64_t id,q,raw=0;
+            if (pos>n || n-pos<21) return false;
+            const uint8_t width=p[pos+4];
+            if (width>n-pos-21 || !enp_read_uint(p,n,pos,2,&id) ||
+                !enp_read_uint(p,n,pos+2,2,&q) ||
+                !!(q&ENP_QUALITY_VALID)!=!!width ||
+                (width && !enp_read_uint(p,n,pos+21,width,&raw))) return false;
+            if (done<count) {
+                if (id!=(uint64_t)first_id+done) return false;
+                out[done++]=(observation_t){.width=width,.raw=raw};
+            }
+            pos+=21u+width;
+        }
+        if (pos!=n) return false;
+        hc_enp_session_note_exchange(peer(),answer.received_us);
+        if (done<count) {
+            if (next!=cursor+p[22] || next>=UINT16_MAX) return false;
+            cursor=(uint16_t)next;
+        }
+    }
+    return true;
+}
+
+/* Source 2 = ESP-NOW, internal completion results 5 UNSUPPORTED,
+ * 6 NO_CHANGE, 9 INVALID_STATE (ENP Finalization section 11).
+ * The latest completion is observed, not inferred from receipt ACCEPTED. */
+static bool completed(uint32_t id,uint16_t op,uint8_t result,uint64_t accepted)
+{
+    for (unsigned i=0;i<5;++i) {
+        observation_t v[7];
+        if (!observe(3,2,0x0303,v,7) || v[0].width!=4 || v[0].raw!=accepted)
+            return false;
+        if (v[3].width==1 && v[4].width==2 && v[5].width==1 && v[6].width==4 &&
+            v[6].raw==id) {
+            if (v[3].raw!=2 || v[4].raw!=op || v[5].raw!=result) return false;
+            ESP_LOGI(TAG,"CONTROL completion request=%" PRIu32 " op=%u result=%u accepted_total=%" PRIu64 " PASS",
+                id,(unsigned)op,(unsigned)result,accepted);
+            return true;
+        }
+        if (!idle_until(now()+UINT64_C(50000))) return false;
+    }
+    return false;
+}
+
+static bool command_receipt(uint32_t id,uint16_t op,uint64_t epoch,uint32_t generation,
+                            const uint8_t *args,size_t length,uint8_t expected_receipt)
+{
+    /* Deliberately no automatic ON, toggle, recovery intent or actual OTA. */
+    if (!id || length>8 || (length && !args) ||
+        (op!=ENP_POWER_OFF && op!=ENP_SET_BRIGHTNESS && op!=ENP_OTA_START)) return false;
+    uint8_t body[44]={0},packet[ENP_STANDARD_MAX];
+    if (!enp_write_uint(body,sizeof(body),16,4,id) ||
+        !enp_write_uint(body,sizeof(body),20,2,op) ||
+        !enp_write_uint(body,sizeof(body),22,8,epoch) ||
+        !enp_write_uint(body,sizeof(body),30,4,generation)) return false;
+    body[34]=ENP_INTENT_AUTOMATION;
+    body[35]=(uint8_t)length;
+    if (length) memcpy(body+36,args,length);
+    const expectation_t expected={.type=ENP_COMMAND_ACK,.kind=(uint8_t)op,.query=id};
+    for (unsigned i=0;i<HC_HELLO_MAX_REPLIES && transport_ok;++i) {
+        size_t written;
+        answer_t answer;
+        if (hc_enp_session_encode(&session,&config,0,now(),ENP_COMMAND,body,36+length,
+            packet,sizeof(packet),&written)!=HC_ENP_RX_REPLY) return false;
+        if (!exchange(packet,written,&expected,&answer)) continue;
+        if (answer.length!=23) return false;
+        ESP_LOGI(TAG,"COMMAND request=%" PRIu32 " op=%u receipt=%u expected=%u attempt=%u",
+            id,(unsigned)op,(unsigned)answer.body[22],(unsigned)expected_receipt,i+1);
+        if (answer.body[22]!=expected_receipt) return false;
+        if (expected_receipt==ENP_RECEIPT_ACCEPTED)
+            hc_enp_session_note_exchange(peer(),answer.received_us);
+        return true;
+    }
+    ESP_LOGE(TAG,"COMMAND request=%" PRIu32 " outcome unknown; stop without new ID",id);
+    return false;
+}
+
+static bool command_tests(void)
+{
+    answer_t answer;
+    if (!read_query(ENP_GET_STATE,NULL,0,&answer) || answer.length!=24+ENP_STATE_SIZE)
+        return false;
+    uint8_t desired[17];
+    const uint8_t *state=answer.body+24;
+    uint64_t validity,epoch,generation;
+    if (!enp_read_uint(state,ENP_STATE_SIZE,20,2,&validity) || (validity&23)!=23 ||
+        (validity&8) || state[22]!=2 || state[23] || state[24]!=1 || state[25]!=2 || state[26] ||
+        !enp_read_uint(state,ENP_STATE_SIZE,35,4,&generation) || generation ||
+        !enp_read_uint(state,ENP_STATE_SIZE,39,8,&epoch) || epoch==UINT64_MAX)
+        return false;
+    memcpy(desired,state+47,sizeof(desired));
+    observation_t baseline[7];
+    if (!observe(3,2,0x0303,baseline,7) || baseline[0].width!=4 ||
+        baseline[0].raw>UINT32_MAX-2u) return false;
+    const uint64_t accepted=baseline[0].raw;
+    const uint32_t gen=(uint32_t)generation;
+    /* No command producer other than this fixture during the isolated run. */
+    if (!command_receipt(1,ENP_POWER_OFF,epoch,gen,NULL,0,ENP_RECEIPT_ACCEPTED) ||
+        !completed(1,ENP_POWER_OFF,6,accepted+1) ||
+        !command_receipt(1,ENP_POWER_OFF,epoch,gen,NULL,0,ENP_RECEIPT_ACCEPTED) ||
+        !command_receipt(1,ENP_POWER_OFF,epoch+1,gen,NULL,0,ENP_RECEIPT_REQUEST_ID_CONFLICT) ||
+        !command_receipt(2,ENP_POWER_OFF,epoch+1,gen,NULL,0,ENP_RECEIPT_SAFETY_BLOCKED) ||
+        !completed(1,ENP_POWER_OFF,6,accepted+1)) return false;
+    const uint8_t brightness=42;
+    if (!command_receipt(3,ENP_SET_BRIGHTNESS,epoch,gen,&brightness,1,ENP_RECEIPT_ACCEPTED) ||
+        !completed(3,ENP_SET_BRIGHTNESS,9,accepted+2) ||
+        !command_receipt(4,ENP_OTA_START,epoch,gen,NULL,0,ENP_RECEIPT_UNSUPPORTED) ||
+        !completed(3,ENP_SET_BRIGHTNESS,9,accepted+2)) return false;
+
+    /* Automated test identity must have no recovery permission. Test only
+     * the denied permit request, never send a recovery POWER_ON. */
+    uint8_t permit[16]={0};
+    if (!enp_write_uint(permit,16,0,4,5) ||
+        !enp_write_uint(permit,16,4,4,gen) ||
+        !enp_write_uint(permit,16,8,8,epoch) ||
+        !read_query_status(ENP_GET_PERMIT,permit,16,ENP_RESPONSE_UNAUTHORIZED,&answer) ||
+        answer.length!=24) return false;
+    ESP_LOGI(TAG,"GET_PERMIT unauthorized automated peer PASS");
+
+    const uint64_t boot=peer()->source_boot;
+    uint8_t old_token[16]; memcpy(old_token,peer()->responder,sizeof(old_token));
+    if (!connect() || peer()->source_boot!=boot ||
+        !memcmp(old_token,peer()->responder,sizeof(old_token)) ||
+        !wake_summary() ||
+        !command_receipt(3,ENP_SET_BRIGHTNESS,epoch,gen,&brightness,1,ENP_RECEIPT_ACCEPTED) ||
+        !completed(3,ENP_SET_BRIGHTNESS,9,accepted+2)) return false;
+    observation_t receipts[3];
+    /* Wait one ordinary owner service interval, not a new command. */
+    if (!idle_until(now()+UINT64_C(100000)) ||
+        !observe(10,13,0x0a0e,receipts,3) ||
+        receipts[0].width!=8 || receipts[0].raw<2 ||
+        receipts[1].width!=8 || receipts[1].raw<2 ||
+        receipts[2].width!=1 || receipts[2].raw!=4) return false;
+    ESP_LOGI(TAG,"RECEIPTS duplicates=%" PRIu64 " retransmissions=%" PRIu64 " records=%" PRIu64 " PASS",
+        receipts[0].raw,receipts[1].raw,receipts[2].raw);
+    if (!read_query(ENP_GET_STATE,NULL,0,&answer) || answer.length!=24+ENP_STATE_SIZE ||
+        memcmp(desired,answer.body+24+47,sizeof(desired)) ||
+        !verify_state_and_safety()) return false;
+    ESP_LOGI(TAG,"COMMAND SERVICES PASS: isolated STANDBY; no ON, no latch clear, no settings mutation");
+    return true;
+}
+
 static bool run(void)
 {
     if (!connect() || !wake_summary() || !verify_catalogues() || !active_heartbeat()) return false;
@@ -675,7 +851,7 @@ static bool run(void)
         return false;
     }
     ESP_LOGI(TAG,"Reconnect PASS: new tokens, same boot, summary unchanged");
-    return verify_application_reads();
+    return verify_application_reads() && command_tests();
 }
 
 void app_main(void)
@@ -705,8 +881,8 @@ void app_main(void)
     transport_ok=hc_espnow_get_diagnostics(&radio)&&!memcmp(radio.mac,config.mac,6)&&
         hc_enp_session_init(&session);
     const bool passed=transport_ok&&run();
-    ESP_LOGI(TAG,"SESSION/CATALOGUE/READ TEST %s; MACsuccess=%" PRIu32 " MACfail=%" PRIu32
-             " transport_ok=%d; no commands",passed?"PASS":"FAIL",mac_success,mac_fail,transport_ok);
+    ESP_LOGI(TAG,"SESSION/CATALOGUE/READ/COMMAND TEST %s; MACsuccess=%" PRIu32 " MACfail=%" PRIu32
+             " transport_ok=%d; isolated STANDBY only",passed?"PASS":"FAIL",mac_success,mac_fail,transport_ok);
     hc_enp_session_deinit(&session);
     hc_provisioning_clear(&config);
     for (unsigned i=0;i<5;++i) {
