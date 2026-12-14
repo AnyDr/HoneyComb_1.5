@@ -994,6 +994,35 @@ int main(void)
     assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_REPLY);
     assert(!peer->permit.deadline_us && !peer->permit.query_id && peer->command_watermark==76 &&
         !peer->subscription.mask && !peer->subscription.query_id && !peer->subscription.deadline_us);
+    /* Ordinary owner drafts consume no sequence. Selecting the later
+     * receipt before the earlier heartbeat yields increasing wire sequence. */
+    lamp.defer_tx=true;
+    const uint32_t seq_before=peer->tx_sequence;
+    uint8_t hb[29]={0},ack[23]={0},first_draft[250],second_draft[250];
+    size_t first_len,second_len;
+    hb[16]=ENP_HEARTBEAT_REPLY;
+    assert(enp_write_uint(hb,sizeof(hb),17,4,77));
+    assert(enp_write_uint(hb,sizeof(hb),21,8,time));
+    assert(enp_write_uint(ack,sizeof(ack),16,4,76));
+    assert(enp_write_uint(ack,sizeof(ack),20,2,ENP_POWER_OFF));
+    ack[22]=ENP_RECEIPT_RATE_LIMITED;
+    assert(hc_enp_session_encode(&lamp,&cfg,0,time,ENP_HEARTBEAT,hb,sizeof(hb),
+        first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_REPLY);
+    assert(hc_enp_session_encode(&lamp,&cfg,0,time,ENP_COMMAND_ACK,ack,sizeof(ack),
+        second_draft,sizeof(second_draft),&second_len)==HC_ENP_RX_REPLY);
+    assert(peer->tx_sequence==seq_before);
+    assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,first_draft,first_len,&view)==ENP_AUTH_FAILED);
+    assert(hc_enp_session_finalize(&lamp,&cfg,0,time,second_draft,sizeof(second_draft),&second_len)==HC_ENP_RX_REPLY);
+    assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,second_draft,second_len,&view)==ENP_OK &&
+        view.header.sequence==seq_before+1);
+    assert(hc_enp_session_finalize(&lamp,&cfg,0,time,first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_REPLY);
+    assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,first_draft,first_len,&view)==ENP_OK &&
+        view.header.sequence==seq_before+2);
+    assert(hc_enp_session_encode(&lamp,&cfg,0,time,ENP_HEARTBEAT,hb,sizeof(hb),
+        first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_REPLY);
+    peer->initiator[0]^=1;
+    assert(hc_enp_session_finalize(&lamp,&cfg,0,time,first_draft,sizeof(first_draft),&first_len)==HC_ENP_RX_IGNORED);
+    assert(!first_len && peer->tx_sequence==seq_before+2);
     #undef QUERY
     #undef EXCHANGE
     enp_auth_deinit(&client); hc_enp_session_deinit(&lamp);

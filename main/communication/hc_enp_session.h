@@ -80,6 +80,7 @@ typedef struct {
 
 typedef struct {
     enp_auth_t auth;
+    bool defer_tx; /* Communication owner only; never transmit an unsigned draft. */
     uint64_t boot_id;
     hc_hello_pending_t pending[HC_PROVISION_MAX_PEERS];
     hc_enp_peer_session_t peers[HC_PROVISION_MAX_PEERS];
@@ -108,10 +109,17 @@ hc_enp_availability_t hc_enp_session_availability(const hc_enp_peer_session_t *p
 void hc_enp_session_note_exchange(hc_enp_peer_session_t *peer, uint64_t received_us);
 /* Encode an ordinary packet in the current session; body starts with a
  * reserved 16-byte token field, filled here. Sequence is consumed on encode,
- * never reused after enqueue rejection. Retires before u32 wrap. */
+ * never reused after submission rejection. Retires before u32 wrap.
+ * In defer_tx mode return a local unsigned draft (sequence placeholder 1),
+ * finalized only after priority selection. Other callers encode immediately. */
 hc_enp_rx_result_t hc_enp_session_encode(hc_enp_session_t *session,
     const hc_provisioning_t *config, unsigned index, uint64_t now_us, uint8_t type,
     uint8_t *body, size_t body_length, uint8_t *packet, size_t capacity, size_t *written);
+/* Finalize a selected local ordinary draft: current tokens, boot, lifetime,
+ * then assign actual sequence and HMAC. Never transmit a draft. */
+hc_enp_rx_result_t hc_enp_session_finalize(hc_enp_session_t *session,
+    const hc_provisioning_t *config,unsigned index,uint64_t now_us,
+    uint8_t *packet,size_t capacity,size_t *written);
 /* PROBE only when caller explicitly has an active lease/control exchange.
  * At most one outstanding query per peer; after 2 s it may be replaced.
  * Timestamp is local encode time (RTT includes owner queue delay). */

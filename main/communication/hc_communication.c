@@ -16,9 +16,17 @@
 #include "hc_task_entries.h"
 #include "hc_tasks.h"
 
+typedef enum {
+    HC_TX_SAFETY,HC_TX_RECEIPT,HC_TX_PROTOCOL,HC_TX_STATE,
+    HC_TX_TELEMETRY,HC_TX_DIAGNOSTICS,HC_TX_CATALOGUE,HC_TX_RAW,
+    HC_TX_CLASS_COUNT
+} hc_tx_priority_t;
+#define HC_TX_REPLY_MAX_AGE_US HC_HELLO_STAGE_US
 typedef struct {
+    uint64_t queued_us;
     uint16_t length;
-    uint8_t destination[HC_ESPNOW_MAC_SIZE];
+    uint8_t destination[HC_ESPNOW_MAC_SIZE],priority,peer_index;
+    bool draft;
     uint8_t data[ENP_STANDARD_MAX];
 } hc_comm_tx_t;
 
@@ -26,7 +34,8 @@ static TaskHandle_t s_owner;
 static bool s_radio_attempted, s_tx_pending, s_cleanup_needed;
 static unsigned s_cleanup_attempts;
 static hc_comm_tx_t s_tx[HC_ESPNOW_TX_DEPTH];
-static unsigned s_read, s_count;
+static unsigned s_count;
+static uint8_t s_tx_rr[HC_TX_CLASS_COUNT];
 static hc_communication_metrics_t s_metrics;
 static hc_provisioning_t s_provisioning;
 static hc_enp_session_t s_session;
@@ -100,23 +109,90 @@ static bool unicast(const uint8_t *mac)
     return bits != 0;
 }
 
-esp_err_t hc_communication_enqueue(const uint8_t destination[HC_ESPNOW_MAC_SIZE],
-                                   const uint8_t *packet, size_t length)
+static void remove_tx(unsigned index)
 {
-    if (!owner() || s_metrics.status != HC_SUBSYSTEM_READY) return ESP_ERR_INVALID_STATE;
-    if (!unicast(destination) || !packet || length == 0 || length > ENP_STANDARD_MAX)
+    --s_count;
+    if (index<s_count) memmove(s_tx+index,s_tx+index+1,(s_count-index)*sizeof(s_tx[0]));
+}
+
+/* Eight shared slots. Higher priority may replace the newest lowest-class
+ * entry; accepted commands/incident remain in their owners. Equal priority
+ * is FIFO within peer, rotating across logical peers. */
+static esp_err_t queue_tx(const uint8_t *destination,const uint8_t *packet,size_t length,
+    hc_tx_priority_t priority,unsigned peer_index,bool draft,uint64_t now)
+{
+    if (!owner() || s_metrics.status!=HC_SUBSYSTEM_READY) return ESP_ERR_INVALID_STATE;
+    if (!unicast(destination) || !packet || !length || length>ENP_STANDARD_MAX ||
+        priority>=HC_TX_CLASS_COUNT || peer_index>HC_PROVISION_MAX_PEERS)
         return ESP_ERR_INVALID_ARG;
-    if (s_count == HC_ESPNOW_TX_DEPTH) {
+    if (s_count==HC_ESPNOW_TX_DEPTH) {
+        unsigned victim=0;
+        for (unsigned i=1;i<s_count;++i)
+            if (s_tx[i].priority>=s_tx[victim].priority) victim=i;
         inc(&s_metrics.tx_queue_drops);
-        return ESP_ERR_NO_MEM;
+        if (s_tx[victim].priority<=priority) return ESP_ERR_NO_MEM;
+        remove_tx(victim);
+        inc(&s_metrics.tx_discarded);
     }
-    hc_comm_tx_t *slot = &s_tx[(s_read + s_count) % HC_ESPNOW_TX_DEPTH];
-    slot->length = (uint16_t)length;
-    memcpy(slot->destination, destination, sizeof(slot->destination));
-    memcpy(slot->data, packet, length);
-    ++s_count;
-    if (s_count > s_metrics.tx_high_water) s_metrics.tx_high_water = (uint8_t)s_count;
+    hc_comm_tx_t *slot=&s_tx[s_count++];
+    slot->length=(uint16_t)length; slot->queued_us=now;
+    slot->priority=(uint8_t)priority; slot->peer_index=(uint8_t)peer_index;
+    slot->draft=draft;
+    memcpy(slot->destination,destination,sizeof(slot->destination));
+    memcpy(slot->data,packet,length);
+    if (s_count>s_metrics.tx_high_water) s_metrics.tx_high_water=(uint8_t)s_count;
     return ESP_OK;
+}
+
+esp_err_t hc_communication_enqueue(const uint8_t destination[HC_ESPNOW_MAC_SIZE],
+                                    const uint8_t *packet,size_t length)
+{
+    /* Opaque prepared packet; ENP application producers use queue_reply. */
+    return queue_tx(destination,packet,length,HC_TX_RAW,HC_PROVISION_MAX_PEERS,false,0);
+}
+
+static hc_tx_priority_t reply_priority(const enp_packet_view_t *view)
+{
+    if (view->header.type==ENP_COMMAND_ACK) return HC_TX_RECEIPT;
+    if (view->header.type==ENP_HEARTBEAT) return HC_TX_STATE;
+    if (view->header.type==ENP_RESPONSE && view->body_length>=24) {
+        switch (view->body[20]) {
+        case ENP_GET_SAFETY: case ENP_GET_INCIDENT: return HC_TX_SAFETY;
+        case ENP_GET_STATE: return HC_TX_STATE;
+        case ENP_GET_TELEMETRY: return HC_TX_TELEMETRY;
+        case ENP_GET_DIAGNOSTICS: return HC_TX_DIAGNOSTICS;
+        case ENP_GET_SUMMARY: case ENP_GET_CHUNK: return HC_TX_CATALOGUE;
+        default: break;
+        }
+    }
+    return HC_TX_PROTOCOL;
+}
+
+static esp_err_t queue_reply(const uint8_t *destination,const uint8_t *packet,size_t length,uint64_t now)
+{
+    enp_packet_view_t view;
+    if (enp_codec_peek(packet,length,&view)!=ENP_OK) return ESP_ERR_INVALID_ARG;
+    for (unsigned i=0;i<s_provisioning.logical_count;++i)
+        if (s_provisioning.logical[i].id==view.header.destination_id &&
+            !memcmp(destination,s_provisioning.physical[s_provisioning.logical[i].physical_index].mac,
+                    HC_ESPNOW_MAC_SIZE))
+            return queue_tx(destination,packet,length,reply_priority(&view),i,
+                view.header.type!=ENP_HELLO,now);
+    return ESP_ERR_INVALID_ARG;
+}
+
+static unsigned select_tx(void)
+{
+    unsigned best=0,best_distance=0;
+    for (unsigned i=0;i<s_count;++i) {
+        const unsigned p=s_tx[i].priority;
+        const unsigned distance=(s_tx[i].peer_index+HC_PROVISION_MAX_PEERS+1u-s_tx_rr[p])%
+            (HC_PROVISION_MAX_PEERS+1u);
+        if (!i || p<s_tx[best].priority || (p==s_tx[best].priority && distance<best_distance)) {
+            best=i; best_distance=distance;
+        }
+    }
+    return best;
 }
 
 static void collect_session_counters(void)
@@ -140,7 +216,6 @@ static void fail_transport(esp_err_t error)
         inc(&s_metrics.tx_discarded);
         --s_count;
     }
-    s_read = 0;
     s_tx_pending = false;
     s_cleanup_needed = true;
     collect_session_counters();
@@ -244,7 +319,7 @@ bool hc_communication_service(void)
                     break;
                 }
                 if (handled == HC_ENP_RX_REPLY) {
-                    const esp_err_t queued = hc_communication_enqueue(rx.source, reply, written);
+                    const esp_err_t queued = queue_reply(rx.source,reply,written,(uint64_t)now);
                     if (reply[4] == ENP_HELLO)
                         ESP_LOGI("HC_COMM", "HELLO authenticated t=%" PRIu64
                                  " stage=%u enqueue=%d", rx.received_us,
@@ -252,16 +327,28 @@ bool hc_communication_service(void)
                 } else if (handled != HC_ENP_RX_HANDLED) inc(&s_metrics.rx_unhandled);
             }
             if (!s_tx_pending && s_count) {
-                const hc_comm_tx_t *slot = &s_tx[s_read];
-                const esp_err_t err = hc_espnow_send(slot->destination, slot->data, slot->length);
-                s_read = (s_read + 1U) % HC_ESPNOW_TX_DEPTH;
-                --s_count;
-                if (err == ESP_OK) s_tx_pending = true;
-                else {
-                    inc(&s_metrics.tx_submission_rejected);
-                    s_metrics.last_error = err;
-                    /* NO_MEM is explicitly rejected; never retry implicitly. */
-                }
+                const unsigned selected=select_tx();
+                hc_comm_tx_t *slot=&s_tx[selected];
+                const uint64_t now=(uint64_t)esp_timer_get_time();
+                size_t length=slot->length;
+                hc_enp_rx_result_t final=HC_ENP_RX_REPLY;
+                if (slot->priority!=HC_TX_RAW &&
+                    (now<slot->queued_us || now-slot->queued_us>=HC_TX_REPLY_MAX_AGE_US))
+                    final=HC_ENP_RX_IGNORED;
+                else if (slot->draft)
+                    final=hc_enp_session_finalize(&s_session,&s_provisioning,slot->peer_index,
+                        now,slot->data,sizeof(slot->data),&length);
+                s_tx_rr[slot->priority]=(uint8_t)((slot->peer_index+1u)%(HC_PROVISION_MAX_PEERS+1u));
+                if (final==HC_ENP_RX_REPLY) {
+                    const esp_err_t err=hc_espnow_send(slot->destination,slot->data,length);
+                    if (err==ESP_OK) s_tx_pending=true;
+                    else {
+                        inc(&s_metrics.tx_submission_rejected);
+                        s_metrics.last_error=err;
+                    }
+                } else inc(&s_metrics.tx_discarded);
+                remove_tx(selected);
+                if (final==HC_ENP_RX_ERROR) fail_transport(ESP_FAIL);
             }
         }
     }
@@ -375,7 +462,7 @@ void hc_task_communication_entry(void *parameters)
             memcmp(radio.mac, s_provisioning.mac, HC_ESPNOW_MAC_SIZE) ||
             !prepare_catalogue() || !hc_enp_session_init(&s_session)) {
             fail_transport(ESP_ERR_INVALID_STATE);
-        }
+        } else s_session.defer_tx=true;
     }
     hc_provisioning_clear_radio_keys(&s_provisioning);
     if (!configured || s_metrics.status != HC_SUBSYSTEM_READY)

@@ -84,12 +84,76 @@ hc_enp_rx_result_t hc_enp_session_encode(hc_enp_session_t *session,
         .major = ENP_MAJOR, .minor = ENP_MINOR, .type = type,
         .source_id = config->device_id, .destination_id = config->logical[index].id,
         .source_boot = session->boot_id, .destination_boot = peer->source_boot,
-        .sequence = peer->tx_sequence + 1u
+        .sequence = session->defer_tx ? 1u : peer->tx_sequence + 1u
     };
+    if (session->defer_tx)
+        return enp_codec_prepare(&header,body,body_length,packet,capacity,written)==ENP_OK ?
+            HC_ENP_RX_REPLY:HC_ENP_RX_ERROR;
     if (enp_auth_encode(&session->auth, config->logical[index].key, &header,
                         body, body_length, packet, capacity, written) != ENP_OK)
         return HC_ENP_RX_ERROR;
     peer->tx_sequence = header.sequence;
+    return HC_ENP_RX_REPLY;
+}
+
+hc_enp_rx_result_t hc_enp_session_finalize(hc_enp_session_t *session,
+    const hc_provisioning_t *config,unsigned index,uint64_t now_us,
+    uint8_t *packet,size_t capacity,size_t *written)
+{
+    if (!written) return HC_ENP_RX_ERROR;
+    const size_t length=*written;
+    *written=0;
+    if (!session || !session->auth.ready || !session->defer_tx || !config ||
+        index>=config->logical_count || index>=HC_PROVISION_MAX_PEERS || !packet ||
+        length>capacity) return HC_ENP_RX_ERROR;
+    enp_packet_view_t view;
+    static const uint8_t unsigned_tag[ENP_TAG_SIZE]={0};
+    if (enp_codec_peek(packet,length,&view)!=ENP_OK ||
+        view.header.type==ENP_HELLO || view.header.sequence!=1 ||
+        view.body_length<ENP_TOKEN_SIZE ||
+        memcmp(packet+length-ENP_TAG_SIZE,unsigned_tag,sizeof(unsigned_tag)) ||
+        enp_codec_validate(&view)!=ENP_OK) return HC_ENP_RX_ERROR;
+    hc_enp_peer_session_t *peer=&session->peers[index];
+    if (!hc_enp_session_current(peer,now_us) || length>peer->rx_ceiling ||
+        view.header.source_id!=config->device_id ||
+        view.header.destination_id!=config->logical[index].id ||
+        view.header.source_boot!=session->boot_id ||
+        view.header.destination_boot!=peer->source_boot ||
+        memcmp(view.body,peer->local_is_initiator?peer->responder:peer->initiator,ENP_TOKEN_SIZE))
+        return HC_ENP_RX_IGNORED;
+    if (peer->tx_sequence>=UINT32_MAX-1u) {
+        peer->established=false; peer->probe_pending=false;
+        return HC_ENP_RX_IGNORED;
+    }
+    uint8_t *body=packet+ENP_HEADER_SIZE;
+    if (view.header.type==ENP_RESPONSE && body[21]==ENP_RESPONSE_OK) {
+        uint64_t query;
+        if (!enp_read_uint(body,view.body_length,16,4,&query)) return HC_ENP_RX_ERROR;
+        if (body[20]==ENP_GET_PERMIT) {
+            const hc_enp_permit_t *p=&peer->permit;
+            /* Current incident revision remains checked at trusted admission. */
+            if (query!=p->query_id || p->status!=ENP_RESPONSE_OK ||
+                p->request_id<=peer->command_watermark || p->deadline_us<=now_us ||
+                (p->deadline_us-now_us)/1000u==0 ||
+                memcmp(body+52,p->token,ENP_TOKEN_SIZE)) return HC_ENP_RX_IGNORED;
+            if (!enp_write_uint(body,view.body_length,48,4,(p->deadline_us-now_us)/1000u))
+                return HC_ENP_RX_ERROR;
+        } else if (body[20]==ENP_GET_SUBSCRIPTIONS || body[20]==ENP_SUBSCRIPTION_RESULT) {
+            const hc_enp_subscription_t *s=&peer->subscription;
+            if (body[20]==ENP_SUBSCRIPTION_RESULT && query!=s->query_id)
+                return HC_ENP_RX_IGNORED;
+            const uint64_t remaining=s->mask && s->deadline_us>now_us?
+                (s->deadline_us-now_us)/1000u:0;
+            if (!enp_write_uint(body,view.body_length,24,2,remaining?s->mask:0) ||
+                !enp_write_uint(body,view.body_length,26,4,remaining?HC_SUB_PERIOD_MS:0) ||
+                !enp_write_uint(body,view.body_length,30,4,remaining)) return HC_ENP_RX_ERROR;
+        }
+    }
+    enp_header_t header=view.header;
+    header.sequence=peer->tx_sequence+1u;
+    if (enp_auth_encode(&session->auth,config->logical[index].key,&header,body,
+                        view.body_length,packet,capacity,written)!=ENP_OK) return HC_ENP_RX_ERROR;
+    peer->tx_sequence=header.sequence;
     return HC_ENP_RX_REPLY;
 }
 

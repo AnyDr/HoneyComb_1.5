@@ -45,6 +45,7 @@ EventBits_t xEventGroupWaitBits(EventGroupHandle_t, EventBits_t, BaseType_t, Bas
             command += ["-I", str(path)]
         command += [str(main_dir / "core/hc_bootstrap.c"), str(main_dir / "core/hc_tasks.c"),
                     str(main_dir / "communication/hc_communication.c"),
+                    str(main_dir / "communication/enp_codec.c"),
                     str(root / "verification/communication_test.c"), "-o", str(binary)]
         subprocess.run(command, check=True)
         for scenario in range(10):
