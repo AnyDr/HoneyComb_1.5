@@ -1,0 +1,48 @@
+name: ENP Native Verification
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'main/communication/**'
+      - 'verification/enp_codec_test.c'
+      - 'verification/test_enp.py'
+      - 'verification/enp/**'
+      - '.github/workflows/enp-native.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    container: debian:13
+    timeout-minutes: 15
+    steps:
+      - name: Install native dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git gcc libc6-dev python3 libmbedtls-dev
+          version="$(dpkg-query -W -f='${Version}' libmbedtls-dev)"
+          case "$version" in
+            3.6.*) ;;
+            *) echo "Unexpected Mbed TLS version: $version"; exit 1 ;;
+          esac
+          dpkg-query -W gcc libc6-dev python3 libmbedtls-dev libmbedcrypto16
+          gcc --version
+          python3 --version
+
+      - name: Checkout
+        uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          persist-credentials: false
+
+      - name: Run existing native tests
+        env:
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          git rev-parse HEAD
+          # Non-PIE avoids intermittent sanitizer shadow mapping conflicts.
+          python3 -B verification/test_enp.py --cc gcc --cflags=-no-pie
