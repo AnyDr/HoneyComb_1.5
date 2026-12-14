@@ -7,6 +7,9 @@
 #include "hc_commands.h"
 #include "hc_emergency.h"
 #include "task_config.h"
+#include "hc_render_schedule.h"
+#include "hc_telemetry_policy.h"
+#include <limits.h>
 #include "esp_timer.h"
 #include <string.h>
 
@@ -37,6 +40,16 @@ static const uint8_t ids_11[] = {
     0x01, 0x02, 0x03, 0x04, 0x05, 0x06
 };
 
+static const uint8_t ids_6[] = {
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0x21, 0x22
+};
+static const uint8_t ids_7[] = {
+    0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x31, 0x32
+};
+static const uint8_t ids_10[] = {
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69
+};
+
 typedef struct { const uint8_t *ids; uint16_t count; } id_list_t;
 static id_list_t group_ids(uint8_t group)
 {
@@ -48,6 +61,9 @@ static id_list_t group_ids(uint8_t group)
     case 5: return (id_list_t){ids_5,sizeof(ids_5)};
     case 8: return (id_list_t){ids_8,sizeof(ids_8)};
     case 9: return (id_list_t){ids_9,sizeof(ids_9)};
+    case 6: return (id_list_t){ids_6,sizeof(ids_6)};
+    case 7: return (id_list_t){ids_7,sizeof(ids_7)};
+    case 10: return (id_list_t){ids_10,sizeof(ids_10)};
     case 11: return (id_list_t){ids_11,sizeof(ids_11)};
     default: return (id_list_t){0};
     }
@@ -103,11 +119,23 @@ static union {
     hc_command_stats_t commands;
     hc_input_metrics_t input;
     hc_telemetry_snapshot_t telemetry;
+    hc_render_snapshot_t render;
+    hc_communication_metrics_t communication;
 } s_work;
 
 static hc_enp_metric_sample_t s_ipc[6];
 static bool s_valid;
 static uint64_t s_serialized;
+
+/* FPS is sampled only on a requested first Render page. No recurring work
+ * or dependency on Monitor. A different job/period invalidates the window. */
+static struct {
+    bool valid;
+    uint64_t request, completed, timestamp_us;
+    uint32_t period_us;
+} s_fps_previous;
+static bool s_fps_valid;
+static uint32_t s_fps_milli;
 
 static bool time_valid(int64_t timestamp,uint64_t now)
 { return timestamp>=0 && (uint64_t)timestamp<=now; }
@@ -332,6 +360,245 @@ static hc_enp_metric_sample_t input_sample(uint8_t id)
 #undef I
 }
 
+static void observe_fps(void)
+{
+    const hc_render_snapshot_t *r=&s_work.render;
+    s_fps_valid=false;
+    const bool active=s_valid && time_valid(r->timestamp_us,s_serialized) &&
+        r->scheduling_active && r->tx_permission && r->requested_valid &&
+        r->requested_revision && r->period_us;
+    if (!active) { s_fps_previous.valid=false; return; }
+    const uint64_t t=(uint64_t)r->timestamp_us;
+    const bool same=s_fps_previous.valid &&
+        s_fps_previous.request==r->requested_revision &&
+        s_fps_previous.period_us==r->period_us;
+    if (same && t>=s_fps_previous.timestamp_us &&
+        t-s_fps_previous.timestamp_us>=r->period_us)
+        s_fps_valid=hc_render_rate_milli(s_fps_previous.completed,s_fps_previous.timestamp_us,
+                                       r->completed,t,&s_fps_milli);
+    /* Preserve an unfinished same-job measurement window; never renew its
+     * timestamp using a request time or repeat the same snapshot. */
+    if (!same || s_fps_valid || t<s_fps_previous.timestamp_us ||
+        r->completed<s_fps_previous.completed ||
+        (t>=s_fps_previous.timestamp_us && t-s_fps_previous.timestamp_us>=r->period_us)) {
+        s_fps_previous.valid=true;
+        s_fps_previous.request=r->requested_revision;
+        s_fps_previous.completed=r->completed;
+        s_fps_previous.timestamp_us=t;
+        s_fps_previous.period_us=r->period_us;
+    }
+}
+
+static hc_enp_metric_sample_t render_sample(uint8_t id)
+{
+    const hc_render_snapshot_t *r=&s_work.render;
+    const bool valid=s_valid&&time_valid(r->timestamp_us,s_serialized);
+#define R(v,w,ok,flags) sample((uint64_t)(v),w,valid&&(ok),r->timestamp_us,HC_RENDER_PROGRESS_TIMEOUT_US,flags)
+#define T(f,w) R(r->f,w,true,0)
+#define TIMING(f,member) R(r->f.member,8,r->f.count,0)
+#define AVG(f) R(r->f.count?r->f.sum_us/r->f.count:0,8,r->f.count,ENP_QUALITY_CALCULATED)
+    switch(id) {
+    case 1: return R(s_fps_milli,4,s_fps_valid,ENP_QUALITY_CALCULATED);
+    case 2: return R(r->period_us?UINT32_C(1000000000)/r->period_us:0,4,
+                     r->period_us&&r->scheduling_active,ENP_QUALITY_CALCULATED|ENP_QUALITY_CONFIGURED);
+    case 3: return AVG(render_time);
+    case 4: return TIMING(render_time,max_us);
+    case 5: return AVG(encode_time);
+    case 6: return TIMING(encode_time,max_us);
+    case 7: return AVG(tx_time);
+    case 8: return TIMING(tx_time,max_us);
+    case 9: return T(completed,8);
+    case 10: return T(missed,8);
+    case 11: return T(dropped,8);
+    case 12: return T(encode_errors,8);
+    case 13: return T(tx_errors,8);
+    case 14: return T(timeouts,8);
+    case 15: return T(quarantine_count,1);
+    case 16: return R(r->fire_steps,8,r->fire_stats_valid,0);
+    case 17: return R(r->fire_dropped_steps,8,r->fire_stats_valid,0);
+    case 18: return R(r->fire_catchup_hits,8,r->fire_stats_valid,0);
+    case 19: return T(prepared,8);
+    case 20: return T(submitted,8);
+    case 21: return T(returned,8);
+    case 22: return T(free_count,1);
+    case 23: return T(ready_count,1);
+    case 24: return T(outstanding_count,1);
+    case 25: return T(dma_storage_bytes,4);
+    case 26: return R(r->frozen_frame_bytes,4,r->fire_stats_valid,0);
+    case 27: return T(fault_count,4);
+    case 28: return R(r->requested_hz,4,true,ENP_QUALITY_CONFIGURED);
+    case 29: return R(r->driver_khz,4,r->transport_status==HC_SUBSYSTEM_READY,0);
+    case 30: return AVG(frame_interval);
+    case 31: return TIMING(jitter,max_us);
+    case 32: return TIMING(render_time,min_us);
+    case 33: return TIMING(encode_time,min_us);
+    case 34: return TIMING(tx_time,min_us);
+    default: return (hc_enp_metric_sample_t){0};
+    }
+#undef AVG
+#undef TIMING
+#undef T
+#undef R
+}
+
+_Static_assert(HC_SENSOR_INITIALIZING==0 && HC_SENSOR_NOT_SAMPLED==1 &&
+    HC_SENSOR_HEALTHY==2 && HC_SENSOR_ACQUIRING==3 && HC_SENSOR_ACQUISITION_FAILED==4 &&
+    HC_SENSOR_STALE==5 && HC_SENSOR_DISABLED==6 && HC_SENSOR_INVALID_TIMESTAMP==7 &&
+    HC_ACQUISITION_NORMAL==0 && HC_ACQUISITION_ACCELERATED==1 &&
+    HC_ACQUISITION_RETRY==2 && HC_ACQUISITION_DISABLED==3, "Sensor diagnostic map");
+_Static_assert(HC_DS18B20_OK==0 && HC_DS18B20_TRANSPORT==1 && HC_DS18B20_MISSING==2 &&
+    HC_DS18B20_STUCK_LOW==3 && HC_DS18B20_RESPONSE==4 && HC_DS18B20_ROM==5 &&
+    HC_DS18B20_PARASITE_POWER==6 && HC_DS18B20_CRC==7 && HC_DS18B20_RESOLUTION==8 &&
+    HC_DS18B20_CONVERSION==9 && HC_DS18B20_RANGE==10, "DS18B20 diagnostic map");
+
+static int64_t attempt_time(int64_t start,int64_t end,int64_t release)
+{
+    return release>=0 && start>=release && end>=start && time_valid(end,s_serialized)?end:-1;
+}
+
+static hc_enp_metric_sample_t attempt(uint64_t value,uint8_t width,bool available,bool valid,
+    int64_t timestamp,uint64_t sequence,uint64_t freshness,uint16_t flags)
+{
+    if (!available) return (hc_enp_metric_sample_t){0};
+    hc_enp_metric_sample_t s=sample(value,width,valid,timestamp,freshness,flags);
+    if (!valid) {
+        s.quality=ENP_QUALITY_AVAILABLE|flags;
+        if (time_valid(timestamp,s_serialized)) {
+            s.quality|=ENP_QUALITY_TIMESTAMP_VALID;
+            s.timestamp_us=(uint64_t)timestamp;
+        }
+    }
+    s.quality|=ENP_QUALITY_SEQUENCE_VALID;
+    s.sequence=sequence;
+    return s;
+}
+
+static hc_enp_metric_sample_t telemetry_sample(uint8_t id)
+{
+    const hc_telemetry_snapshot_t *t=&s_work.telemetry;
+    if (!s_valid || !t->revision || t->release_us<0 ||
+        t->timestamp_us<t->release_us || !time_valid(t->timestamp_us,s_serialized))
+        return (hc_enp_metric_sample_t){0};
+    const hc_current_measurement_t *a=&t->current.latest_attempt;
+    const hc_temperature_measurement_t *b=&t->temperature.latest_attempt;
+    const bool ca=t->current.enabled&&a->available, ta=t->temperature.enabled&&b->available;
+    const int64_t ct=attempt_time(a->started_us,a->completed_us,t->release_us);
+    const int64_t tt=attempt_time(b->started_us,b->completed_us,t->release_us);
+    const hc_sensor_quality_t cq=hc_current_quality(&t->current,t->release_us,(int64_t)s_serialized);
+    const hc_sensor_quality_t tq=hc_temperature_quality(&t->temperature,t->release_us,(int64_t)s_serialized);
+    const uint16_t cf=(a->saturated?ENP_QUALITY_SATURATED:0)|
+        ((a->error || cq.health==HC_SENSOR_INVALID_TIMESTAMP || cq.health==HC_SENSOR_ACQUISITION_FAILED)?
+         ENP_QUALITY_ERROR:0);
+    const uint16_t tf=(b->error || b->sensor_status!=HC_DS18B20_OK ||
+        tq.health==HC_SENSOR_INVALID_TIMESTAMP || tq.health==HC_SENSOR_ACQUISITION_FAILED)?ENP_QUALITY_ERROR:0;
+#define C(v,w,ok) attempt((uint64_t)(v),w,ca,(ok),ct,a->sequence,HC_CURRENT_CACHE_MAX_AGE_US,cf)
+#define B(v,w) attempt((uint64_t)(v),w,ta,true,tt,b->sequence,HC_TEMPERATURE_CACHE_MAX_AGE_US,tf)
+#define P(v,w,ok) sample((uint64_t)(v),w,(ok),t->timestamp_us,HC_TELEMETRY_PROGRESS_TIMEOUT_US,0)
+    switch(id) {
+    case 0x20: return C(a->latest_raw,4,a->raw_valid);
+    case 0x21: return C(a->latest_mv,4,a->voltage_valid);
+    case 0x22: return C(a->mean_mv,4,a->statistics_valid);
+    case 0x23: return C(a->valid_samples,2,true);
+    case 0x24: return C(a->failed_samples,2,true);
+    case 0x25: return C(a->error,4,true);
+    case 0x26: return B(b->error,4);
+    case 0x27: return B(b->sensor_status,1);
+    /* Age-sensitive health is recomputed from a real owner copy. No new
+     * sample timestamp: the observation is about the captured channel. */
+    case 0x28: return P(cq.health,1,true);
+    case 0x29: return P(tq.health,1,true);
+    case 0x2a: return P(t->current.mode,1,true);
+    case 0x2b: return P(t->temperature.mode,1,true);
+    case 0x2c: return P(t->current.coalesced_requests,4,true);
+    case 0x2d: return P(t->energy.dc_overflow,1,t->energy.initialized);
+    case 0x2e: return P(t->energy.ac_overflow,1,t->energy.initialized);
+    case 0x31: {
+        const hc_current_measurement_t *last=&t->current.last_success;
+        return attempt((uint64_t)last->current_ua,8,last->available&&last->valid,true,
+            attempt_time(last->started_us,last->completed_us,t->release_us),last->sequence,0,
+            ENP_QUALITY_HISTORICAL|(last->extrapolated?ENP_QUALITY_EXTRAPOLATED:0));
+    }
+    case 0x32: {
+        const hc_temperature_measurement_t *last=&t->temperature.last_success;
+        const int64_t time=last->sampled_valid &&
+            attempt_time(last->started_us,last->completed_us,t->release_us)>=0 &&
+            last->sampled_us>=last->started_us && last->sampled_us<=last->completed_us?
+            last->sampled_us:-1;
+        return attempt((uint16_t)last->temperature_q4,2,last->available&&last->valid,true,time,
+                       last->sequence,0,ENP_QUALITY_HISTORICAL);
+    }
+    default: return (hc_enp_metric_sample_t){0};
+    }
+#undef P
+#undef B
+#undef C
+}
+
+static uint64_t sum_sat(uint64_t a,uint64_t b)
+{ return UINT64_MAX-a<b?UINT64_MAX:a+b; }
+
+static hc_enp_metric_sample_t communication_sample(uint8_t id)
+{
+    const hc_communication_metrics_t *c=&s_work.communication;
+    const bool valid=s_valid&&time_valid(c->timestamp_us,s_serialized);
+    const bool radio=c->status==HC_SUBSYSTEM_READY;
+    const bool transport=c->transport_valid;
+    const bool enp=c->session_diagnostics_valid;
+#define C(v,w,ok,flags) sample((uint64_t)(v),w,valid&&(ok),c->timestamp_us,HC_COMMUNICATION_PROGRESS_TIMEOUT_US,flags)
+    if(id<0x40) {
+        switch(id) {
+        case 1: return C(radio,1,true,0);
+        case 2: return C(c->channel,1,radio&&c->radio_config_valid,ENP_QUALITY_CONFIGURED);
+        case 3: return C(c->peer_count,1,true,0);
+        case 4: {
+            unsigned online=0;
+            for(unsigned i=0;i<c->peer_count&&i<HC_COMM_PEER_METRIC_MAX;++i)
+                if(c->peers[i].availability==1&&c->peers[i].session_current) ++online;
+            return C(online,1,true,0);
+        }
+        case 5: return C(c->rx_callbacks,8,transport,0);
+        case 6: return C(c->tx_submitted,8,transport,0);
+        case 7: return C(sum_sat(sum_sat(c->tx_mac_fail,c->tx_sdk_errors),c->tx_timeouts),8,transport,0);
+        case 8: return C(c->rx_drops,8,transport,0);
+        case 9: return C(c->tx_queue_drops,8,true,0);
+        case 10: return C(sum_sat(c->rx_invalid,c->enp_invalid),8,transport&&enp,0);
+        case 11: return C(sum_sat(c->rx_rejected,c->enp_unauthorized),8,transport&&enp,0);
+        case 12: return C(c->enp_auth_failed,8,enp,0);
+        case 13: return C(c->enp_replay,8,enp,0);
+        /* Receipt/command ledger is not implemented. N/A, never fake zero. */
+        case 14: case 15: case 16: return (hc_enp_metric_sample_t){0};
+        case 17: return C(c->rx_occupancy,1,transport,0);
+        case 18: return C(c->tx_occupancy,1,true,0);
+        case 19: {
+            const int64_t delta=(int64_t)c->internal_before-c->internal_after_init;
+            return C(delta,4,c->init_heap_valid&&delta>=INT32_MIN&&delta<=INT32_MAX,ENP_QUALITY_CALCULATED);
+        }
+        case 20: return C(c->max_service_us,8,true,0);
+        default: return (hc_enp_metric_sample_t){0};
+        }
+    }
+    const unsigned i=(id-0x40u)/7u, field=(id-0x40u)%7u;
+    if (!valid || i>=c->peer_count || i>=HC_COMM_PEER_METRIC_MAX || !c->peers[i].device_id)
+        return (hc_enp_metric_sample_t){0};
+    const hc_communication_peer_metrics_t *peer=&c->peers[i];
+    const int64_t rt=peer->rtt_last_us<=INT64_MAX?(int64_t)peer->rtt_last_us:-1;
+#define RTT(v,flags) sample((v),8,peer->rtt_count!=0,rt,0,ENP_QUALITY_HISTORICAL|(flags))
+    switch(field) {
+    case 0: return sample(peer->device_id,8,true,-1,0,ENP_QUALITY_CONFIGURED);
+    case 1: return sample((uint8_t)peer->rssi_dbm,1,peer->rssi_valid,
+                          peer->rssi_us<=INT64_MAX?(int64_t)peer->rssi_us:-1,
+                          UINT64_C(6000000),0);
+    case 2: return C(peer->availability,1,true,0);
+    case 3: return C(peer->rtt_count,8,true,0);
+    case 4: return RTT(peer->rtt_count?peer->rtt_sum_us/peer->rtt_count:0,ENP_QUALITY_CALCULATED);
+    case 5: return RTT(peer->rtt_max_us,0);
+    case 6: return RTT(peer->rtt_min_us,0);
+    default: return (hc_enp_metric_sample_t){0};
+    }
+#undef RTT
+#undef C
+}
+
 static void capture_ipc(void)
 {
     /* Six counters, independently captured from their actual owners. Reuse
@@ -396,7 +663,16 @@ enp_response_status_t hc_enp_diagnostics_read(uint8_t group,uint16_t cursor,
         s_valid=hc_enp_safety_read((uint64_t)start,s_work.safety.record,ENP_SAFETY_SIZE)==ENP_RESPONSE_OK;
         s_work.safety.valid=hc_snapshots_get_safety(&s_work.safety.snapshot)&&s_work.safety.snapshot.revision;
         break;
+    case 6:
+        s_valid=hc_snapshots_get_render_metrics(&s_work.render)&&s_work.render.valid;
+        break;
+    case 7:
+        s_valid=hc_snapshots_get_telemetry(&s_work.telemetry)&&s_work.telemetry.revision;
+        break;
     case 9: s_valid=hc_tasks_get_input_metrics(&s_work.input)&&s_work.input.valid; break;
+    case 10:
+        s_valid=hc_tasks_get_communication_metrics(&s_work.communication)&&s_work.communication.valid;
+        break;
     case 11:
         s_serialized=(uint64_t)start;
         capture_ipc();
@@ -408,6 +684,7 @@ enp_response_status_t hc_enp_diagnostics_read(uint8_t group,uint16_t cursor,
     const int64_t serialized=esp_timer_get_time();
     if(serialized<captured) return ENP_RESPONSE_NOT_READY;
     s_serialized=(uint64_t)serialized;
+    if(group==6 && cursor==0) observe_fps();
     hc_enp_metric_page_t page;
     if(!hc_enp_metric_page_begin(&page,out,capacity,group,cursor,
                                  (uint64_t)captured,s_serialized)) return ENP_RESPONSE_NOT_READY;
@@ -419,8 +696,11 @@ enp_response_status_t hc_enp_diagnostics_read(uint8_t group,uint16_t cursor,
         case 2: case 4: s=control_sample(group,id); break;
         case 3: s=command_sample(id); break;
         case 5: s=presentation_sample(id); break;
+        case 6: s=render_sample(id); break;
+        case 7: s=telemetry_sample(id); break;
         case 8: s=safety_sample(id); break;
         case 9: s=input_sample(id); break;
+        case 10: s=communication_sample(id); break;
         case 11: s=s_ipc[id-1u]; break;
         default: break;
         }

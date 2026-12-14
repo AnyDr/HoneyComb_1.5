@@ -117,6 +117,16 @@ esp_err_t hc_communication_enqueue(const uint8_t destination[HC_ESPNOW_MAC_SIZE]
     return ESP_OK;
 }
 
+static void collect_session_counters(void)
+{
+    if (!s_session.auth.ready) return;
+    s_metrics.session_diagnostics_valid = true;
+    s_metrics.enp_invalid = s_session.metrics.invalid;
+    s_metrics.enp_unauthorized = s_session.metrics.unauthorized;
+    s_metrics.enp_auth_failed = s_session.metrics.auth_failed;
+    s_metrics.enp_replay = s_session.metrics.replay;
+}
+
 static void fail_transport(esp_err_t error)
 {
     s_metrics.status = HC_SUBSYSTEM_FAILED;
@@ -128,6 +138,7 @@ static void fail_transport(esp_err_t error)
     s_read = 0;
     s_tx_pending = false;
     s_cleanup_needed = true;
+    collect_session_counters();
     hc_enp_session_deinit(&s_session);
     memset(&s_catalogue, 0, sizeof(s_catalogue));
     hc_provisioning_clear(&s_provisioning);
@@ -265,6 +276,7 @@ bool hc_communication_service(void)
     if (start < 0 || end < start) return false;
     /* Owner snapshot, independent of UART. Unprovisioned/failed radio has
      * no current peer records. Passive expiry is not a power command. */
+    collect_session_counters();
     s_metrics.peer_count = s_metrics.status == HC_SUBSYSTEM_READY ? s_provisioning.logical_count : 0;
     memset(s_metrics.peers, 0, sizeof(s_metrics.peers));
     for (unsigned i = 0; i < s_metrics.peer_count && i < HC_COMM_PEER_METRIC_MAX; ++i) {
@@ -273,6 +285,15 @@ bool hc_communication_service(void)
         s_metrics.peers[i].last_exchange_us = peer->last_exchange_us;
         s_metrics.peers[i].session_current = hc_enp_session_current(peer, (uint64_t)end);
         s_metrics.peers[i].availability = (uint8_t)hc_enp_session_availability(peer, (uint64_t)end);
+        const hc_enp_peer_signal_t *signal=&s_session.metrics.signals[i];
+        s_metrics.peers[i].rssi_valid=signal->valid;
+        s_metrics.peers[i].rssi_dbm=signal->dbm;
+        s_metrics.peers[i].rssi_us=signal->received_us;
+        s_metrics.peers[i].rtt_count=peer->rtt_count;
+        s_metrics.peers[i].rtt_sum_us=peer->rtt_sum_us;
+        s_metrics.peers[i].rtt_min_us=peer->rtt_min_us;
+        s_metrics.peers[i].rtt_max_us=peer->rtt_max_us;
+        s_metrics.peers[i].rtt_last_us=peer->rtt_last_us;
     }
     const uint64_t duration = (uint64_t)(end - start);
     if (duration > s_metrics.max_service_us) s_metrics.max_service_us = duration;

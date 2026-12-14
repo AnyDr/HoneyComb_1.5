@@ -170,6 +170,7 @@ hc_enp_rx_result_t hc_enp_session_heartbeat(hc_enp_session_t *session,
         if (!peer->rtt_count || rtt > peer->rtt_max_us) peer->rtt_max_us = rtt;
         ++peer->rtt_count;
         peer->rtt_sum_us += rtt;
+        peer->rtt_last_us = ingress->received_us;
     }
     peer->probe_pending = false;
     hc_enp_session_note_exchange(peer, ingress->received_us);
@@ -285,6 +286,18 @@ static hc_enp_rx_result_t hello(hc_enp_session_t *session,
     return HC_ENP_RX_REPLY;
 }
 
+/* Observational counters only; a rejected frame cannot change admission or
+ * refresh liveness. Keep RSSI only from accepted authenticated ingress. */
+static void count(uint64_t *n)
+{ if (*n != UINT64_MAX) ++*n; }
+
+static void note_signal(hc_enp_session_t *session,unsigned index,const hc_espnow_rx_t *rx)
+{
+    hc_enp_peer_signal_t *s=&session->metrics.signals[index];
+    if (rx->rssi_valid && (!s->valid || rx->received_us>=s->received_us))
+        *s=(hc_enp_peer_signal_t){.valid=true,.dbm=rx->rssi_dbm,.received_us=rx->received_us};
+}
+
 hc_enp_rx_result_t hc_enp_session_receive(hc_enp_session_t *session,
     const hc_provisioning_t *config, const hc_catalogue_t *catalogue,
     const hc_espnow_rx_t *rx, uint64_t now_us,
@@ -297,30 +310,53 @@ hc_enp_rx_result_t hc_enp_session_receive(hc_enp_session_t *session,
         !packet || config->logical_count > HC_PROVISION_MAX_PEERS ||
         config->physical_count > HC_PROVISION_MAX_PEERS)
         return HC_ENP_RX_ERROR;
-    if (memcmp(rx->destination, config->mac, 6) ||
-        rx->received_us > now_us || now_us - rx->received_us >= HC_HELLO_PENDING_US)
+    if (memcmp(rx->destination, config->mac, 6)) {
+        count(&session->metrics.unauthorized);
         return HC_ENP_RX_IGNORED;
+    }
+    if (rx->received_us > now_us || now_us - rx->received_us >= HC_HELLO_PENDING_US) {
+        count(&session->metrics.invalid);
+        return HC_ENP_RX_IGNORED;
+    }
     enp_packet_view_t view;
-    if (enp_codec_peek(rx->data, rx->length, &view) != ENP_OK ||
-        view.header.destination_id != config->device_id)
+    if (enp_codec_peek(rx->data, rx->length, &view) != ENP_OK) {
+        count(&session->metrics.invalid);
         return HC_ENP_RX_IGNORED;
+    }
+    if (view.header.destination_id != config->device_id) {
+        count(&session->metrics.unauthorized);
+        return HC_ENP_RX_IGNORED;
+    }
     unsigned index;
     for (index = 0; index < config->logical_count; ++index)
         if (config->logical[index].id == view.header.source_id) break;
-    if (index == config->logical_count) return HC_ENP_RX_IGNORED;
+    if (index == config->logical_count) {
+        count(&session->metrics.unauthorized);
+        return HC_ENP_RX_IGNORED;
+    }
     const hc_logical_peer_t *peer = &config->logical[index];
     if (peer->physical_index >= config->physical_count ||
-        memcmp(rx->source, config->physical[peer->physical_index].mac, 6))
+        memcmp(rx->source, config->physical[peer->physical_index].mac, 6)) {
+        count(&session->metrics.unauthorized);
         return HC_ENP_RX_IGNORED;
+    }
     /* Untrusted peek selects only the locally provisioned key. Authentication
      * and structural validation precede any session-state mutation. */
     const enp_result_t auth = enp_auth_decode(&session->auth, peer->key, peer->id,
                                               config->device_id, rx->data, rx->length, &view);
     if (auth == ENP_CRYPTO_ERROR) return HC_ENP_RX_ERROR;
-    if (auth != ENP_OK) return HC_ENP_RX_IGNORED;
-    if (view.header.type == ENP_HELLO)
-        return hello(session, config, catalogue, index, &view, rx->length, now_us,
-                     packet, capacity, written);
+    if (auth != ENP_OK) {
+        if (auth == ENP_AUTH_FAILED) count(&session->metrics.auth_failed);
+        else count(&session->metrics.invalid);
+        return HC_ENP_RX_IGNORED;
+    }
+    if (view.header.type == ENP_HELLO) {
+        const hc_enp_rx_result_t result=hello(session, config, catalogue, index, &view, rx->length,
+                                            now_us, packet, capacity, written);
+        if (result==HC_ENP_RX_REPLY) note_signal(session,index,rx);
+        /* Bounded HELLO retries/expired challenges are not ordinary replay. */
+        return result;
+    }
 
     hc_enp_peer_session_t *installed = &session->peers[index];
     if (!hc_enp_session_current(installed, now_us) ||
@@ -328,10 +364,16 @@ hc_enp_rx_result_t hc_enp_session_receive(hc_enp_session_t *session,
         view.header.destination_boot != session->boot_id ||
         rx->length > installed->tx_ceiling ||
         memcmp(view.body, installed->local_is_initiator ? installed->initiator : installed->responder,
-               ENP_TOKEN_SIZE) || view.header.sequence == UINT32_MAX ||
-        view.header.sequence <= installed->rx_sequence)
+               ENP_TOKEN_SIZE) || view.header.sequence == UINT32_MAX) {
+        count(&session->metrics.invalid);
         return HC_ENP_RX_IGNORED;
+    }
+    if (view.header.sequence <= installed->rx_sequence) {
+        count(&session->metrics.replay);
+        return HC_ENP_RX_IGNORED;
+    }
     installed->rx_sequence = view.header.sequence;
+    note_signal(session,index,rx);
     ingress->peer_index = index;
     ingress->received_us = rx->received_us;
     ingress->view = view;

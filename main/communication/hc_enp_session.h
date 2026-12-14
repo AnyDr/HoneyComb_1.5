@@ -34,14 +34,26 @@ typedef struct {
     uint8_t initiator[ENP_TOKEN_SIZE], responder[ENP_TOKEN_SIZE];
     uint16_t tx_ceiling, rx_ceiling;
     uint32_t rx_sequence, tx_sequence, command_watermark, probe_query;
-    uint64_t rtt_count, rtt_sum_us, rtt_min_us, rtt_max_us;
+    uint64_t rtt_count, rtt_sum_us, rtt_min_us, rtt_max_us, rtt_last_us;
 } hc_enp_peer_session_t;
+
+typedef struct {
+    bool valid;
+    int8_t dbm;
+    uint64_t received_us;
+} hc_enp_peer_signal_t;
+
+typedef struct {
+    uint64_t invalid, unauthorized, auth_failed, replay;
+    hc_enp_peer_signal_t signals[HC_PROVISION_MAX_PEERS];
+} hc_enp_session_metrics_t;
 
 typedef struct {
     enp_auth_t auth;
     uint64_t boot_id;
     hc_hello_pending_t pending[HC_PROVISION_MAX_PEERS];
     hc_enp_peer_session_t peers[HC_PROVISION_MAX_PEERS];
+    hc_enp_session_metrics_t metrics;
 } hc_enp_session_t;
 
 typedef enum {

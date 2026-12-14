@@ -44,6 +44,10 @@ static hc_system_snapshot_t system_state;
 static hc_task_registry_entry_t task_state[HC_TASK_COUNT];
 static hc_command_stats_t command_state;
 static hc_input_metrics_t input_state;
+static hc_communication_metrics_t comm_state;
+static bool comm_copy=true;
+bool hc_tasks_get_communication_metrics(hc_communication_metrics_t *s)
+{ if(!comm_copy) return false; *s=comm_state; return true; }
 static bool system_copy=true, registry_copy=true, command_copy=true, input_copy=true;
 bool hc_snapshots_try_get_system(hc_system_snapshot_t *s)
 { if(!system_copy) return false; *s=system_state; return true; }
@@ -331,15 +335,38 @@ static void diagnostic_tests(uint64_t t)
         .source=HC_COMMAND_SOURCE_EC11,.operation=HC_COMMAND_OP_POWER_OFF,
         .result=HC_COMMAND_RESULT_EXECUTED,.identifier=9,.timestamp_us=(int64_t)t-1}};
     input_state=(hc_input_metrics_t){.valid=true,.timestamp_us=(int64_t)t,.voice_error=-5};
+    state_render.scheduling_active=true; state_render.tx_permission=true;
+    state_render.requested_revision=12; state_render.period_us=33333;
+    state_render.transport_status=HC_SUBSYSTEM_READY;
+    state_render.fire_stats_valid=true; state_render.completed=30;
+    state_render.render_time=(hc_render_timing_t){.count=2,.sum_us=20,.min_us=8,.max_us=12};
+    state_render.encode_time=state_render.tx_time=state_render.frame_interval=state_render.jitter=state_render.render_time;
     telemetry_state.revision=5; telemetry_state.timestamp_us=(int64_t)t;
     telemetry_state.publication_errors=7;
+    telemetry_state.current.enabled=true;
+    telemetry_state.current.latest_attempt.available=true;
+    telemetry_state.current.latest_attempt.raw_valid=true;
+    telemetry_state.current.latest_attempt.voltage_valid=true;
+    telemetry_state.current.latest_attempt.statistics_valid=true;
+    telemetry_state.current.latest_attempt.latest_raw=123;
+    telemetry_state.current.last_success=telemetry_state.current.latest_attempt;
+    telemetry_state.current.last_success.valid=true;
+    telemetry_state.temperature.enabled=true;
+    telemetry_state.temperature.latest_attempt.available=true;
+    telemetry_state.temperature.last_success=telemetry_state.temperature.latest_attempt;
+    telemetry_state.temperature.last_success.valid=true;
+    comm_state=(hc_communication_metrics_t){.valid=true,.transport_valid=true,
+        .radio_config_valid=true,.init_heap_valid=true,.session_diagnostics_valid=true,
+        .status=HC_SUBSYSTEM_READY,.timestamp_us=(int64_t)t,.channel=6,.peer_count=1,
+        .rx_callbacks=101,.rx_invalid=1,.enp_invalid=2,.rx_rejected=3,.enp_unauthorized=4,
+        .enp_auth_failed=5,.enp_replay=6,.tx_mac_fail=2,.tx_sdk_errors=3,.tx_timeouts=4,
+        .internal_before=10000,.internal_after_init=8000,
+        .peers={{.device_id=2,.availability=1,.session_current=true,.rssi_valid=true,
+                 .rssi_dbm=-60,.rssi_us=t-1,.rtt_count=3,.rtt_sum_us=30,
+                 .rtt_min_us=8,.rtt_max_us=12,.rtt_last_us=t-1}}};
     telemetry_copy=true;
     unsigned seen=0;
     for(unsigned g=1;g<=11;++g) {
-        if(g==6||g==7||g==10) {
-            assert(hc_enp_diagnostics_read(g,0,t,page,sizeof(page),&length)==ENP_RESPONSE_UNSUPPORTED);
-            continue;
-        }
         uint16_t cursor=0;
         while(cursor!=UINT16_MAX) {
             assert(hc_enp_diagnostics_read(g,cursor,t,page,sizeof(page),&length)==ENP_RESPONSE_OK);
@@ -349,8 +376,23 @@ static void diagnostic_tests(uint64_t t)
                 unsigned id=(unsigned)value(page,length,pos,2),width=page[pos+4];
                 unsigned q=(unsigned)value(page,length,pos+2,2);
                 assert(seen<sizeof(diag_expected)/sizeof(diag_expected[0]));
-                assert(id==diag_expected[seen].id && width==diag_expected[seen].width);
-                assert((q&(ENP_QUALITY_AVAILABLE|ENP_QUALITY_VALID))==3);
+                assert(id==diag_expected[seen].id);
+                const bool absent=id==0x0601 || (id>=0x0a0e&&id<=0x0a10) ||
+                    (id>=0x0a47&&id<=0x0a69);
+                if(absent) assert(!width && !q);
+                else assert(width==diag_expected[seen].width &&
+                    (q&(ENP_QUALITY_AVAILABLE|ENP_QUALITY_VALID))==3);
+                if(id==0x0602) assert(value(page,length,pos+21,4)==30000);
+                if(id==0x0603) assert(value(page,length,pos+21,8)==10);
+                if(id==0x0720) assert(value(page,length,pos+21,4)==123);
+                if(id==0x0731 || id==0x0732) assert(q&ENP_QUALITY_HISTORICAL);
+                if(id==0x0a07) assert(value(page,length,pos+21,8)==9);
+                if(id==0x0a0a) assert(value(page,length,pos+21,8)==3);
+                if(id==0x0a0b) assert(value(page,length,pos+21,8)==7);
+                if(id==0x0a13) assert(value(page,length,pos+21,4)==2000);
+                if(id==0x0a41) assert(value(page,length,pos+21,1)==(uint8_t)-60 &&
+                    value(page,length,pos+13,8)==t-1);
+                if(id==0x0a44) assert(value(page,length,pos+21,8)==10);
                 if(id==0x0103) assert(value(page,length,pos+21,4)==12345);
                 if(id==0x0505) assert(q&ENP_QUALITY_HISTORICAL);
                 if(id==0x090b) assert(value(page,length,pos+21,4)==0);
@@ -362,7 +404,7 @@ static void diagnostic_tests(uint64_t t)
             cursor=(uint16_t)value(page,length,4,2);
         }
     }
-    assert(seen==sizeof(diag_expected)/sizeof(diag_expected[0]) && seen==168);
+    assert(seen==sizeof(diag_expected)/sizeof(diag_expected[0]) && seen==281);
     system_copy=false;
     assert(hc_enp_diagnostics_read(1,0,t,page,sizeof(page),&length)==ENP_RESPONSE_OK && !page[27]);
     assert(hc_enp_diagnostics_read(1,15,t,page,sizeof(page),&length)==ENP_RESPONSE_OK);
@@ -376,6 +418,28 @@ static void diagnostic_tests(uint64_t t)
     control_copy=telemetry_copy=safety_copy=system_copy=true;
     assert(hc_enp_diagnostics_read(9,16,t,page,48,&length)==ENP_RESPONSE_OK &&
            length==48 && page[22]==1 && value(page,length,4,2)==17);
+    /* Same active job, real count/time deltas; no Monitor required. */
+    clock_us=(int64_t)t+1000000; state_render.timestamp_us=clock_us;
+    state_render.completed=60;
+    system_copy=false;
+    assert(hc_enp_diagnostics_read(6,0,t,page,sizeof(page),&length)==ENP_RESPONSE_OK &&
+           page[27]==4 && value(page,length,44,4)==30000);
+    state_render.requested_revision++;
+    assert(hc_enp_diagnostics_read(6,0,t,page,sizeof(page),&length)==ENP_RESPONSE_OK && !page[27]);
+    state_render.scheduling_active=false;
+    assert(hc_enp_diagnostics_read(6,0,t,page,sizeof(page),&length)==ENP_RESPONSE_OK &&
+           !page[27] && !page[48]);
+    system_copy=true;
+    telemetry_state.current.latest_attempt.raw_valid=false;
+    assert(hc_enp_diagnostics_read(7,0,t,page,sizeof(page),&length)==ENP_RESPONSE_OK &&
+           !page[27] && (value(page,length,25,2)&ENP_QUALITY_AVAILABLE));
+    comm_state.peers[0].rtt_count=0; comm_state.peers[0].rssi_valid=false;
+    assert(hc_enp_diagnostics_read(10,21,t,page,sizeof(page),&length)==ENP_RESPONSE_OK &&
+           !page[27]); /* peer 1 RSSI absent */
+    comm_copy=false;
+    assert(hc_enp_diagnostics_read(10,0,t,page,sizeof(page),&length)==ENP_RESPONSE_OK && !page[27]);
+    comm_copy=true;
+    clock_us=(int64_t)t;
 }
 static unsigned rng=1;
 void esp_fill_random(void *p,size_t n) { memset(p,(int)rng++,n); }
@@ -407,13 +471,17 @@ int main(void)
     uint8_t reply[250], first[250];
     rx.source[5]=3;
     assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,101,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_IGNORED && !written);
+    assert(lamp.metrics.unauthorized==1);
     rx.source[5]=2;
+    rx.rssi_valid=true; rx.rssi_dbm=-60;
     rx.data[n-1]^=1;
     assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,102,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_IGNORED && !written);
-    assert(!lamp.pending[0].deadline_us);
+    assert(!lamp.pending[0].deadline_us && lamp.metrics.auth_failed==1 &&
+           !lamp.metrics.signals[0].valid);
     rx.data[n-1]^=1;
     assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,103,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_REPLY);
-    assert(written==97);
+    assert(written==97 && lamp.metrics.signals[0].valid &&
+           lamp.metrics.signals[0].dbm==-60 && lamp.metrics.signals[0].received_us==100);
     enp_packet_view_t view;
     assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK);
     assert(view.header.source_boot==lamp.boot_id && view.header.destination_boot==7 &&
@@ -689,13 +757,13 @@ int main(void)
     request[23]=9; request[24]=0; request[25]=0;
     for(unsigned scenario=0;scenario<3;++scenario) {
         if(scenario==1) cfg.logical[0].permissions=0;
-        if(scenario==2) {cfg.logical[0].permissions=HC_PERMISSION_READ;request[23]=10;}
+        if(scenario==2) {cfg.logical[0].permissions=HC_PERMISSION_READ;request[23]=9;request[24]=18;}
         ++h.sequence; rx.received_us=++time; clock_us=(int64_t)time;
         assert(enp_auth_encode(&client,cfg.logical[0].key,&h,request,26,rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
         assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
         assert(hc_enp_read_request(&lamp,&cfg,&cat,&ingress,time,reply,sizeof(reply),&written)==HC_ENP_RX_REPLY);
         assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK);
-        static const uint8_t statuses[]={ENP_RESPONSE_OK,ENP_RESPONSE_UNAUTHORIZED,ENP_RESPONSE_UNSUPPORTED};
+        static const uint8_t statuses[]={ENP_RESPONSE_OK,ENP_RESPONSE_UNAUTHORIZED,ENP_RESPONSE_INVALID_ARGUMENT};
         assert(view.body[20]==ENP_GET_DIAGNOSTICS && view.body[21]==statuses[scenario]);
         if(!scenario) {assert(written<=189 && view.body[24]==9);last_valid=time;}
         else assert(written==84);
@@ -723,7 +791,7 @@ def main():
         widths = {"bool":1,"u8":1,"i8":1,"u16":2,"i16":2,"u32":4,"i32":4,"u64":8,"i64":8}
         with (ROOT/"docs/registers/ENP_Metric_Register.csv").open(newline="", encoding="utf-8") as stream:
             rows = [r for r in csv.DictReader(stream)
-                    if r["Catalogue"]=="diagnostic" and int(r["Group ID"]) in (1,2,3,4,5,8,9,11)]
+                    if r["Catalogue"]=="diagnostic"]
         rows.sort(key=lambda r:int(r["Metric ID"],0))
         (tmp/"diag_expected.h").write_text("static const struct { unsigned id, width; } diag_expected[]={\n"
             + "".join("{"+r["Metric ID"]+","+str(widths[r["Type"]])+"},\n" for r in rows)+"};\n")
@@ -732,10 +800,10 @@ def main():
         subprocess.run(["gcc","-std=c11","-Wall","-Wextra","-Werror","-O1","-g",
                         "-fsanitize=address,undefined","-fno-sanitize-recover=all","-no-pie",
                         "-I",str(tmp),"-I",str(src),"-I",str(ROOT/"main/animations"),
-                        "-I",str(ROOT/"main/core"),"-I",str(ROOT/"main/config"),"-I",str(ROOT/"main/telemetry"),
+                        "-I",str(ROOT/"main/core"),"-I",str(ROOT/"main/config"),"-I",str(ROOT/"main/telemetry"),"-I",str(ROOT/"main/render"),
                         str(src/"enp_codec.c"),str(src/"enp_auth.c"),
                         str(src/"hc_enp_catalogue.c"),str(src/"hc_enp_read.c"),str(src/"hc_enp_state.c"),str(src/"hc_enp_safety.c"),str(src/"hc_enp_metrics.c"),str(src/"hc_enp_diagnostics.c"),
-                        str(src/"hc_enp_session.c"),str(tmp/"fixture.c"),"-lmbedcrypto",
+                        str(src/"hc_enp_session.c"),str(ROOT/"main/render/hc_render_schedule.c"),str(tmp/"fixture.c"),"-lmbedcrypto",
                         "-o",str(tmp/"test")],check=True)
         subprocess.run([str(tmp/"test")],check=True)
     print("PASS: authenticated responder INIT/CHALLENGE/CONFIRM/READY, MAC/key binding, duplicate/lifetime bounds, replay, same-boot watermark, READ gating, heartbeat correlation/RTT, passive silence and availability")
@@ -743,7 +811,7 @@ def main():
     print("PASS: real GET_STATE serializer and authenticated dispatch with owner doubles, canonical validity, confirmed history, authority transition retry, permission and errors")
     print("PASS: safety/incident wire fields, absent record, retained trip, clear timestamp, authority-only, busy and authenticated read responses")
     print("PASS: operational telemetry mapping, page bounds/cursors, signed values, source freshness, sensor failures, N/A, PSU/energy validity and authenticated responses")
-    print("PASS: I.1 diagnostic pages, 168 register IDs/native widths, monitor-independent registry, historical frame, N/A, permission and ceilings")
+    print("PASS: all 281 diagnostic register IDs/native widths, owner validity, FPS windows, sensor history, radio/RSSI/RTT and unimplemented metrics N/A, permission and ceilings")
     print("NOT RUN: target RNG, actual ESP-NOW, initiator, real Registry projection or command authorization")
 
 

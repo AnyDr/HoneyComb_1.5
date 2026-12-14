@@ -119,7 +119,9 @@ static bool capability(record_t *r, size_t index)
     start(r);
     integer(r, index + 1, 2);
     integer(r, 1, 2);
-    integer(r, 0, 1); /* No remote application services in block A. */
+    /* Read services are available; live measurement quality is separate.
+     * Control, manual recovery and subscriptions are not yet implemented. */
+    integer(r, (index >= 4 && index <= 8) || index == 10, 1);
     string(r, capabilities[index], 48, false);
     return finish(r);
 }

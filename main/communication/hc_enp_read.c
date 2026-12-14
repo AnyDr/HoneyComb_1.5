@@ -84,9 +84,10 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *session,
     uint8_t body[ENP_BODY_MAX] = {0};
     size_t data_length = 0;
     enp_response_status_t status;
-    if (!(config->logical[index].permissions & HC_PERMISSION_READ))
+    if (!(config->logical[index].permissions & HC_PERMISSION_READ)) {
+        if (session->metrics.unauthorized != UINT64_MAX) ++session->metrics.unauthorized;
         status = ENP_RESPONSE_UNAUTHORIZED;
-    else if (!catalogue || !catalogue->ready)
+    } else if (!catalogue || !catalogue->ready)
         status = ENP_RESPONSE_NOT_READY;
     else if (kind == ENP_GET_SUMMARY) {
         if (args_length) status = ENP_RESPONSE_INVALID_ARGUMENT;
