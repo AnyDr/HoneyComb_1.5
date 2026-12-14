@@ -8,6 +8,17 @@ FIXTURE = r"""
 #include <assert.h>
 #include <string.h>
 #include "hc_enp_session.h"
+#include "hc_enp_read.h"
+#include "animation_registry.h"
+static const hc_animation_parameter_descriptor_t param={
+    .id=2,.name="Color Temperature",.units="K",.minimum=2700,.maximum=6500,
+    .default_value=4000,.step=100,.behavior=HC_ANIMATION_PARAMETER_CLAMP};
+static const hc_animation_descriptor_t effect={
+    .id=1,.name="White Light",.parameters=&param,.parameter_count=1,.primary_parameter_id=2};
+esp_err_t hc_animation_registry_validate(void) { return ESP_OK; }
+esp_err_t hc_animation_registry_count(size_t *n) { *n=1; return ESP_OK; }
+esp_err_t hc_animation_registry_at(size_t i,const hc_animation_descriptor_t **d)
+{ if(i) return ESP_ERR_NOT_FOUND; *d=&effect; return ESP_OK; }
 static unsigned rng=1;
 void esp_fill_random(void *p,size_t n) { memset(p,(int)rng++,n); }
 
@@ -185,6 +196,76 @@ int main(void)
     peer->tx_sequence=UINT32_MAX-1u; peer->command_watermark=43;
     assert(hc_enp_session_probe(&lamp,&cfg,0,rx.received_us,true,reply,sizeof(reply),&written)==HC_ENP_RX_IGNORED);
     assert(!peer->established && peer->command_watermark==43 && !written);
+    /* Catalogue read fixture with actual immutable streams and HMAC. The
+     * responder's current state is installed directly for service isolation;
+     * handshake/replay installation was exercised above. */
+    hc_catalogue_identity_t identity={.device_id=1,.device_type=1,.mac={2,0,0,0,0,1},
+        .name="HoneyComb",.hardware_revision="",.firmware_version="fixture",
+        .mcu="ESP32",.build_id="fixture"};
+    assert(hc_catalogue_init(&cat,&identity));
+    uint64_t time=rx.received_us+100;
+    *peer=(hc_enp_peer_session_t){.established=true,.source_boot=9,.last_exchange_us=time,
+        .tx_ceiling=250,.rx_ceiling=250,.initiator={21},.responder={22},.command_watermark=43};
+    cfg.logical[0].permissions=HC_PERMISSION_READ;
+    h.type=ENP_REQUEST; h.sequence=1; h.source_boot=9; h.destination_boot=lamp.boot_id;
+    uint8_t request[36]={0}; memcpy(request,peer->responder,16);
+    request[16]=1; request[20]=ENP_GET_SUMMARY;
+    rx.received_us=++time;
+    assert(enp_auth_encode(&client,cfg.logical[0].key,&h,request,23,rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+    assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
+    assert(hc_enp_read_request(&lamp,&cfg,&cat,&ingress,time,reply,sizeof(reply),&written)==HC_ENP_RX_REPLY);
+    assert(written==176 && peer->last_exchange_us==time && peer->command_watermark==43);
+    assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK);
+    assert(view.header.type==ENP_RESPONSE && view.header.sequence==1 &&
+        view.body[20]==ENP_GET_SUMMARY && view.body[21]==ENP_RESPONSE_OK &&
+        view.body[16]==1 && !memcmp(view.body+24,cat.summary,92));
+    assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_IGNORED);
+
+    /* Valid arbitrary-offset max chunk, retry with fresh sequence, mismatch,
+     * negotiated lower ceiling, permission denial, not ready, invalid range. */
+    request[20]=ENP_GET_CHUNK; request[21]=13; request[16]=2;
+    const uint8_t *entry=cat.summary+1+6*13;
+    request[23]=7; memcpy(request+24,entry+1,2); memcpy(request+26,entry+9,4);
+    assert(enp_write_uint(request,sizeof(request),30,4,17));
+    assert(enp_write_uint(request,sizeof(request),34,2,153));
+    uint8_t expected[153]; assert(hc_catalogue_chunk(&cat,7,17,153,expected,sizeof(expected)));
+    uint64_t last_valid=time;
+    for(unsigned scenario=0;scenario<8;++scenario) {
+        if(scenario==2) request[26]^=1; /* wrong CRC */
+        if(scenario==3) { request[26]^=1; peer->rx_ceiling=189; }
+        if(scenario==4) { peer->rx_ceiling=250; cfg.logical[0].permissions=0; }
+        if(scenario==5) { cfg.logical[0].permissions=HC_PERMISSION_READ; cat.ready=false; }
+        if(scenario==6) { cat.ready=true; assert(enp_write_uint(request,sizeof(request),30,4,10449)); }
+        if(scenario==7) { assert(enp_write_uint(request,sizeof(request),34,2,1)); }
+        ++h.sequence; rx.received_us=++time;
+        assert(enp_auth_encode(&client,cfg.logical[0].key,&h,request,sizeof(request),
+            rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+        assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
+        assert(hc_enp_read_request(&lamp,&cfg,&cat,&ingress,time,reply,sizeof(reply),&written)==HC_ENP_RX_REPLY);
+        assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK);
+        assert(view.header.type==ENP_RESPONSE && view.header.sequence==h.sequence &&
+            view.body[20]==ENP_GET_CHUNK && view.body[16]==2);
+        static const uint8_t statuses[]={ENP_RESPONSE_OK,ENP_RESPONSE_OK,ENP_RESPONSE_VERSION_MISMATCH,
+            ENP_RESPONSE_INVALID_ARGUMENT,ENP_RESPONSE_UNAUTHORIZED,ENP_RESPONSE_NOT_READY,
+            ENP_RESPONSE_INVALID_ARGUMENT,ENP_RESPONSE_OK};
+        assert(view.body[21]==statuses[scenario]);
+        if(scenario<2) {
+            assert(written==250 && !memcmp(view.body+24,request+23,13) &&
+                   !memcmp(view.body+37,expected,153));
+            last_valid=time;
+        } else if(scenario==7) {
+            assert(written==98 && !memcmp(view.body+24,request+23,13));
+            assert(hc_catalogue_chunk(&cat,7,10449,1,expected,sizeof(expected)) &&
+                   view.body[37]==expected[0]);
+            last_valid=time;
+        } else assert(written==84 && view.body_length==24);
+        assert(peer->last_exchange_us==last_valid && peer->command_watermark==43);
+    }
+    request[20]=ENP_GET_STATE; request[21]=0; ++h.sequence; rx.received_us=++time;
+    assert(enp_auth_encode(&client,cfg.logical[0].key,&h,request,23,rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+    assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
+    assert(hc_enp_read_request(&lamp,&cfg,&cat,&ingress,time,reply,sizeof(reply),&written)==HC_ENP_RX_IGNORED);
+    assert(!written && peer->last_exchange_us==last_valid);
     enp_auth_deinit(&client); hc_enp_session_deinit(&lamp);
     assert(!lamp.boot_id && !lamp.auth.ready);
     return 0;
@@ -194,18 +275,21 @@ int main(void)
 def main():
     with tempfile.TemporaryDirectory() as folder:
         tmp=Path(folder)
-        (tmp/"esp_err.h").write_text("#pragma once\ntypedef int esp_err_t;\n")
+        (tmp/"esp_err.h").write_text("#pragma once\ntypedef int esp_err_t;\n#define ESP_OK 0\n#define ESP_ERR_NOT_FOUND 0x105\n")
         (tmp/"esp_random.h").write_text("#pragma once\n#include <stddef.h>\nvoid esp_fill_random(void*,size_t);\n")
         (tmp/"fixture.c").write_text(FIXTURE)
         src=ROOT/"main/communication"
         subprocess.run(["gcc","-std=c11","-Wall","-Wextra","-Werror","-O1","-g",
                         "-fsanitize=address,undefined","-fno-sanitize-recover=all","-no-pie",
-                        "-I",str(tmp),"-I",str(src),str(src/"enp_codec.c"),str(src/"enp_auth.c"),
+                        "-I",str(tmp),"-I",str(src),"-I",str(ROOT/"main/animations"),
+                        str(src/"enp_codec.c"),str(src/"enp_auth.c"),
+                        str(src/"hc_enp_catalogue.c"),str(src/"hc_enp_read.c"),
                         str(src/"hc_enp_session.c"),str(tmp/"fixture.c"),"-lmbedcrypto",
                         "-o",str(tmp/"test")],check=True)
         subprocess.run([str(tmp/"test")],check=True)
     print("PASS: authenticated responder INIT/CHALLENGE/CONFIRM/READY, MAC/key binding, duplicate/lifetime bounds, replay, same-boot watermark, READ gating, heartbeat correlation/RTT, passive silence and availability")
-    print("NOT RUN: target RNG, actual ESP-NOW, initiator, service dispatch or command authorization")
+    print("PASS: authenticated catalogue summary/chunk, retry, CRC/version and range/ceiling/permission rejection, liveness isolation")
+    print("NOT RUN: target RNG, actual ESP-NOW, initiator, real Registry projection or command authorization")
 
 
 if __name__ == "__main__":

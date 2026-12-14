@@ -1,6 +1,7 @@
 #include "hc_communication.h"
 #include "hc_provisioning.h"
 #include "hc_enp_session.h"
+#include "hc_enp_read.h"
 #include <inttypes.h>
 #include "communication_config.h"
 
@@ -202,8 +203,8 @@ bool hc_communication_service(void)
         } else {
             hc_espnow_rx_t rx;
             for (unsigned i = 0; i < HC_COMM_RX_BATCH && hc_espnow_receive(&rx); ++i) {
-                /* HELLO, authenticated heartbeat and session/replay gate.
-                 * Read/Control services remain separate; no admission here. */
+                /* HELLO, heartbeat and read-only catalogue services.
+                 * No Control admission in this stage. */
                 uint8_t reply[ENP_STANDARD_MAX];
                 size_t written = 0;
                 hc_enp_ingress_t ingress;
@@ -215,6 +216,9 @@ bool hc_communication_service(void)
                 if (handled == HC_ENP_RX_ORDINARY && ingress.view.header.type == ENP_HEARTBEAT)
                     handled = hc_enp_session_heartbeat(&s_session, &s_provisioning, &ingress,
                         (uint64_t)now, reply, sizeof(reply), &written);
+                else if (handled == HC_ENP_RX_ORDINARY && ingress.view.header.type == ENP_REQUEST)
+                    handled = hc_enp_read_request(&s_session, &s_provisioning, &s_catalogue,
+                        &ingress, (uint64_t)now, reply, sizeof(reply), &written);
                 if (handled == HC_ENP_RX_ERROR) {
                     fail_transport(ESP_FAIL);
                     break;
