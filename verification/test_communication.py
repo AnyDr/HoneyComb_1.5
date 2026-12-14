@@ -54,7 +54,7 @@ EventBits_t xEventGroupWaitBits(EventGroupHandle_t, EventBits_t, BaseType_t, Bas
             subprocess.run([str(binary), "service", str(scenario)], check=True)
         bad = subprocess.run(command + ["-DHC_COMMUNICATION_ENABLED=2"], capture_output=True, text=True)
         assert bad.returncode != 0 and "Communication enable must be boolean" in bad.stderr
-    print("PASS: 18 Communication owner/bootstrap scenarios and invalid enable rejection")
+    print("PASS: 18 Communication owner/bootstrap scenarios (including radio PREPARE, pre-RELEASE service rejection and PREPARE timeout ABORT) and invalid enable rejection")
     print("NOT RUN: actual task scheduling, SDK radio initialization, target ABI, RF and heap qualification")
 
 if __name__ == "__main__":

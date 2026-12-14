@@ -35,18 +35,23 @@ static void inc(uint64_t *value)
 
 static bool owner(void)
 {
-    return s_owner && xTaskGetCurrentTaskHandle() == s_owner;
+    hc_task_registry_entry_t entry;
+    return s_owner && xTaskGetCurrentTaskHandle() == s_owner &&
+        hc_tasks_get_entry(HC_TASK_COMMUNICATION, &entry) &&
+        entry.handle == s_owner && entry.operational &&
+        entry.startup_status == HC_STARTUP_OPERATIONAL;
 }
 
-/* This module never owns keys or application permission/session state. */
+/* The owner prepares radio/session resources before the terminal startup gate.
+ * Service and enqueue remain prohibited until operational RELEASE. */
 bool hc_communication_init(const uint8_t pmk[HC_ESPNOW_RADIO_KEY_SIZE],
                            const hc_espnow_peer_t *peers, size_t count)
 {
     hc_task_registry_entry_t entry;
     TaskHandle_t current = xTaskGetCurrentTaskHandle();
     if (s_owner || !current || !hc_tasks_get_entry(HC_TASK_COMMUNICATION, &entry) ||
-        entry.handle != current || !entry.operational ||
-        entry.startup_status != HC_STARTUP_OPERATIONAL) return false;
+        entry.handle != current || !entry.creation_succeeded || entry.operational ||
+        entry.startup_status != HC_STARTUP_ACKNOWLEDGED) return false;
     s_owner = current;
     s_metrics.rx_capacity = HC_ESPNOW_RX_DEPTH;
     s_metrics.tx_capacity = HC_ESPNOW_TX_DEPTH;
@@ -232,6 +237,24 @@ bool hc_communication_service(void)
     return hc_tasks_publish_communication_metrics(&s_metrics);
 }
 
+/* Only used while outputs are locked at startup (or ABORT).
+ * A completed error with confirmed cleanup can remain an optional failure.
+ * Uncertain cleanup must not allow the startup barrier to release. */
+static bool stop_prepared_radio(void)
+{
+    if (!s_radio_attempted) return true;
+    hc_espnow_diagnostics_t d;
+    if (hc_espnow_get_diagnostics(&d) && d.cleanup_complete) return true;
+    for (unsigned attempt = 0; attempt < 5U; ++attempt) {
+        const esp_err_t err = hc_espnow_stop();
+        if (err == ESP_OK && hc_espnow_get_diagnostics(&d) && d.cleanup_complete)
+            return true;
+        if (err != ESP_ERR_INVALID_STATE) break;
+        if (attempt + 1U < 5U) vTaskDelay(1);
+    }
+    return false;
+}
+
 static void park(void)
 {
     /* No deletion: callbacks and Monitor may retain the task handle. */
@@ -243,13 +266,13 @@ void hc_task_communication_entry(void *parameters)
     (void)parameters;
     const hc_task_id_t id = HC_TASK_COMMUNICATION;
     if (!hc_tasks_mark_entry_started(id) || !hc_bootstrap_acknowledge_task(id) ||
-        !hc_bootstrap_wait_prepare(id) || !hc_bootstrap_mark_prepared(id) ||
-        !hc_bootstrap_wait_task_release(id) || !hc_bootstrap_mark_operation(id)) {
+        !hc_bootstrap_wait_prepare(id)) {
         hc_tasks_mark_aborted(id);
         park();
     }
-    /* The optional owner reads NVS after RELEASE. Absent configuration
-     * preserves the unprovisioned baseline; invalid data never starts radio. */
+    /* NVS, Wi-Fi/PHY and ESP-NOW may block mandatory owners on CPU0.
+     * Complete them during PREPARE, before progress deadlines are armed.
+     * Absent configuration stays off; invalid data never starts radio. */
     uint8_t mac[HC_ESPNOW_MAC_SIZE];
     if (hc_provisioning_read_mac(mac) == ESP_OK)
         ESP_LOGI("HC_COMM", "STA MAC=%02x:%02x:%02x:%02x:%02x:%02x",
@@ -280,6 +303,26 @@ void hc_task_communication_entry(void *parameters)
     if (provision != ESP_OK && provision != ESP_ERR_NOT_FOUND) {
         s_metrics.status = HC_SUBSYSTEM_FAILED;
         s_metrics.last_error = provision;
+    }
+    if (s_radio_attempted && s_metrics.status == HC_SUBSYSTEM_FAILED) {
+        if (!stop_prepared_radio()) {
+            ESP_LOGE("HC_COMM", "Radio PREPARE cleanup uncertain; RELEASE prohibited");
+            hc_tasks_mark_optional_failed(id);
+            park(); /* No PREPARED bit; bootstrap ABORTs on timeout. */
+        }
+        s_cleanup_needed = false;
+    }
+    ESP_LOGI("HC_COMM", "PREPARE complete; provisioning=%s radio status=%d",
+             configured ? "PRESENT" : provision == ESP_ERR_NOT_FOUND ? "ABSENT" : "INVALID",
+             (int)s_metrics.status);
+    if (!hc_bootstrap_mark_prepared(id) || !hc_bootstrap_wait_task_release(id) ||
+        !hc_bootstrap_mark_operation(id)) {
+        const bool stopped = stop_prepared_radio();
+        hc_enp_session_deinit(&s_session);
+        hc_provisioning_clear(&s_provisioning);
+        if (!stopped) ESP_LOGE("HC_COMM", "Aborted radio cleanup uncertain; owner retained");
+        hc_tasks_mark_aborted(id);
+        park();
     }
     if (!hc_tasks_progress_start(id)) {
         hc_enp_session_deinit(&s_session);

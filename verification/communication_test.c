@@ -42,6 +42,8 @@ static bool render_fault, publication_failure;
 static unsigned adds, feeds, created_count;
 static unsigned start_calls, service_calls, send_calls, stop_calls, rx_left;
 static bool fail_start, pending, completion, timeout_next;
+static bool prepare_service;
+static unsigned service_scenario;
 static unsigned stop_busy;
 static esp_err_t send_error;
 static hc_espnow_diagnostics_t radio;
@@ -119,6 +121,21 @@ EventBits_t xEventGroupWaitBits(EventGroupHandle_t g, EventBits_t mask, BaseType
             } else {
                 if ((int)i == fail_prepare || (render_fault && i == HC_TASK_RENDER)) continue;
                 assert(hc_bootstrap_wait_prepare((hc_task_id_t)i));
+                if (prepare_service && i == HC_TASK_COMMUNICATION) {
+                    const hc_task_id_t previous = owner;
+                    owner = HC_TASK_CONTROL;
+                    assert(!hc_communication_init(NULL, NULL, 0));
+                    owner = HC_TASK_COMMUNICATION;
+                    uint8_t key[16] = {1};
+                    hc_espnow_peer_t p = {.mac = {2,0,0,0,0,2}, .lmk = {2}};
+                    fail_start = service_scenario == 1;
+                    assert(hc_communication_init(service_scenario ? key : NULL,
+                        service_scenario ? &p : NULL, service_scenario ? 1 : 0));
+                    assert(!hc_communication_service());
+                    assert(hc_communication_enqueue(mac, key, 1) == ESP_ERR_INVALID_STATE);
+                    assert(!hc_communication_init(NULL, NULL, 0));
+                    owner = previous;
+                }
                 assert(hc_bootstrap_mark_prepared((hc_task_id_t)i));
             }
         }
@@ -138,7 +155,7 @@ static void boot(unsigned scenario)
     if (scenario == 7) render_fault = true;
     if (scenario == 8) fail_create = HC_TASK_RENDER;
     if (scenario == 9) publication_failure = true;
-    const bool success = scenario != 4 && scenario != 7 && scenario != 8 && scenario != 9;
+    const bool success = scenario != 3 && scenario != 4 && scenario != 7 && scenario != 8 && scenario != 9;
     assert(hc_bootstrap_start(true) == success);
     assert(((bits >> 14) & 1U) == success);
     assert(((bits >> 15) & 1U) != success);
@@ -185,6 +202,10 @@ static void boot(unsigned scenario)
 esp_err_t hc_espnow_start(const uint8_t pmk[HC_ESPNOW_RADIO_KEY_SIZE], const hc_espnow_peer_t *peers, size_t count)
 {
     assert(owner == HC_TASK_COMMUNICATION && ++start_calls == 1);
+    assert((bits & (1U << 16)) && !(bits & ((1U << 14) | (1U << 15))));
+    hc_task_registry_entry_t e;
+    assert(hc_tasks_get_entry(HC_TASK_COMMUNICATION, &e));
+    assert(!e.operational && e.startup_status == HC_STARTUP_ACKNOWLEDGED);
     assert(pmk && peers && count == 1);
     radio.state = fail_start ? HC_ESPNOW_FAILED : HC_ESPNOW_READY;
     radio.last_error = fail_start ? ESP_FAIL : ESP_OK;
@@ -250,6 +271,8 @@ static void run_service(void)
 }
 static void service(unsigned scenario)
 {
+    prepare_service = true;
+    service_scenario = scenario;
     boot(0);
     owner = HC_TASK_CONTROL;
     assert(!hc_communication_init(NULL, NULL, 0) && !hc_communication_service());
@@ -257,9 +280,6 @@ static void service(unsigned scenario)
     hc_communication_metrics_t m;
     assert(!hc_tasks_get_communication_metrics(&m));
     uint8_t key[16] = {1};
-    hc_espnow_peer_t p = {.mac = {2,0,0,0,0,2}, .lmk = {2}};
-    fail_start = scenario == 1;
-    assert(hc_communication_init(scenario ? key : NULL, scenario ? &p : NULL, scenario ? 1 : 0));
     assert(!hc_communication_init(NULL, NULL, 0));
     run_service();
     m = metrics();

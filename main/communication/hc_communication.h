@@ -3,7 +3,8 @@
 
 #include "hc_espnow_transport.h"
 
-/* Owner-only interfaces. Call init exactly once after RELEASE. An absent
+/* Owner-only interfaces. Call init exactly once during PREPARE, before
+ * RELEASE. Service/enqueue require operational RELEASE. An absent
  * configuration (NULL/NULL/0) is NOT_INITIALIZED, not radio readiness.
  * Credentials are caller-owned; the task entry reads the versioned NVS record.
  * Init success means the service owner is initialized, not RF availability. */

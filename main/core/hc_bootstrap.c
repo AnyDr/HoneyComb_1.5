@@ -324,9 +324,11 @@ bool hc_bootstrap_start(bool gpio_inactive_commands_ok)
         ESP_LOGW(TAG, "HC_Input PREPARE timeout; excluded");
     }
     if (communication_allowed && (prepared & HC_PREPARED_BIT(HC_TASK_COMMUNICATION)) == 0) {
-        communication_allowed = false;
         hc_tasks_mark_optional_status(HC_TASK_COMMUNICATION, HC_SUBSYSTEM_TIMEOUT);
-        ESP_LOGW(TAG, "HC_TASK: HC_Communication PREPARE timeout; excluded");
+        /* Radio PREPARE may still be inside a blocking SDK call. Excluding
+         * its owner and releasing mandatory tasks would recreate the race.
+         * ABORT keeps all outputs locked; the owner cleans up when it returns. */
+        return abort_created_tasks("Communication PREPARE timeout / unsafe cleanup", monitor_status);
     }
     /* A failed Render never sets PREPARED. The existing bounded PREPARE wait
      * expires; retain the explicit failure cause instead of reporting only a timeout. */
