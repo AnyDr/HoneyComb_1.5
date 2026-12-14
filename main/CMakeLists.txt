@@ -50,6 +50,7 @@ idf_component_register(
         "communication/enp_auth.c"
         "communication/hc_espnow_transport.c"
         "communication/hc_provisioning.c"
+        "communication/hc_enp_catalogue.c"
         "communication/hc_enp_session.c"
         "communication/hc_communication.c"
     INCLUDE_DIRS "." "config" "core" "diagnostics" "geometry" "render" "transport" "telemetry" "input" "animations" "communication"

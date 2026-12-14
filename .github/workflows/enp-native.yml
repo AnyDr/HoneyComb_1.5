@@ -22,6 +22,11 @@ on:
       - 'verification/test_communication.py'
       - 'verification/test_provisioning.py'
       - 'verification/test_hello_probe.py'
+      - 'verification/test_catalogue.py'
+      - 'verification/catalogue_test.c'
+      - 'tools/generate_enp_metrics.py'
+      - 'docs/registers/ENP_Metric_Register.csv'
+      - 'main/CMakeLists.txt'
       - 'tools/provision_network.py'
       - 'verification/test_control.py'
       - 'verification/test_power.py'
@@ -80,6 +85,7 @@ jobs:
           python3 -B verification/test_communication.py
           python3 -B verification/test_provisioning.py
           python3 -B verification/test_hello_probe.py
+          python3 -B verification/test_catalogue.py
           python3 -B verification/test_control.py --cc gcc
           python3 -B verification/test_power.py --cc gcc
           python3 -B verification/test_safety.py --cc gcc
