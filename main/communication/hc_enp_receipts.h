@@ -35,7 +35,7 @@ typedef struct {
     hc_receipt_record_t records[HC_RECEIPT_CAPACITY];
     hc_receipt_window_t commands, replies;
     uint64_t last_now_us;
-    uint64_t duplicates, conflicts, unknown, rate_limited, capacity_busy, reply_limited;
+    uint64_t duplicates, conflicts, unknown, rate_limited, capacity_busy, reply_limited, retransmissions;
 } hc_enp_receipts_t;
 
 /* Called only on a new permitted-rate request with a reserved ledger record.

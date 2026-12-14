@@ -543,6 +543,9 @@ typedef struct {
     uint32_t internal_before, internal_after_init, dma_before, dma_after_init;
     bool session_diagnostics_valid;
     uint64_t enp_invalid, enp_unauthorized, enp_auth_failed, enp_replay;
+    bool receipt_diagnostics_valid;
+    uint8_t receipt_used;
+    uint64_t duplicate_requests, receipt_retransmissions;
     uint8_t peer_count;
     hc_communication_peer_metrics_t peers[HC_COMM_PEER_METRIC_MAX];
 } hc_communication_metrics_t;

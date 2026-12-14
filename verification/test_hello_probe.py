@@ -10,6 +10,7 @@ FIXTURE = r"""
 #include <string.h>
 #include "hc_enp_session.h"
 #include "hc_enp_read.h"
+#include "hc_enp_command.h"
 #include "hc_enp_state.h"
 #include "hc_enp_safety.h"
 #include "hc_enp_metrics.h"
@@ -43,6 +44,11 @@ static bool telemetry_copy=true;
 static hc_system_snapshot_t system_state;
 static hc_task_registry_entry_t task_state[HC_TASK_COUNT];
 static hc_command_stats_t command_state;
+static hc_command_t submitted;
+static unsigned submits;
+static hc_command_result_t submit_result=HC_COMMAND_RESULT_ACCEPTED;
+hc_command_result_t hc_commands_submit(const hc_command_t *c)
+{ submitted=*c; ++submits; return submit_result; }
 static hc_input_metrics_t input_state;
 static hc_communication_metrics_t comm_state;
 static bool comm_copy=true;
@@ -769,6 +775,81 @@ int main(void)
         else assert(written==84);
         assert(peer->last_exchange_us==last_valid && peer->command_watermark==43);
     }
+    /* Actual authenticated dispatch, ledger and wire-to-owner adapter.
+     * FIFO owner itself is exercised by test_control, not this double. */
+    static hc_enp_receipts_t ledger;
+    cfg.role=HC_ROLE_EXECUTOR; cfg.logical[0].role=HC_ROLE_CONTROLLER;
+    cfg.logical[0].permissions=HC_PERMISSION_CONTROL;
+    h.type=ENP_COMMAND;
+    uint8_t command[52]={0};
+    memcpy(command,peer->responder,16);
+    const uint8_t widths[]={0,0,4,0,0,2,0,0,8,8,1,4,4,1,0};
+    for(unsigned op=2;op<=13;++op) {
+        if(op==12) time+=1000000; /* strict 10/source window */
+        assert(enp_write_uint(command,sizeof(command),16,4,44+op));
+        assert(enp_write_uint(command,sizeof(command),20,2,op));
+        assert(enp_write_uint(command,sizeof(command),22,8,7));
+        assert(enp_write_uint(command,sizeof(command),30,4,3));
+        command[34]=ENP_INTENT_INTERACTIVE; command[35]=widths[op];
+        memset(command+36,0,16);
+        if(op==8||op==9) {
+            assert(enp_write_uint(command,sizeof(command),36,2,1));
+            assert(enp_write_uint(command,sizeof(command),38,2,2));
+            assert(enp_write_int(command,sizeof(command),40,4,-42));
+        } else if(op==5) command[36]=1;
+        else if(widths[op]==4) assert(enp_write_int(command,sizeof(command),36,4,-42));
+        else if(op==10) command[36]=200;
+        else if(op==13) command[36]=1;
+        ++h.sequence; rx.received_us=++time;
+        assert(enp_auth_encode(&client,cfg.logical[0].key,&h,command,36+widths[op],
+                               rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+        assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
+        assert(hc_enp_command_request(&ledger,&lamp,&cfg,&ingress,time,reply,sizeof(reply),&written)==HC_ENP_RX_REPLY);
+        assert(written==83 && enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK);
+        assert(view.body[22]==ENP_RECEIPT_ACCEPTED && submits==op-1 &&
+               submitted.source==HC_COMMAND_SOURCE_ESPNOW && submitted.device_id==cfg.logical[0].id &&
+               submitted.session_id==peer->source_boot && submitted.identifier==44+op &&
+               submitted.admission_epoch==7 && submitted.emergency_generation==3 &&
+               submitted.timestamp_us==-1 && (unsigned)submitted.operation==op);
+        if(op==8||op==9) assert(submitted.args.parameter.animation_id==1 &&
+            submitted.args.parameter.parameter_id==2 && submitted.args.parameter.value==-42);
+        if(op==2||op==11||op==12) assert(submitted.args.raw==-42);
+        if(op==10) assert(submitted.args.raw==200);
+    }
+    /* Duplicate retry, conflict, denied role/permission, cached refusal,
+     * unsupported OTA, no manual recovery qualification in M. */
+    for(unsigned scenario=0;scenario<8;++scenario) {
+        if(scenario==1) command[36]=0;
+        if(scenario>=2) {
+            uint32_t id=scenario==4?58:56+scenario-(scenario>=5?1:0);
+            assert(enp_write_uint(command,sizeof(command),16,4,id));
+            assert(enp_write_uint(command,sizeof(command),20,2,
+                   scenario==6?ENP_OTA_START:ENP_POWER_ON));
+            command[35]=0;
+            command[34]=ENP_INTENT_INTERACTIVE;
+            if(scenario==2) cfg.logical[0].permissions=0;
+            if(scenario==3) {cfg.logical[0].permissions=HC_PERMISSION_CONTROL; cfg.logical[0].role=HC_ROLE_EXECUTOR;}
+            if(scenario==4) cfg.logical[0].role=HC_ROLE_CONTROLLER;
+            if(scenario==5) submit_result=HC_COMMAND_RESULT_SAFETY_BLOCKED;
+            if(scenario==7) {
+                command[34]=ENP_INTENT_MANUAL_RECOVERY;
+                memset(command+36,1,16);
+                cfg.logical[0].permissions=HC_PERMISSION_CONTROL|HC_PERMISSION_MANUAL_RECOVERY;
+            }
+        }
+        ++h.sequence; rx.received_us=++time;
+        const size_t length=36+command[35]+(command[34]==ENP_INTENT_MANUAL_RECOVERY?16:0);
+        assert(enp_auth_encode(&client,cfg.logical[0].key,&h,command,length,rx.data,sizeof(rx.data),&n)==ENP_OK); rx.length=n;
+        assert(hc_enp_session_receive(&lamp,&cfg,&cat,&rx,time,reply,sizeof(reply),&written,&ingress)==HC_ENP_RX_ORDINARY);
+        assert(hc_enp_command_request(&ledger,&lamp,&cfg,&ingress,time,reply,sizeof(reply),&written)==HC_ENP_RX_REPLY);
+        assert(enp_auth_decode(&client,cfg.logical[0].key,1,2,reply,written,&view)==ENP_OK);
+        static const uint8_t want[]={ENP_RECEIPT_ACCEPTED,ENP_RECEIPT_REQUEST_ID_CONFLICT,
+            ENP_RECEIPT_UNAUTHORIZED,ENP_RECEIPT_UNAUTHORIZED,ENP_RECEIPT_UNAUTHORIZED,
+            ENP_RECEIPT_SAFETY_BLOCKED,ENP_RECEIPT_UNSUPPORTED,ENP_RECEIPT_UNSUPPORTED};
+        assert(view.body[22]==want[scenario]);
+    }
+    assert(submits==13 && ledger.duplicates==2 && ledger.retransmissions==2 &&
+           ledger.conflicts==1 && peer->command_watermark==62);
     enp_auth_deinit(&client); hc_enp_session_deinit(&lamp);
     assert(!lamp.boot_id && !lamp.auth.ready);
     return 0;
@@ -803,7 +884,7 @@ def main():
                         "-I",str(ROOT/"main/core"),"-I",str(ROOT/"main/config"),"-I",str(ROOT/"main/telemetry"),"-I",str(ROOT/"main/render"),
                         str(src/"enp_codec.c"),str(src/"enp_auth.c"),
                         str(src/"hc_enp_catalogue.c"),str(src/"hc_enp_read.c"),str(src/"hc_enp_state.c"),str(src/"hc_enp_safety.c"),str(src/"hc_enp_metrics.c"),str(src/"hc_enp_diagnostics.c"),
-                        str(src/"hc_enp_session.c"),str(ROOT/"main/render/hc_render_schedule.c"),str(tmp/"fixture.c"),"-lmbedcrypto",
+                        str(src/"hc_enp_session.c"),str(src/"hc_enp_receipts.c"),str(src/"hc_enp_command.c"),str(ROOT/"main/render/hc_render_schedule.c"),str(tmp/"fixture.c"),"-lmbedcrypto",
                         "-o",str(tmp/"test")],check=True)
         subprocess.run([str(tmp/"test")],check=True)
     print("PASS: authenticated responder INIT/CHALLENGE/CONFIRM/READY, MAC/key binding, duplicate/lifetime bounds, replay, same-boot watermark, READ gating, heartbeat correlation/RTT, passive silence and availability")
@@ -812,7 +893,8 @@ def main():
     print("PASS: safety/incident wire fields, absent record, retained trip, clear timestamp, authority-only, busy and authenticated read responses")
     print("PASS: operational telemetry mapping, page bounds/cursors, signed values, source freshness, sensor failures, N/A, PSU/energy validity and authenticated responses")
     print("PASS: all 281 diagnostic register IDs/native widths, owner validity, FPS windows, sensor history, radio/RSSI/RTT and unimplemented metrics N/A, permission and ceilings")
-    print("NOT RUN: target RNG, actual ESP-NOW, initiator, real Registry projection or command authorization")
+    print("PASS: authenticated command dispatch, all 12 operation mappings, exact duplicate/conflict, roles, refusal and no recovery permit in M")
+    print("NOT RUN: target RNG, actual ESP-NOW, initiator, real Registry projection or physical command execution")
 
 
 if __name__ == "__main__":

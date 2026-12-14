@@ -565,8 +565,9 @@ static hc_enp_metric_sample_t communication_sample(uint8_t id)
         case 11: return C(sum_sat(c->rx_rejected,c->enp_unauthorized),8,transport&&enp,0);
         case 12: return C(c->enp_auth_failed,8,enp,0);
         case 13: return C(c->enp_replay,8,enp,0);
-        /* Receipt/command ledger is not implemented. N/A, never fake zero. */
-        case 14: case 15: case 16: return (hc_enp_metric_sample_t){0};
+        case 14: return C(c->duplicate_requests,8,c->receipt_diagnostics_valid,0);
+        case 15: return C(c->receipt_retransmissions,8,c->receipt_diagnostics_valid,0);
+        case 16: return C(c->receipt_used,1,c->receipt_diagnostics_valid,0);
         case 17: return C(c->rx_occupancy,1,transport,0);
         case 18: return C(c->tx_occupancy,1,true,0);
         case 19: {

@@ -2,6 +2,7 @@
 #include "hc_provisioning.h"
 #include "hc_enp_session.h"
 #include "hc_enp_read.h"
+#include "hc_enp_command.h"
 #include <inttypes.h>
 #include "communication_config.h"
 
@@ -29,6 +30,7 @@ static unsigned s_read, s_count;
 static hc_communication_metrics_t s_metrics;
 static hc_provisioning_t s_provisioning;
 static hc_enp_session_t s_session;
+static hc_enp_receipts_t s_receipts;
 static hc_catalogue_t s_catalogue;
 
 static bool prepare_catalogue(void)
@@ -125,6 +127,9 @@ static void collect_session_counters(void)
     s_metrics.enp_unauthorized = s_session.metrics.unauthorized;
     s_metrics.enp_auth_failed = s_session.metrics.auth_failed;
     s_metrics.enp_replay = s_session.metrics.replay;
+    s_metrics.receipt_diagnostics_valid = true;
+    s_metrics.duplicate_requests = s_receipts.duplicates;
+    s_metrics.receipt_retransmissions = s_receipts.retransmissions;
 }
 
 static void fail_transport(esp_err_t error)
@@ -214,8 +219,8 @@ bool hc_communication_service(void)
         } else {
             hc_espnow_rx_t rx;
             for (unsigned i = 0; i < HC_COMM_RX_BATCH && hc_espnow_receive(&rx); ++i) {
-                /* HELLO, heartbeat and read-only catalogue services.
-                 * No Control admission in this stage. */
+                /* Authenticate before any application service, including
+                 * commands. Communication never executes power/settings. */
                 uint8_t reply[ENP_STANDARD_MAX];
                 size_t written = 0;
                 hc_enp_ingress_t ingress;
@@ -230,6 +235,9 @@ bool hc_communication_service(void)
                 else if (handled == HC_ENP_RX_ORDINARY && ingress.view.header.type == ENP_REQUEST)
                     handled = hc_enp_read_request(&s_session, &s_provisioning, &s_catalogue,
                         &ingress, (uint64_t)now, reply, sizeof(reply), &written);
+                else if (handled == HC_ENP_RX_ORDINARY && ingress.view.header.type == ENP_COMMAND)
+                    handled = hc_enp_command_request(&s_receipts,&s_session,&s_provisioning,
+                        &ingress,(uint64_t)now,reply,sizeof(reply),&written);
                 if (handled == HC_ENP_RX_ERROR) {
                     fail_transport(ESP_FAIL);
                     break;
@@ -277,6 +285,12 @@ bool hc_communication_service(void)
     /* Owner snapshot, independent of UART. Unprovisioned/failed radio has
      * no current peer records. Passive expiry is not a power command. */
     collect_session_counters();
+    s_metrics.receipt_used=0;
+    if (s_metrics.receipt_diagnostics_valid)
+        for (unsigned i=0;i<HC_RECEIPT_CAPACITY;++i)
+            if (s_receipts.records[i].length && (uint64_t)end>=s_receipts.records[i].stored_us &&
+                (uint64_t)end-s_receipts.records[i].stored_us<HC_RECEIPT_LIFETIME_US)
+                ++s_metrics.receipt_used;
     s_metrics.peer_count = s_metrics.status == HC_SUBSYSTEM_READY ? s_provisioning.logical_count : 0;
     memset(s_metrics.peers, 0, sizeof(s_metrics.peers));
     for (unsigned i = 0; i < s_metrics.peer_count && i < HC_COMM_PEER_METRIC_MAX; ++i) {

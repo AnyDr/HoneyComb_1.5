@@ -65,7 +65,7 @@ def main():
         "Animation Parameters", "Temperature Monitoring", "Current Monitoring",
         "Power Monitoring", "Energy Monitoring", "Safety Protection", "Manual Recovery",
         "Remote Diagnostics", "Telemetry Subscriptions", "Diagnostic Subscriptions"]
-    assert streams[2] == [struct.pack("<HHB", i, 1, int(i in (5,6,7,8,9,11)))+text(name)
+    assert streams[2] == [struct.pack("<HHB", i, 1, int(i in (1,2,3,4,5,6,7,8,9,11)))+text(name)
                           for i, name in enumerate(expected_capabilities, 1)]
     widths = {1:1, 2:1, 3:1, 4:2, 5:2, 6:4, 7:4, 8:8, 9:8}
     for ident, record in enumerate(streams[3], 2):
@@ -73,7 +73,7 @@ def main():
         assert op == ident
         p = 3 + record[2]
         permissions, states, flags, count = struct.unpack_from("<BHBB", record, p)
-        assert permissions == 2 and states and flags & 1 == 0
+        assert permissions == 2 and states and flags & 1 == 1 and flags & 2 == 0
         p += 5
         width = 0
         for _ in range(count):

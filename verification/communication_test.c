@@ -41,6 +41,11 @@ hc_enp_rx_result_t hc_enp_read_request(hc_enp_session_t *s, const hc_provisionin
     const hc_catalogue_t *catalogue, const hc_enp_ingress_t *i, uint64_t now,
     uint8_t *p, size_t cap, size_t *n)
 { (void)s; (void)c; (void)catalogue; (void)i; (void)now; (void)p; (void)cap; *n=0; return HC_ENP_RX_IGNORED; }
+#include "hc_enp_command.h"
+hc_enp_rx_result_t hc_enp_command_request(hc_enp_receipts_t *l,hc_enp_session_t *s,
+    const hc_provisioning_t *c,const hc_enp_ingress_t *i,uint64_t now,
+    uint8_t *p,size_t cap,size_t *n)
+{ (void)l; (void)s; (void)c; (void)i; (void)now; (void)p; (void)cap; *n=0; return HC_ENP_RX_IGNORED; }
 #include "esp_app_desc.h"
 const esp_app_desc_t *esp_app_get_description(void)
 { static const esp_app_desc_t app={.version="fixture"}; return &app; }

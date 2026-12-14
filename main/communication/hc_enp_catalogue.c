@@ -119,9 +119,9 @@ static bool capability(record_t *r, size_t index)
     start(r);
     integer(r, index + 1, 2);
     integer(r, 1, 2);
-    /* Read services are available; live measurement quality is separate.
-     * Control, manual recovery and subscriptions are not yet implemented. */
-    integer(r, (index >= 4 && index <= 8) || index == 10, 1);
+    /* Ordinary control and read services implemented. Manual recovery
+     * and subscriptions remain unavailable; live readiness is separate. */
+    integer(r, index <= 8 || index == 10, 1);
     string(r, capabilities[index], 48, false);
     return finish(r);
 }
@@ -149,8 +149,8 @@ typedef struct {
 } command_t;
 #define ACTIVE STATE_ACTIVE
 #define GUARD CMD_DYNAMIC_GUARD
-/* Wire definitions, not an alternative admission authority. Supported bit
- * stays clear until command admission is implemented and explicitly enabled. */
+/* Wire definitions, not an alternative admission authority. Ordinary
+ * command support is advertised; manual recovery stays unavailable in M. */
 static const command_t commands[] = {
     {ENP_ADJUST_BRIGHTNESS, "ADJUST_BRIGHTNESS", ACTIVE, GUARD, 1, {&raw_delta}},
     {ENP_POWER_ON, "POWER_ON", STATE_STANDBY | STATE_STARTING | ACTIVE, GUARD | CMD_RECOVERY_VARIANT, 0, {0}},
@@ -179,7 +179,7 @@ static bool command(record_t *r, size_t index)
     string(r, c->name, 48, false);
     integer(r, PERM_CONTROL, 1);
     integer(r, c->states, 2);
-    integer(r, c->flags, 1);
+    integer(r, (c->flags & ~CMD_RECOVERY_VARIANT) | CMD_SUPPORTED, 1);
     integer(r, c->count, 1);
     for (size_t j = 0; j < c->count; ++j) {
         const arg_t *a = c->args[j];
