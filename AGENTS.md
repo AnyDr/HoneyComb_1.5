@@ -4,7 +4,7 @@ These repository-specific instructions complement the project-level engineering 
 
 ## Implementation constraints
 
-- Lamp firmware: ESP-IDF 5.5.1, classic ESP32 (`esp32`), C application code, one `main` component. No Arduino, PlatformIO, C++ application code or third-party components. Approved verification-only exception: separate XIAO ESP32-S3 Test Peer (`esp32s3`) under `verification/espnow_test_peer/`, same SDK and C, no independent qualification or product architecture. Lamp qualification rules remain unchanged.
+- Lamp firmware: ESP-IDF 5.5.1, classic ESP32 (`esp32`), C application code, one `main` component. No Arduino, PlatformIO, C++ application code or third-party components. Approved verification-only exception: separate XIAO ESP32-C3 Test Peer (`esp32c3`) under `verification/espnow_test_peer/`, same SDK and C, no independent qualification or product architecture. Lamp qualification rules remain unchanged.
 - Preserve V1.0 as independent reference and rollback version. Work only in this project; do not rename/move the existing workspace or change global SDK/Git settings.
 - Configuration headers participate in compilation through `main.c`. Preserve the existing module layout and approved build inputs. No empty directory placeholders.
 - Optional active diagnostic flags are mutually exclusive, default off and compile-time validated. Use existing owner tasks, drivers and timers; no runtime test manager. Preserve operational data and existing watchdog configuration. Retain U64 ESP_TIMER runtime statistics.

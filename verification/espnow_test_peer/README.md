@@ -1,6 +1,6 @@
 # HoneyComb ESP-NOW Test Peer
 
-Verification-only XIAO ESP32-S3 project, ESP-IDF 5.5.1. Open this directory as a separate VS Code ESP-IDF project, target esp32s3. USB Serial/JTAG console. Check actual board Flash and generated partition table; 4 MiB project setting is a conservative capacity, not a board identification. No independent qualification, UI, recovery, or product firmware.
+Verification-only XIAO ESP32-C3 project, ESP-IDF 5.5.1. Open this directory as a separate VS Code ESP-IDF project, target esp32c3. USB Serial/JTAG console. Actual connected C3 and 4 MiB embedded Flash confirmed by esptool; verify generated and installed partition tables before provisioning. No independent qualification, UI, recovery, or product firmware.
 
 M08.B.5.2: six authenticated HELLO INIT/CHALLENGE exchanges at ten-second intervals, up to three attempts per exchange. Logs MAC outcome separately from authenticated ENP reply. Elapsed time is local since first submission, includes retries if any; not one-way latency. No CONFIRM/READY, ONLINE, catalogue or control traffic at this checkpoint.
 
