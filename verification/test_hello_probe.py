@@ -472,7 +472,11 @@ def main():
         (tmp/"esp_timer.h").write_text("#pragma once\n#include <stdint.h>\nint64_t esp_timer_get_time(void);\n")
         (tmp/"esp_random.h").write_text("#pragma once\n#include <stddef.h>\nvoid esp_fill_random(void*,size_t);\n")
         (tmp/"freertos").mkdir()
-        (tmp/"freertos/FreeRTOS.h").write_text("#pragma once\n")
+        (tmp/"freertos/FreeRTOS.h").write_text(
+            "#pragma once\n#include <stdint.h>\n"
+            "#define CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ 160\n#define configNUMBER_OF_CORES 2\n"
+            "#define configTICK_RATE_HZ 100\n#define configMAX_PRIORITIES 25\n"
+            "typedef uint32_t StackType_t;\n")
         (tmp/"freertos/task.h").write_text("#pragma once\ntypedef enum { eRunning } eTaskState;\n")
         (tmp/"fixture.c").write_text(FIXTURE)
         src=ROOT/"main/communication"
