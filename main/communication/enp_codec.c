@@ -191,20 +191,32 @@ static bool state_record(const uint8_t *p, size_t n)
         return false;
     }
     uint64_t valid = get(p + 20, 2);
+    /* Control, Render and emergency authority are independent owner copies.
+     * Historical confirmation still requires a valid confirmed-user record. */
     return (valid & ~UINT64_C(0x3f)) == 0 && p[22] <= 7 && p[23] <= 8 &&
            p[24] <= 2 && p[25] <= 2 && p[26] <= 1 &&
-           ((valid & 1u) || zero(p, 12)) &&
-           ((valid & 4u) || zero(p + 12, 8)) &&
+           ((valid & 1u) || (zero(p, 12) && zero(p + 22, 4) && zero(p + 27, 8))) &&
            ((valid & 2u) || zero(p + 47, 17)) &&
-           ((valid & 8u) || zero(p + 64, 17));
+           ((valid & 4u) || zero(p + 12, 8)) &&
+           ((valid & 8u) || (zero(p + 64, 33) && !(valid & 32u))) &&
+           ((valid & 16u) || (p[26] == 0 && zero(p + 35, 12)));
 }
 
 static bool safety_record(const uint8_t *p, size_t n)
 {
-    return n == ENP_SAFETY_SIZE && (get(p + 32, 2) & ~UINT64_C(7)) == 0 &&
-           p[34] <= 1 && p[35] <= 6 && p[44] <= 1 && p[45] <= 7 &&
-           p[46] <= 4 && p[47] <= 4 && p[48] <= 1;
-    /* Unknown authority/blocker mask bits are preserved for fail-closed interpretation. */
+    if (n != ENP_SAFETY_SIZE) {
+        return false;
+    }
+    uint64_t valid = get(p + 32, 2);
+    /* Blockers/eligibility belong to the Safety snapshot, not the command-
+     * bound Recovery record. Preserve unknown blocker bits for the consumer. */
+    return (valid & ~UINT64_C(7)) == 0 && p[34] <= 1 && p[35] <= 6 &&
+           p[44] <= 1 && p[45] <= 7 && p[46] <= 4 && p[47] <= 4 && p[48] <= 1 &&
+           ((valid & 1u) || (zero(p, 8) && zero(p + 12, 20) &&
+                            zero(p + 34, 6) && p[48] == 0)) &&
+           ((valid & 2u) || (zero(p + 8, 4) && zero(p + 40, 5) && zero(p + 46, 2))) &&
+           ((valid & 4u) || p[45] == 0) &&
+           (p[44] == 0 || get(p + 40, 4) == 0);
 }
 
 static bool incident_record(const uint8_t *p, size_t n)
@@ -213,6 +225,11 @@ static bool incident_record(const uint8_t *p, size_t n)
         return false;
     }
     uint64_t valid = get(p + 12, 2);
+    /* No retained incident means no dependent fields. For an existing
+     * incident, measurement quality can describe an unavailable value. */
+    if (!(valid & 1u)) {
+        return zero(p, n);
+    }
     uint64_t shutdown = get(p + 89, 2);
     return (valid & ~UINT64_C(0x1ff)) == 0 && p[14] <= 6 &&
            quality((uint16_t)get(p + 69, 2)) && quality((uint16_t)get(p + 71, 2)) &&
@@ -225,6 +242,7 @@ static bool incident_record(const uint8_t *p, size_t n)
            ((valid & 64u) || zero(p + 89, 58)) &&
            ((valid & 128u) || zero(p + 43, 8)) &&
            ((valid & 256u) || zero(p + 19, 24)) &&
+           ((shutdown & 1u) || zero(p + 127, 8)) &&
            ((shutdown & 4u) || (zero(p + 111, 8) && zero(p + 135, 4))) &&
            ((shutdown & 8u) || (zero(p + 119, 8) && zero(p + 139, 4))) &&
            ((shutdown & 16u) || zero(p + 143, 4));

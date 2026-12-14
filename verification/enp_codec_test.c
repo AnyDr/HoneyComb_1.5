@@ -151,6 +151,189 @@ static void positive_tests(enp_auth_t *auth, const uint8_t key[ENP_KEY_SIZE],
     }
 }
 
+/* Exercise identical record validation on pushes and GET responses. Each
+ * invalid TX case is also checked as an RX fixture with a reference MAC. */
+static void record_case(enp_auth_t *auth, const uint8_t key[ENP_KEY_SIZE],
+                        uint8_t request_type, const uint8_t *record, size_t size,
+                        bool valid)
+{
+    uint8_t body[ENP_BODY_MAX] = {0}, packet[ENP_STANDARD_MAX];
+    for (unsigned response = 0; response < 2; ++response) {
+        memset(body, 0, sizeof(body));
+        memset(body, 1, ENP_TOKEN_SIZE);
+        size_t offset;
+        enp_header_t header = {
+            .major = ENP_MAJOR, .minor = ENP_MINOR,
+            .source_id = 1, .destination_id = 2, .source_boot = 17,
+            .destination_boot = 34, .sequence = 1
+        };
+        if (response) {
+            header.type = ENP_RESPONSE;
+            body[16] = 1;
+            body[20] = request_type;
+            assert(enp_write_uint(body, sizeof(body), 22, 2, size));
+            offset = 24;
+        } else if (request_type == ENP_GET_STATE) {
+            header.type = ENP_STATE_UPDATE;
+            offset = 16;
+        } else {
+            header.type = ENP_SAFETY_EVENT;
+            body[16] = request_type == ENP_GET_SAFETY ? ENP_SAFETY_CURRENT : ENP_SAFETY_INCIDENT;
+            offset = 17;
+        }
+        memset(body + offset, 0, size);
+        size_t written;
+        assert(enp_auth_encode(auth, key, &header, body, offset + size,
+                               packet, sizeof(packet), &written) == ENP_OK);
+        size_t length = written;
+        memcpy(body + offset, record, size);
+        enp_result_t expected = valid ? ENP_OK : ENP_INVALID_SCHEMA;
+        uint8_t original[ENP_STANDARD_MAX];
+        memcpy(original, packet, length);
+        assert(enp_auth_encode(auth, key, &header, body, offset + size,
+                               packet, sizeof(packet), &written) == expected);
+        assert(written == (valid ? length : 0));
+        if (!valid) {
+            memcpy(packet, original, length);
+            memcpy(packet + ENP_HEADER_SIZE + offset, record, size);
+            uint8_t digest[32];
+            assert(mbedtls_md_hmac(mbedtls_md_info_from_type(MBEDTLS_MD_SHA256),
+                                   key, ENP_KEY_SIZE, packet, length - ENP_TAG_SIZE,
+                                   digest) == 0);
+            memcpy(packet + length - ENP_TAG_SIZE, digest, ENP_TAG_SIZE);
+        }
+        enp_packet_view_t view;
+        assert(enp_auth_decode(auth, key, 1, 2, packet, length, &view) == expected);
+        if (valid) {
+            assert(view.body_length == offset + size &&
+                   memcmp(view.body + offset, record, size) == 0);
+        } else {
+            assert(view.body == NULL);
+        }
+    }
+}
+
+static void validity_tests(enp_auth_t *auth, const uint8_t key[ENP_KEY_SIZE])
+{
+    /* Canonical zero, independent State groups and historical confirmation. */
+    static const struct { uint8_t offset, size, bit; } state[] = {
+        {0, 12, 0}, {22, 4, 0}, {27, 8, 0}, {47, 17, 1},
+        {12, 8, 2}, {64, 33, 3}, {26, 1, 4}, {35, 12, 4}
+    };
+    uint8_t record[ENP_INCIDENT_SIZE] = {0};
+    for (unsigned mask = 0; mask < 64; ++mask) {
+        memset(record, 0, sizeof(record));
+        record[20] = (uint8_t)mask;
+        for (size_t i = 0; i < sizeof(state) / sizeof(state[0]); ++i) {
+            if (mask & (1u << state[i].bit)) {
+                memset(record + state[i].offset, 1, state[i].size);
+            }
+        }
+        bool valid = !(mask & 32u) || (mask & 8u);
+        record_case(auth, key, ENP_GET_STATE, record, ENP_STATE_SIZE, valid);
+    }
+    memset(record, 0, sizeof(record));
+    for (size_t i = 0; i < sizeof(state) / sizeof(state[0]); ++i) {
+        for (size_t j = 0; j < state[i].size; ++j) {
+            record[state[i].offset + j] = 1;
+            record_case(auth, key, ENP_GET_STATE, record, ENP_STATE_SIZE, false);
+            record[state[i].offset + j] = 0;
+        }
+    }
+    record[20] = 0x40;
+    record_case(auth, key, ENP_GET_STATE, record, ENP_STATE_SIZE, false);
+    memset(record, 0, sizeof(record));
+    record[22] = 4; record[24] = 2; record[26] = 1;
+    record_case(auth, key, ENP_GET_STATE, record, ENP_STATE_SIZE, false);
+
+    /* Authority may be published without a coherent Safety or Recovery copy. */
+    static const struct { uint8_t offset, size, bit; } safety[] = {
+        {0, 8, 0}, {12, 20, 0}, {34, 6, 0}, {48, 1, 0},
+        {8, 4, 1}, {40, 4, 1}, {44, 1, 1}, {46, 2, 1}, {45, 1, 2}
+    };
+    for (unsigned mask = 0; mask < 8; ++mask) {
+        memset(record, 0, sizeof(record));
+        record[32] = (uint8_t)mask;
+        for (size_t i = 0; i < sizeof(safety) / sizeof(safety[0]); ++i) {
+            if ((mask & (1u << safety[i].bit)) && safety[i].offset != 44) {
+                memset(record + safety[i].offset, 1, safety[i].size);
+            }
+        }
+        record_case(auth, key, ENP_GET_SAFETY, record, ENP_SAFETY_SIZE, true);
+    }
+    memset(record, 0, sizeof(record));
+    for (size_t i = 0; i < sizeof(safety) / sizeof(safety[0]); ++i) {
+        for (size_t j = 0; j < safety[i].size; ++j) {
+            record[safety[i].offset + j] = 1;
+            record_case(auth, key, ENP_GET_SAFETY, record, ENP_SAFETY_SIZE, false);
+            record[safety[i].offset + j] = 0;
+        }
+    }
+    record[34] = 1; record[44] = 1; record[48] = 1;
+    record_case(auth, key, ENP_GET_SAFETY, record, ENP_SAFETY_SIZE, false);
+    memset(record, 0, sizeof(record));
+    record[32] = 2; record[44] = 1;
+    record_case(auth, key, ENP_GET_SAFETY, record, ENP_SAFETY_SIZE, true);
+    record[43] = 0x80; /* Unknown blocker is retained, never eligible. */
+    record_case(auth, key, ENP_GET_SAFETY, record, ENP_SAFETY_SIZE, false);
+    record[44] = 0;
+    record_case(auth, key, ENP_GET_SAFETY, record, ENP_SAFETY_SIZE, true);
+    record[32] = 8;
+    record_case(auth, key, ENP_GET_SAFETY, record, ENP_SAFETY_SIZE, false);
+
+    /* Missing retained incident is entirely zero; valid incident may retain
+     * error quality independently of its unavailable numerical measurement. */
+    memset(record, 0, sizeof(record));
+    record_case(auth, key, ENP_GET_INCIDENT, record, ENP_INCIDENT_SIZE, true);
+    for (size_t i = 0; i < ENP_INCIDENT_SIZE; ++i) {
+        if (i == 12) continue; /* Record validity itself. */
+        record[i] = 1;
+        record_case(auth, key, ENP_GET_INCIDENT, record, ENP_INCIDENT_SIZE, false);
+        record[i] = 0;
+    }
+    for (unsigned bit = 1; bit < 9; ++bit) {
+        assert(enp_write_uint(record, sizeof(record), 12, 2, 1u << bit));
+        record_case(auth, key, ENP_GET_INCIDENT, record, ENP_INCIDENT_SIZE, false);
+    }
+    static const struct { uint8_t offset, size, bit; } incident[] = {
+        {51, 8, 1}, {59, 8, 2}, {67, 2, 3}, {73, 8, 4},
+        {81, 8, 5}, {89, 58, 6}, {43, 8, 7}, {19, 24, 8}
+    };
+    for (unsigned mask = 1; mask < 512; mask += 2) {
+        memset(record, 0, sizeof(record));
+        assert(enp_write_uint(record, sizeof(record), 12, 2, mask));
+        for (size_t i = 0; i < sizeof(incident) / sizeof(incident[0]); ++i) {
+            if (mask & (1u << incident[i].bit)) {
+                memset(record + incident[i].offset, 1, incident[i].size);
+            }
+        }
+        if (mask & 64u) {
+            record[89] = 0x1f;
+            record[90] = 0;
+        }
+        record_case(auth, key, ENP_GET_INCIDENT, record, ENP_INCIDENT_SIZE, true);
+    }
+    memset(record, 0, sizeof(record));
+    record[12] = 1;
+    for (size_t i = 0; i < sizeof(incident) / sizeof(incident[0]); ++i) {
+        for (size_t j = 0; j < incident[i].size; ++j) {
+            record[incident[i].offset + j] = 1;
+            record_case(auth, key, ENP_GET_INCIDENT, record, ENP_INCIDENT_SIZE, false);
+            record[incident[i].offset + j] = 0;
+        }
+    }
+    record[70] = 2; /* Current ERROR quality, unavailable numeric value. */
+    record_case(auth, key, ENP_GET_INCIDENT, record, ENP_INCIDENT_SIZE, true);
+    record[59] = 1;
+    record_case(auth, key, ENP_GET_INCIDENT, record, ENP_INCIDENT_SIZE, false);
+    record[59] = 0;
+    record[12] = 65; /* Retained incident + shutdown record. */
+    record[127] = 1;
+    record_case(auth, key, ENP_GET_INCIDENT, record, ENP_INCIDENT_SIZE, false);
+    record[89] = 1; /* Completion timestamp becomes valid. */
+    record_case(auth, key, ENP_GET_INCIDENT, record, ENP_INCIDENT_SIZE, true);
+}
+
 int main(int argc, char **argv)
 {
     integer_tests();
@@ -163,6 +346,9 @@ int main(int argc, char **argv)
     enp_auth_t auth = {0};
     enp_packet_view_t view;
     assert(enp_auth_init(&auth) == ENP_OK);
+    if (strcmp(argv[6], "hello_1") == 0) {
+        validity_tests(&auth, key);
+    }
     enp_result_t result = enp_auth_decode(&auth, key, src, dst, packet, n, &view);
     if (result != expected) {
         fprintf(stderr, "%s: expected %d, received %d\n", argv[6], (int)expected, (int)result);
