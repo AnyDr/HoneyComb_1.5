@@ -8,6 +8,7 @@
 #include "hc_emergency.h"
 #include "task_config.h"
 #include "esp_timer.h"
+#include <string.h>
 
 /* Wire IDs are the explicit sorted register IDs, not native struct offsets.
  * Keep one owner-only workspace. Inactive union members are never read. */
@@ -337,18 +338,24 @@ static void capture_ipc(void)
      * the union rather than retaining four large owner copies. */
     bool valid=hc_snapshots_get_control(&s_work.ctl.control)&&s_work.ctl.control.valid;
     const hc_control_state_t *c=&s_work.ctl.control;
-    s_ipc[0]=sample(c->publication_errors,4,valid,c->timestamp_us,HC_CONTROL_PROGRESS_TIMEOUT_US,0);
+    s_ipc[0]=valid?sample(c->publication_errors,4,true,c->timestamp_us,HC_CONTROL_PROGRESS_TIMEOUT_US,0):
+        (hc_enp_metric_sample_t){0};
     valid=hc_snapshots_get_telemetry(&s_work.telemetry)&&s_work.telemetry.revision;
     const hc_telemetry_snapshot_t *t=&s_work.telemetry;
-    s_ipc[1]=sample(t->publication_errors,4,valid,t->timestamp_us,HC_TELEMETRY_PROGRESS_TIMEOUT_US,0);
-    s_ipc[4]=sample(t->input_read_errors,4,valid,t->timestamp_us,HC_TELEMETRY_PROGRESS_TIMEOUT_US,0);
+    s_ipc[1]=valid?sample(t->publication_errors,4,true,t->timestamp_us,HC_TELEMETRY_PROGRESS_TIMEOUT_US,0):
+        (hc_enp_metric_sample_t){0};
+    s_ipc[4]=valid?sample(t->input_read_errors,4,true,t->timestamp_us,HC_TELEMETRY_PROGRESS_TIMEOUT_US,0):
+        (hc_enp_metric_sample_t){0};
     valid=hc_snapshots_get_safety(&s_work.safety.snapshot)&&s_work.safety.snapshot.revision;
     const hc_safety_snapshot_t *s=&s_work.safety.snapshot;
-    s_ipc[2]=sample(s->publication_errors,4,valid,s->timestamp_us,HC_SAFETY_PROGRESS_TIMEOUT_US,0);
-    s_ipc[3]=sample(s->input_read_errors,4,valid,s->timestamp_us,HC_SAFETY_PROGRESS_TIMEOUT_US,0);
+    s_ipc[2]=valid?sample(s->publication_errors,4,true,s->timestamp_us,HC_SAFETY_PROGRESS_TIMEOUT_US,0):
+        (hc_enp_metric_sample_t){0};
+    s_ipc[3]=valid?sample(s->input_read_errors,4,true,s->timestamp_us,HC_SAFETY_PROGRESS_TIMEOUT_US,0):
+        (hc_enp_metric_sample_t){0};
     valid=hc_snapshots_try_get_system(&s_work.sys.system)&&s_work.sys.system.monitor.valid;
     const hc_system_snapshot_t *sys=&s_work.sys.system;
-    s_ipc[5]=sample(sys->monitor.publication_errors,8,valid,sys->timestamp_us,HC_MONITOR_PROGRESS_TIMEOUT_US,0);
+    s_ipc[5]=valid?sample(sys->monitor.publication_errors,8,true,sys->timestamp_us,HC_MONITOR_PROGRESS_TIMEOUT_US,0):
+        (hc_enp_metric_sample_t){0};
 }
 
 enp_response_status_t hc_enp_diagnostics_read(uint8_t group,uint16_t cursor,
@@ -361,6 +368,9 @@ enp_response_status_t hc_enp_diagnostics_read(uint8_t group,uint16_t cursor,
     if(!out || cursor>=list.count || capacity<HC_METRIC_PAGE_HEADER+HC_METRIC_SAMPLE_HEADER)
         return ENP_RESPONSE_INVALID_ARGUMENT;
     if(capacity>HC_METRIC_RESPONSE_MAX) capacity=HC_METRIC_RESPONSE_MAX;
+    /* A failed getter may leave its destination unchanged. Never interpret
+     * bytes of the previous active union member as this owner's native fields. */
+    memset(&s_work,0,sizeof(s_work));
     s_valid=false;
     const int64_t start=esp_timer_get_time();
     if(start<0 || (uint64_t)start<now_us) return ENP_RESPONSE_NOT_READY;

@@ -370,6 +370,10 @@ static void diagnostic_tests(uint64_t t)
            page[49]==0); /* configured core remains; runtime priority N/A */
     assert(hc_enp_diagnostics_read(1,71,t,page,sizeof(page),&length)==ENP_RESPONSE_INVALID_ARGUMENT);
     system_copy=true;
+    control_copy=false; telemetry_copy=false; safety_copy=false; system_copy=false;
+    assert(hc_enp_diagnostics_read(11,0,t,page,sizeof(page),&length)==ENP_RESPONSE_OK && page[22]==6);
+    for(unsigned i=0;i<6;++i) assert(!page[27+21*i]);
+    control_copy=telemetry_copy=safety_copy=system_copy=true;
     assert(hc_enp_diagnostics_read(9,16,t,page,48,&length)==ENP_RESPONSE_OK &&
            length==48 && page[22]==1 && value(page,length,4,2)==17);
 }
