@@ -9,12 +9,12 @@
  * Init success means the service owner is initialized, not RF availability. */
 bool hc_communication_init(const uint8_t pmk[HC_ESPNOW_RADIO_KEY_SIZE],
                            const hc_espnow_peer_t *peers, size_t count);
-/* Already prepared opaque packet. No application producers in M08.B.4.
+/* Already prepared opaque packet. Current producer: authenticated HELLO CHALLENGE.
  * Copies data, bounded FIFO; acceptance is not submission/delivery. */
 esp_err_t hc_communication_enqueue(const uint8_t destination[HC_ESPNOW_MAC_SIZE],
                                    const uint8_t *packet, size_t length);
 /* One finite service pass, including owner diagnostic publication.
- * Does not perform session/admission/command work in M08.B.4. */
+ * Only authenticated HELLO INIT/CHALLENGE; no session installation or commands. */
 bool hc_communication_service(void);
 
 #endif

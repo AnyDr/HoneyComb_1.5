@@ -18,6 +18,15 @@ void hc_provisioning_clear(hc_provisioning_t *out)
 { if (out) memset(out, 0, sizeof(*out)); }
 void hc_provisioning_clear_radio_keys(hc_provisioning_t *out)
 { assert(out); }
+esp_err_t hc_provisioning_read_mac(uint8_t mac[HC_ESPNOW_MAC_SIZE])
+{ assert(mac); return ESP_ERR_NOT_FOUND; }
+#include "hc_enp_session.h"
+bool hc_enp_session_init(hc_enp_session_t *s) { (void)s; return false; }
+void hc_enp_session_deinit(hc_enp_session_t *s) { assert(s); memset(s,0,sizeof(*s)); }
+hc_enp_init_result_t hc_enp_session_challenge(hc_enp_session_t *s,
+    const hc_provisioning_t *c, const hc_espnow_rx_t *r, uint64_t now,
+    uint8_t *p, size_t cap, size_t *n)
+{ (void)s; (void)c; (void)r; (void)now; (void)p; (void)cap; *n=0; return HC_ENP_INIT_IGNORED; }
 #include "communication_config.h"
 #include "system_monitor_config.h"
 #include "freertos/event_groups.h"

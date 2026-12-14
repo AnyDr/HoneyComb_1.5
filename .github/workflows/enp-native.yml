@@ -21,6 +21,7 @@ on:
       - 'verification/communication_test.c'
       - 'verification/test_communication.py'
       - 'verification/test_provisioning.py'
+      - 'verification/test_hello_probe.py'
       - 'tools/provision_network.py'
       - 'verification/test_control.py'
       - 'verification/test_power.py'
@@ -78,6 +79,7 @@ jobs:
           python3 -B verification/test_espnow_transport.py
           python3 -B verification/test_communication.py
           python3 -B verification/test_provisioning.py
+          python3 -B verification/test_hello_probe.py
           python3 -B verification/test_control.py --cc gcc
           python3 -B verification/test_power.py --cc gcc
           python3 -B verification/test_safety.py --cc gcc

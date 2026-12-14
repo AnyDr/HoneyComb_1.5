@@ -1,5 +1,7 @@
 #include "hc_communication.h"
 #include "hc_provisioning.h"
+#include "hc_enp_session.h"
+#include <inttypes.h>
 #include "communication_config.h"
 
 #include <string.h>
@@ -24,6 +26,7 @@ static hc_comm_tx_t s_tx[HC_ESPNOW_TX_DEPTH];
 static unsigned s_read, s_count;
 static hc_communication_metrics_t s_metrics;
 static hc_provisioning_t s_provisioning;
+static hc_enp_session_t s_session;
 
 static void inc(uint64_t *value)
 {
@@ -96,6 +99,7 @@ static void fail_transport(esp_err_t error)
     s_read = 0;
     s_tx_pending = false;
     s_cleanup_needed = true;
+    hc_enp_session_deinit(&s_session);
     hc_provisioning_clear(&s_provisioning);
 }
 
@@ -169,9 +173,25 @@ bool hc_communication_service(void)
         } else {
             hc_espnow_rx_t rx;
             for (unsigned i = 0; i < HC_COMM_RX_BATCH && hc_espnow_receive(&rx); ++i) {
-                /* Until ENP session/admission integration, discard all RX.
-                 * Do not interpret it as a valid application packet. */
-                inc(&s_metrics.rx_unhandled);
+                /* Only the authenticated INIT/CHALLENGE subset is active.
+                 * Every other message is discarded; Control remains local. */
+                uint8_t reply[ENP_STANDARD_MAX];
+                size_t written = 0;
+                const int64_t now = esp_timer_get_time();
+                const hc_enp_init_result_t handled = s_session.auth.ready && now >= 0 ?
+                    hc_enp_session_challenge(&s_session, &s_provisioning, &rx,
+                                             (uint64_t)now, reply, sizeof(reply), &written) :
+                    HC_ENP_INIT_IGNORED;
+                if (handled == HC_ENP_INIT_ERROR) {
+                    fail_transport(ESP_FAIL);
+                    break;
+                }
+                if (handled == HC_ENP_INIT_REPLY) {
+                    const esp_err_t queued = hc_communication_enqueue(rx.source, reply, written);
+                    ESP_LOGI("HC_COMM", "HELLO INIT authenticated t=%" PRIu64
+                             " CHALLENGE enqueue=%d; no session installed",
+                             rx.received_us, (int)queued);
+                } else inc(&s_metrics.rx_unhandled);
             }
             if (!s_tx_pending && s_count) {
                 const hc_comm_tx_t *slot = &s_tx[s_read];
@@ -230,6 +250,10 @@ void hc_task_communication_entry(void *parameters)
     }
     /* The optional owner reads NVS after RELEASE. Absent configuration
      * preserves the unprovisioned baseline; invalid data never starts radio. */
+    uint8_t mac[HC_ESPNOW_MAC_SIZE];
+    if (hc_provisioning_read_mac(mac) == ESP_OK)
+        ESP_LOGI("HC_COMM", "STA MAC=%02x:%02x:%02x:%02x:%02x:%02x",
+                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     esp_err_t provision = hc_provisioning_load(&s_provisioning);
     if (provision == ESP_OK &&
         (s_provisioning.device_type != 1 || s_provisioning.role != HC_ROLE_EXECUTOR))
@@ -245,7 +269,8 @@ void hc_task_communication_entry(void *parameters)
     if (configured && s_metrics.status == HC_SUBSYSTEM_READY) {
         hc_espnow_diagnostics_t radio;
         if (!hc_espnow_get_diagnostics(&radio) ||
-            memcmp(radio.mac, s_provisioning.mac, HC_ESPNOW_MAC_SIZE)) {
+            memcmp(radio.mac, s_provisioning.mac, HC_ESPNOW_MAC_SIZE) ||
+            !hc_enp_session_init(&s_session)) {
             fail_transport(ESP_ERR_INVALID_STATE);
         }
     }
@@ -257,6 +282,7 @@ void hc_task_communication_entry(void *parameters)
         s_metrics.last_error = provision;
     }
     if (!hc_tasks_progress_start(id)) {
+        hc_enp_session_deinit(&s_session);
         hc_provisioning_clear(&s_provisioning);
         hc_tasks_mark_optional_failed(id);
         park();

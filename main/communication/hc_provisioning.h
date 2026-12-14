@@ -35,6 +35,8 @@ bool hc_provisioning_decode(const uint8_t *data, size_t length,
 /* Read-only NVS. ESP_ERR_NOT_FOUND means missing namespace/key only.
  * Never erase, rewrite, print or synthesize credentials. */
 esp_err_t hc_provisioning_load(hc_provisioning_t *out);
+/* Factory-derived STA MAC; no radio activation needed. */
+esp_err_t hc_provisioning_read_mac(uint8_t mac[HC_ESPNOW_MAC_SIZE]);
 void hc_provisioning_clear(hc_provisioning_t *out);
 /* SDK copies radio credentials; keep only physical MACs and logical keys. */
 void hc_provisioning_clear_radio_keys(hc_provisioning_t *out);

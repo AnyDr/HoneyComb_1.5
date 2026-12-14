@@ -130,12 +130,18 @@ invalid:
     return false;
 }
 
+esp_err_t hc_provisioning_read_mac(uint8_t mac[HC_ESPNOW_MAC_SIZE])
+{
+    if (!mac) return ESP_ERR_INVALID_ARG;
+    return esp_read_mac(mac, ESP_MAC_WIFI_STA);
+}
+
 esp_err_t hc_provisioning_load(hc_provisioning_t *out)
 {
     if (!out) return ESP_ERR_INVALID_ARG;
     hc_provisioning_clear(out);
     uint8_t mac[6];
-    esp_err_t err = esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    esp_err_t err = hc_provisioning_read_mac(mac);
     if (err != ESP_OK) return err == ESP_ERR_NOT_FOUND ? ESP_FAIL : err;
     err = nvs_flash_init();
     if (err != ESP_OK) return err == ESP_ERR_NOT_FOUND ? ESP_FAIL : err;
