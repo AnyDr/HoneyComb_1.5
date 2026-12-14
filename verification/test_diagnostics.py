@@ -164,13 +164,16 @@ def check_output(output, mask, details, profiling):
             assert expected in valid, expected
             assert missing in unavailable, missing
     if mask & (1 << 6):
-        assert "I=1234567uA DC=14814804uW" in valid
-        assert "I=" not in unavailable
+        assert any(line.startswith("TELEMETRY I=1234567uA DC=14814804uW ")
+                   for line in valid.splitlines())
+        assert not any(line.startswith("TELEMETRY I=") for line in unavailable.splitlines())
         assert "Current Health=HEALTHY Requested=N/A Mode=NORMAL Fresh=1 Overdue=0 Usable=1" in valid
         assert "Temperature Health=ACQUIRING Requested=N/A Mode=ACCELERATED" in valid
         assert "Current context Complete=0 Changed=0 Settled=N/A" in valid
-        assert "T=-10.1250C Q4=-162" in valid
-        assert "T=" not in unavailable
+        assert any(line.startswith("TELEMETRY T=-10.1250C Q4=-162 ")
+                   for line in valid.splitlines())
+        # TWDT= in System diagnostics is not a temperature measurement.
+        assert not any(line.startswith("TELEMETRY T=") for line in unavailable.splitlines())
         assert "Energy DC session=1000000uWh active=0uWh standby=0uWh unclassified=1000000uWh Overflow=0" in valid
         assert "unaccounted=60000000us DC coverage=50.0% AC coverage=0.0%" in valid
         assert "Energy AvgDC=60.000W" in valid
