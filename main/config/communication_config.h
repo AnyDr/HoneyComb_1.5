@@ -31,6 +31,9 @@ _Static_assert(CONFIG_ESP_WIFI_ESPNOW_MAX_ENCRYPT_NUM >= HC_ESPNOW_MAX_PEERS,
                "Effective SDK encrypted peer capacity too small");
 _Static_assert(CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0 == 1, "Wi-Fi must run on CPU0");
 _Static_assert(CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM > 0, "Unbounded Wi-Fi RX allocation");
+#if defined(CONFIG_ESP_WIFI_STA_DISCONNECTED_PM_ENABLE) && CONFIG_ESP_WIFI_STA_DISCONNECTED_PM_ENABLE
+#error "Disable STA disconnected power management in the effective SDK configuration"
+#endif
 #if defined(CONFIG_BT_ENABLED) && CONFIG_BT_ENABLED
 #error "Bluetooth must remain disabled"
 #endif

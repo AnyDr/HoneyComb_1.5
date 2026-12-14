@@ -1,4 +1,5 @@
 #include "hc_communication.h"
+#include "hc_provisioning.h"
 #include "communication_config.h"
 
 #include <string.h>
@@ -22,6 +23,7 @@ static unsigned s_cleanup_attempts;
 static hc_comm_tx_t s_tx[HC_ESPNOW_TX_DEPTH];
 static unsigned s_read, s_count;
 static hc_communication_metrics_t s_metrics;
+static hc_provisioning_t s_provisioning;
 
 static void inc(uint64_t *value)
 {
@@ -94,6 +96,7 @@ static void fail_transport(esp_err_t error)
     s_read = 0;
     s_tx_pending = false;
     s_cleanup_needed = true;
+    hc_provisioning_clear(&s_provisioning);
 }
 
 static bool collect_transport(void)
@@ -225,13 +228,42 @@ void hc_task_communication_entry(void *parameters)
         hc_tasks_mark_aborted(id);
         park();
     }
-    /* Production provisioning deliberately not implemented. No synthetic
-     * credentials, no radio initialization, no remote command path. */
-    if (!hc_communication_init(NULL, NULL, 0) || !hc_tasks_progress_start(id)) {
+    /* The optional owner reads NVS after RELEASE. Absent configuration
+     * preserves the unprovisioned baseline; invalid data never starts radio. */
+    esp_err_t provision = hc_provisioning_load(&s_provisioning);
+    if (provision == ESP_OK &&
+        (s_provisioning.device_type != 1 || s_provisioning.role != HC_ROLE_EXECUTOR))
+        provision = ESP_ERR_INVALID_ARG;
+    const bool configured = provision == ESP_OK;
+    if (!hc_communication_init(configured ? s_provisioning.pmk : NULL,
+                               configured ? s_provisioning.physical : NULL,
+                               configured ? s_provisioning.physical_count : 0)) {
+        hc_provisioning_clear(&s_provisioning);
         hc_tasks_mark_optional_failed(id);
         park();
     }
-    ESP_LOGI("HC_COMM", "Service owner released; radio not provisioned");
+    if (configured && s_metrics.status == HC_SUBSYSTEM_READY) {
+        hc_espnow_diagnostics_t radio;
+        if (!hc_espnow_get_diagnostics(&radio) ||
+            memcmp(radio.mac, s_provisioning.mac, HC_ESPNOW_MAC_SIZE)) {
+            fail_transport(ESP_ERR_INVALID_STATE);
+        }
+    }
+    hc_provisioning_clear_radio_keys(&s_provisioning);
+    if (!configured || s_metrics.status != HC_SUBSYSTEM_READY)
+        hc_provisioning_clear(&s_provisioning);
+    if (provision != ESP_OK && provision != ESP_ERR_NOT_FOUND) {
+        s_metrics.status = HC_SUBSYSTEM_FAILED;
+        s_metrics.last_error = provision;
+    }
+    if (!hc_tasks_progress_start(id)) {
+        hc_provisioning_clear(&s_provisioning);
+        hc_tasks_mark_optional_failed(id);
+        park();
+    }
+    ESP_LOGI("HC_COMM", "Service owner released; provisioning=%s radio status=%d",
+             configured ? "PRESENT" : provision == ESP_ERR_NOT_FOUND ? "ABSENT" : "INVALID",
+             (int)s_metrics.status);
     for (;;) {
         if (!hc_communication_service() || !hc_tasks_progress_complete(id)) {
             hc_tasks_mark_optional_failed(id);

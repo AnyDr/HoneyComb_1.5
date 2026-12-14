@@ -20,6 +20,8 @@ on:
       - 'main/input/**'
       - 'verification/communication_test.c'
       - 'verification/test_communication.py'
+      - 'verification/test_provisioning.py'
+      - 'tools/provision_network.py'
       - 'verification/test_control.py'
       - 'verification/test_power.py'
       - 'verification/test_safety.py'
@@ -75,6 +77,7 @@ jobs:
           python3 -B verification/test_enp.py --cc gcc --cflags=-no-pie
           python3 -B verification/test_espnow_transport.py
           python3 -B verification/test_communication.py
+          python3 -B verification/test_provisioning.py
           python3 -B verification/test_control.py --cc gcc
           python3 -B verification/test_power.py --cc gcc
           python3 -B verification/test_safety.py --cc gcc

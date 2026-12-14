@@ -34,3 +34,14 @@ __pycache__/
 .cache/
 .DS_Store
 Thumbs.db
+
+# Network provisioning secrets and generated Test Peer artifacts.
+network_master.key
+network.json
+nvs.csv
+nvs.bin
+/verification/espnow_test_peer/build/
+/verification/espnow_test_peer/sdkconfig
+/verification/espnow_test_peer/sdkconfig.old
+/verification/espnow_test_peer/.vscode/
+/verification/espnow_test_peer/logs/

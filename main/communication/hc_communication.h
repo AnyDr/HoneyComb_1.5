@@ -5,7 +5,7 @@
 
 /* Owner-only interfaces. Call init exactly once after RELEASE. An absent
  * configuration (NULL/NULL/0) is NOT_INITIALIZED, not radio readiness.
- * Credentials are caller-owned; production provisioning is a later stage.
+ * Credentials are caller-owned; the task entry reads the versioned NVS record.
  * Init success means the service owner is initialized, not RF availability. */
 bool hc_communication_init(const uint8_t pmk[HC_ESPNOW_RADIO_KEY_SIZE],
                            const hc_espnow_peer_t *peers, size_t count);

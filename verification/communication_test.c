@@ -8,6 +8,16 @@
 #include "hc_tasks.h"
 #include "hc_task_entries.h"
 #include "hc_communication.h"
+#include "hc_provisioning.h"
+
+/* The existing service fixture exercises direct owner initialization. The
+ * actual provisioning decoder/loader has its own focused native fixture. */
+esp_err_t hc_provisioning_load(hc_provisioning_t *out)
+{ assert(out); memset(out, 0, sizeof(*out)); return ESP_ERR_NOT_FOUND; }
+void hc_provisioning_clear(hc_provisioning_t *out)
+{ if (out) memset(out, 0, sizeof(*out)); }
+void hc_provisioning_clear_radio_keys(hc_provisioning_t *out)
+{ assert(out); }
 #include "communication_config.h"
 #include "system_monitor_config.h"
 #include "freertos/event_groups.h"
