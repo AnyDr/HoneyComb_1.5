@@ -101,6 +101,44 @@ static void progress_tests(int scenario)
     assert(!hc_tasks_mandatory_progress_ready());
 }
 
+static void network_authority_tests(void)
+{
+    assert(hc_tasks_init() && hc_emergency_init());
+    release(HC_TASK_CONTROL); release(HC_TASK_SAFETY);
+    release(HC_TASK_COMMUNICATION);
+    hc_command_t c={.source=HC_COMMAND_SOURCE_ESPNOW,.device_id=1,.session_id=2,
+        .identifier=1,.origin=HC_COMMAND_ORIGIN_MANUAL,.operation=HC_COMMAND_OP_POWER_ON,
+        .timestamp_us=-1};
+    assert(!hc_command_manual_recovery(&c));
+    owner=HC_TASK_CONTROL;
+    assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_INVALID_ARGUMENT);
+    owner=HC_TASK_COMMUNICATION;
+    assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_ACCEPTED && c.timestamp_us==now);
+    c.admission_epoch=1;
+    assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_SAFETY_BLOCKED);
+    c.admission_epoch=0; c.emergency_generation=1;
+    assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_SAFETY_BLOCKED);
+    c.emergency_generation=0; c.identifier=0;
+    assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_INVALID_ARGUMENT);
+    c.identifier=1; owner=HC_TASK_SAFETY;
+    assert(hc_emergency_publish(HC_EMERGENCY_OVERCURRENT));
+    owner=HC_TASK_COMMUNICATION; ++now;
+    assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_SAFETY_BLOCKED);
+    c.emergency_generation=1; c.admission_epoch=1;
+    assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_SAFETY_BLOCKED);
+    c.origin=HC_COMMAND_ORIGIN_AUTOMATION;
+    assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_SAFETY_BLOCKED);
+    c.origin=HC_COMMAND_ORIGIN_MANUAL; c.timestamp_us=now;
+    owner=HC_TASK_CONTROL;
+    assert(!hc_recovery_request(&c));
+    owner=HC_TASK_COMMUNICATION; c.operation=HC_COMMAND_OP_POWER_OFF;
+    assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_ACCEPTED &&
+        c.timestamp_us==now && c.admission_epoch==1 && c.emergency_generation==1);
+    c.admission_epoch=0;
+    assert(hc_network_command_admission(&c)==HC_COMMAND_RESULT_SAFETY_BLOCKED);
+    assert(!hc_tx_admission_allowed());
+}
+
 static void recovery_ipc_tests(void)
 {
     assert(hc_tasks_init() && hc_emergency_init());
@@ -285,6 +323,7 @@ int main(int argc, char **argv)
     if (scenario < 3) progress_tests(scenario);
     else if (scenario == 3) recovery_ipc_tests();
     else if (scenario == 4) recovery_policy_tests();
+    else if (scenario == 6) network_authority_tests();
 #if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
     else if (scenario == 5) event_ring_tests();
 #endif
@@ -316,7 +355,7 @@ def main():
             subprocess.run(command + [f"-DHC_DIAG_ENCODER_COMMANDS_ENABLED={enabled}",
                            str(main_dir / "core/hc_tasks.c"), str(main_dir / "core/hc_emergency.c"),
                            str(source), "-o", str(binary)], check=True)
-            for scenario in range(5 + enabled):
+            for scenario in (*range(5 + enabled), 6):
                 subprocess.run([str(binary), str(scenario)], check=True)
 
 

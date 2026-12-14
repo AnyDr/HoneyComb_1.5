@@ -169,6 +169,36 @@ bool hc_emergency_get(hc_emergency_state_t *copy)
     return ok;
 }
 
+hc_command_result_t hc_network_command_admission(hc_command_t *c)
+{
+    if (!c || c->source != HC_COMMAND_SOURCE_ESPNOW || !c->identifier ||
+        !hc_command_valid(c) || !owned_by(HC_TASK_COMMUNICATION))
+        return HC_COMMAND_RESULT_INVALID_ARGUMENT;
+    const int64_t now = esp_timer_get_time();
+    if (now < 0) return HC_COMMAND_RESULT_NOT_READY;
+
+    hc_command_result_t result = HC_COMMAND_RESULT_ACCEPTED;
+    portENTER_CRITICAL(&s_emergency_lock);
+    if (!s_initialized)
+        result = HC_COMMAND_RESULT_NOT_READY;
+    else if (c->emergency_generation != s_emergency.generation ||
+             c->admission_epoch != s_emergency.admission_epoch ||
+             s_emergency.generation == UINT32_MAX || s_emergency.admission_epoch == UINT64_MAX ||
+             (s_emergency.latched && c->operation != HC_COMMAND_OP_POWER_OFF))
+        result = HC_COMMAND_RESULT_SAFETY_BLOCKED;
+    else if (c->operation != HC_COMMAND_OP_POWER_OFF &&
+             (s_render_fault.count || s_power_fault.count))
+        result = HC_COMMAND_RESULT_FAULT_BLOCKED;
+    else {
+        /* Do not replace expected epoch/generation with a newer value.
+         * The exact checked values travel to Control even if a trip races
+         * the following zero-wait FIFO send. */
+        c->timestamp_us = now;
+    }
+    portEXIT_CRITICAL(&s_emergency_lock);
+    return result;
+}
+
 /* Called under s_emergency_lock only. Reservation and revocation have the
  * same linearization point. The lock is never held across an SDK call. */
 static bool allowed_locked(void)

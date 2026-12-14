@@ -26,6 +26,11 @@ bool hc_emergency_init(void);
  * Return true means latch stored, not that physical shutdown occurred. */
 bool hc_emergency_publish(hc_emergency_reason_t reason);
 bool hc_emergency_get(hc_emergency_state_t *copy);
+/* Communication owner only, after authenticated service checks. Validate
+ * the supplied expected epoch/generation at the authority lock and stamp
+ * local receipt time. No queue operation or output grant under this lock.
+ * Until the permit service, network recovery is always denied. */
+hc_command_result_t hc_network_command_admission(hc_command_t *command);
 /* Read-only authority and effective TX permission at the same admission-lock
  * linearization point. No I/O, grant, reservation or recovery operation. */
 bool hc_emergency_get_authority(hc_emergency_state_t *copy, bool *tx_permission);

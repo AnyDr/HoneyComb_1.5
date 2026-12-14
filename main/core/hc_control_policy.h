@@ -40,13 +40,13 @@ static inline bool hc_command_valid(const hc_command_t *c)
     }
 }
 
-/* All authorized manual sources share Recovery; local epoch/rearm checks
- * precede receipt stamping in hc_commands_submit. */
+/* Local explicit manual sources retain their existing Recovery semantics.
+ * Ordinary network interactive intent is NOT a manual recovery grant.
+ * Network Recovery remains unavailable until the separate permit service. */
 static inline bool hc_command_manual_recovery(const hc_command_t *c)
 {
     return hc_command_valid(c) && c->origin == HC_COMMAND_ORIGIN_MANUAL &&
-        (c->source == HC_COMMAND_SOURCE_EC11 || c->source == HC_COMMAND_SOURCE_VC02 ||
-         c->source == HC_COMMAND_SOURCE_ESPNOW) &&
+        (c->source == HC_COMMAND_SOURCE_EC11 || c->source == HC_COMMAND_SOURCE_VC02) &&
         (c->operation == HC_COMMAND_OP_POWER_ON || c->operation == HC_COMMAND_OP_POWER_TOGGLE);
 }
 

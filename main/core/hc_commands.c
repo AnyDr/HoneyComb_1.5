@@ -51,13 +51,14 @@ hc_command_result_t hc_commands_submit(const hc_command_t *command)
     if (now < 0 || !control || !s_command_queue)
         return reject(command, HC_COMMAND_RESULT_NOT_READY);
 
+    const bool network = command->source == HC_COMMAND_SOURCE_ESPNOW;
     hc_emergency_state_t emergency;
-    if (!hc_emergency_get(&emergency))
-        return reject(command, HC_COMMAND_RESULT_NOT_READY);
     /* Local producers have observed an epoch before decoding the action.
      * Never restamp a pre-trip gesture/frame as a new manual request. POWER_OFF
      * is fail-safe but still obeys ordinary epoch/queue policy. */
-    if (command->source != HC_COMMAND_SOURCE_ESPNOW) {
+    if (!network) {
+        if (!hc_emergency_get(&emergency))
+            return reject(command, HC_COMMAND_RESULT_NOT_READY);
         if (command->emergency_generation != emergency.generation ||
             command->admission_epoch != emergency.admission_epoch ||
             command->timestamp_us < 0 || command->timestamp_us > now ||
@@ -65,10 +66,10 @@ hc_command_result_t hc_commands_submit(const hc_command_t *command)
             return reject(command, HC_COMMAND_RESULT_SAFETY_BLOCKED);
         /* Long press begins 1500 ms before submission; TTL starts at receipt,
          * not at the start of the physical gesture. */
+        if (emergency.latched && command->operation != HC_COMMAND_OP_POWER_OFF &&
+            (!hc_command_manual_recovery(command) || now <= emergency.timestamp_us))
+            return reject(command, HC_COMMAND_RESULT_SAFETY_BLOCKED);
     }
-    if (emergency.latched && command->operation != HC_COMMAND_OP_POWER_OFF &&
-        (!hc_command_manual_recovery(command) || now <= emergency.timestamp_us))
-        return reject(command, HC_COMMAND_RESULT_SAFETY_BLOCKED);
 
     if (!hc_tasks_mandatory_progress_ready())
         return reject(command, HC_COMMAND_RESULT_NOT_READY);
@@ -84,9 +85,15 @@ hc_command_result_t hc_commands_submit(const hc_command_t *command)
      * enqueue cannot authorize execution: Control rechecks the generation and
      * latch. No RTOS queue operation inside the emergency spinlock. */
     hc_command_t queued = *command;
-    queued.timestamp_us = now;
-    queued.emergency_generation = emergency.generation;
-    queued.admission_epoch = emergency.admission_epoch;
+    if (network) {
+        const hc_command_result_t admission = hc_network_command_admission(&queued);
+        if (admission != HC_COMMAND_RESULT_ACCEPTED)
+            return reject(command, admission);
+    } else {
+        queued.timestamp_us = now;
+        queued.emergency_generation = emergency.generation;
+        queued.admission_epoch = emergency.admission_epoch;
+    }
     if (xQueueSend(s_command_queue, &queued, 0) != pdPASS) {
         portENTER_CRITICAL(&s_stats_lock);
         s_stats.approximate_high_water = HC_COMMAND_FIFO_LENGTH;
@@ -103,7 +110,7 @@ hc_command_result_t hc_commands_submit(const hc_command_t *command)
     portEXIT_CRITICAL(&s_stats_lock);
 
 #if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
-    hc_event_diag_command(HC_EVENT_ADMISSION, &queued, HC_COMMAND_RESULT_ACCEPTED, now);
+    hc_event_diag_command(HC_EVENT_ADMISSION, &queued, HC_COMMAND_RESULT_ACCEPTED, queued.timestamp_us);
 #endif
     xTaskNotifyIndexed(control, HC_NOTIFY_INDEX, HC_NOTIFY_CONTROL_COMMAND, eSetBits);
     return HC_COMMAND_RESULT_ACCEPTED;

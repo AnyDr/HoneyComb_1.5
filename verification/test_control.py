@@ -27,7 +27,7 @@ static TaskHandle_t owner = &producer_token;
 static hc_command_t fifo[HC_COMMAND_FIFO_LENGTH];
 static unsigned head, count, notifications;
 static int64_t now = 1000000;
-static bool ready = true, copy_busy, trip_on_send;
+static bool ready = true, copy_busy, trip_on_send, trip_on_copy;
 static hc_emergency_state_t emergency;
 static hc_control_state_t state;
 #if HC_DIAG_ENCODER_COMMANDS_ENABLED && HC_SYS_MONITOR_ENABLED
@@ -48,8 +48,28 @@ TaskHandle_t hc_tasks_get_notification_handle(hc_task_id_t id)
 { assert(!lock_depth && id == HC_TASK_CONTROL); return &control_token; }
 bool hc_emergency_get(hc_emergency_state_t *e)
 { assert(!lock_depth); *e = emergency; return true; }
+hc_command_result_t hc_network_command_admission(hc_command_t *c)
+{
+    assert(!lock_depth);
+    if (!c || owner!=&producer_token || c->source!=HC_COMMAND_SOURCE_ESPNOW ||
+        !c->identifier || !hc_command_valid(c)) return HC_COMMAND_RESULT_INVALID_ARGUMENT;
+    if (c->admission_epoch!=emergency.admission_epoch ||
+        c->emergency_generation!=emergency.generation ||
+        (emergency.latched && c->operation!=HC_COMMAND_OP_POWER_OFF))
+        return HC_COMMAND_RESULT_SAFETY_BLOCKED;
+    c->timestamp_us=now;
+    return HC_COMMAND_RESULT_ACCEPTED;
+}
 bool hc_snapshots_get_control(hc_control_state_t *s)
-{ assert(!lock_depth); if (copy_busy) return false; *s = state; return true; }
+{
+    assert(!lock_depth);
+    if (copy_busy) return false;
+    if (trip_on_copy) {
+        emergency.latched=true; ++emergency.generation; ++emergency.admission_epoch;
+        emergency.timestamp_us=now; trip_on_copy=false;
+    }
+    *s=state; return true;
+}
 void mock_enter(portMUX_TYPE *lock) { assert(!*lock && !lock_depth); *lock = 1; ++lock_depth; }
 void mock_exit(portMUX_TYPE *lock) { assert(*lock && lock_depth == 1); *lock = 0; --lock_depth; }
 QueueHandle_t xQueueCreate(UBaseType_t n, UBaseType_t size)
@@ -181,11 +201,11 @@ static void queue_test(void)
     ready = false; assert(hc_commands_submit(&c) == HC_COMMAND_RESULT_NOT_READY); ready = true;
     copy_busy = true; assert(hc_commands_submit(&c) == HC_COMMAND_RESULT_BUSY); copy_busy = false;
     state.settings_valid = false; assert(hc_commands_submit(&c) == HC_COMMAND_RESULT_NOT_READY); state.settings_valid = true;
-    /* Network sender timestamps and epochs are not trusted. */
+    /* Network timestamp is never trusted; expected epoch must match. */
     c.source = HC_COMMAND_SOURCE_ESPNOW; c.device_id = 1; c.session_id = 2;
-    c.timestamp_us = -1; c.emergency_generation = 999;
+    c.timestamp_us = -1; c.emergency_generation = 0;
     for (unsigned i = 0; i < HC_COMMAND_FIFO_LENGTH; ++i) {
-        c.identifier = i;
+        c.identifier = i+1;
         assert(hc_commands_submit(&c) == HC_COMMAND_RESULT_ACCEPTED);
     }
     assert(hc_commands_submit(&c) == HC_COMMAND_RESULT_BUSY && notifications == HC_COMMAND_FIFO_LENGTH);
@@ -193,7 +213,7 @@ static void queue_test(void)
     assert(!hc_commands_record_completion(&c, HC_COMMAND_RESULT_NO_CHANGE));
     owner = &control_token;
     for (unsigned i = 0; i < HC_COMMAND_FIFO_LENGTH; ++i) {
-        assert(hc_commands_receive(&read) && read.identifier == i &&
+        assert(hc_commands_receive(&read) && read.identifier == i+1 &&
                read.timestamp_us == now && read.emergency_generation == 0);
         assert(hc_commands_record_completion(&read, disposition(&read, HC_CONTEXT_STANDBY)));
     }
@@ -231,6 +251,45 @@ static void queue_test(void)
     assert(hc_commands_receive(&read) && read.source == HC_COMMAND_SOURCE_VC02 &&
         hc_command_manual_recovery(&read) && read.emergency_generation == 1);
 }
+static void network_queue_tests(void)
+{
+    owner=&producer_token;
+    emergency=(hc_emergency_state_t){0};
+    hc_command_t c=command(HC_COMMAND_OP_POWER_ON), read;
+    c.source=HC_COMMAND_SOURCE_ESPNOW; c.device_id=1; c.session_id=2; c.identifier=1;
+    c.origin=HC_COMMAND_ORIGIN_MANUAL;
+    assert(!hc_command_manual_recovery(&c));
+    c.admission_epoch=1;
+    assert(hc_commands_submit(&c)==HC_COMMAND_RESULT_SAFETY_BLOCKED && !count);
+    c.admission_epoch=0; c.emergency_generation=1;
+    assert(hc_commands_submit(&c)==HC_COMMAND_RESULT_SAFETY_BLOCKED && !count);
+    c.emergency_generation=0;
+    owner=&control_token;
+    assert(hc_commands_submit(&c)==HC_COMMAND_RESULT_INVALID_ARGUMENT && !count);
+    owner=&producer_token;
+    c.identifier=0;
+    assert(hc_commands_submit(&c)==HC_COMMAND_RESULT_INVALID_ARGUMENT && !count);
+    c.identifier=1; trip_on_copy=true;
+    assert(hc_commands_submit(&c)==HC_COMMAND_RESULT_SAFETY_BLOCKED && !count);
+    c.emergency_generation=emergency.generation; c.admission_epoch=emergency.admission_epoch;
+    assert(hc_commands_submit(&c)==HC_COMMAND_RESULT_SAFETY_BLOCKED && !count);
+    c.origin=HC_COMMAND_ORIGIN_AUTOMATION;
+    assert(hc_commands_submit(&c)==HC_COMMAND_RESULT_SAFETY_BLOCKED && !count);
+    c.operation=HC_COMMAND_OP_POWER_OFF;
+    assert(hc_commands_submit(&c)==HC_COMMAND_RESULT_ACCEPTED && count==1);
+    owner=&control_token;
+    assert(hc_commands_receive(&read) && read.emergency_generation==1 && read.admission_epoch==1 &&
+        disposition(&read,HC_CONTEXT_EMERGENCY)==HC_COMMAND_RESULT_NO_CHANGE);
+    /* Clear simulated latch, retain generation and advance epoch. A trip
+     * after authority validation but during FIFO send cannot restamp it. */
+    emergency.latched=false; ++emergency.admission_epoch;
+    owner=&producer_token; c.operation=HC_COMMAND_OP_POWER_ON; c.admission_epoch=2;
+    trip_on_send=true;
+    assert(hc_commands_submit(&c)==HC_COMMAND_RESULT_ACCEPTED && count==1);
+    owner=&control_token;
+    assert(hc_commands_receive(&read) && read.emergency_generation==1 && read.admission_epoch==2 &&
+        disposition(&read,HC_CONTEXT_STANDBY)==HC_COMMAND_RESULT_SAFETY_BLOCKED);
+}
 int main(void)
 {
     brightness(); policy(); queue_test();
@@ -240,7 +299,8 @@ int main(void)
            last_event.data.command.operation == HC_COMMAND_OP_POWER_ON &&
            last_event.data.command.result == HC_COMMAND_RESULT_ACCEPTED);
 #endif
-    puts("PASS: Control policy, 256 raw values x 81 steps, extreme arithmetic, typed validation, TTL, FIFO, ownership and emergency generation");
+    network_queue_tests();
+    puts("PASS: Control policy, 256 raw values x 81 steps, extreme arithmetic, typed validation, TTL, FIFO, ownership and emergency generation; network epoch/races and ordinary ON recovery exclusion");
     return 0;
 }
 '''
