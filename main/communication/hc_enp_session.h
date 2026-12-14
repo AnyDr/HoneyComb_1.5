@@ -27,7 +27,7 @@ typedef struct {
 
 /* Responder-side installed session. Retain source_boot and command watermark
  * even after token expiry, until a fresh handshake proves a new peer boot.
- * The future command receipt service owns the watermark, not HELLO retries. */
+ * The command receipt service advances the watermark, not HELLO retries. */
 typedef struct {
     bool established, local_is_initiator, probe_pending;
     uint64_t source_boot, last_exchange_us, last_probe_us;

@@ -52,6 +52,7 @@ idf_component_register(
         "communication/hc_provisioning.c"
         "communication/hc_enp_catalogue.c"
         "communication/hc_enp_session.c"
+        "communication/hc_enp_receipts.c"
         "communication/hc_enp_read.c"
         "communication/hc_enp_state.c"
         "communication/hc_enp_safety.c"
