@@ -214,7 +214,7 @@ V2 targets arbitrary planar LED layouts. The physical map is authoritative for s
 
 Evaluate spatial effects across the entire layout at a common presentation time. Use the electrical address to route each pixel to the correct output. Consecutive addresses need not be physical neighbours. Changing branch assignments or reversing wiring while updating the map must preserve the scene at each physical position. Check this by comparing colours by physical position at identical effect settings, time and random seed across equivalent mappings.
 
-Map encoding, units and precision, provisioning, effect-specific scaling and resource limits remain open. The 60 FPS target applies to the reference installation (§12). Validate other layouts against controller and power limits.
+Map file format, provisioning, effect behaviour across layout sizes and resource limits remain open. The 60 FPS target applies to the reference installation (§12). Validate other layouts against controller and power limits.
 
 ### 13.2 Physical Map and Topology Map — owner approved
 
@@ -222,6 +222,14 @@ Map encoding, units and precision, provisioning, effect-specific scaling and res
 - **Topology Map (optional).** Define segments, LED membership, connections between segments and effect propagation directions. Reference LEDs in the Physical Map. Only effects requiring these relationships become unavailable when the relevant topology is missing or incomplete.
 
 V1.5 Hex Pulse groups 74 segments of 12 LEDs and infers joins from endpoint proximity. In V2, nearby paths may be independent. Use explicit connections for such effects. Verify that an effect cannot cross between unconnected paths even when their endpoints are close, and that omitting topology leaves coordinate-based effects available.
+
+### 13.3 Coordinate storage and rendering — owner approved
+
+Store each LED centre as two `uint16_t` coordinates. Use one positive scale in millimetres per coordinate unit for both axes and every branch of the Physical Map. Retain 0.1 mm per unit for the reference HoneyComb. Choose the scale for other layouts to fit both axes in 0–65535 without clipping. XY alone costs 4 bytes per LED (3,552 bytes for 888 LEDs). This excludes addressing, topology, map metadata and effect state. Flash and RAM placement remain open.
+
+Render directly in map units. Precompute conversions of physical effect parameters when loading a map, initializing an effect or changing its settings. Keep coordinate rescaling out of the per-LED frame loop. Preserve fractional motion where rounding would otherwise stall a slow effect.
+
+Check intermediate arithmetic for each effect over its supported range. For example, the maximum squared XY distance is 8,589,672,450. Widen before multiplication and addition where needed or prove tighter bounds. Verify equivalent physical behaviour across scales within quantization limits. Use existing diagnostics to measure render time and frame drops against the 60 FPS reference target on the selected MCU. Performance remains unverified.
 
 ## Safety boundary
 
