@@ -214,9 +214,14 @@ V2 targets arbitrary planar LED layouts. The physical map is authoritative for s
 
 Evaluate spatial effects across the entire layout at a common presentation time. Use the electrical address to route each pixel to the correct output. Consecutive addresses need not be physical neighbours. Changing branch assignments or reversing wiring while updating the map must preserve the scene at each physical position. Check this by comparing colours by physical position at identical effect settings, time and random seed across equivalent mappings.
 
-The base map must support coordinate-based effects without requiring cells or segments. Some effects also depend on connectivity. For example, V1.5 Hex Pulse groups 74 segments of 12 LEDs and infers joins from endpoint proximity. Nearby points on independent paths need not be connected. Keep topology-dependent effects explicitly unavailable when their required relationships cannot be established. How to supply those relationships remains open.
-
 Map encoding, units and precision, provisioning, effect-specific scaling and resource limits remain open. The 60 FPS target applies to the reference installation (§12). Validate other layouts against controller and power limits.
+
+### 13.2 Physical Map and Topology Map — owner approved
+
+- **Physical Map (required).** Record Channel ID, LED Index within the channel, X and Y for every LED. Coordinate-based effects use this map alone. They require no segment or cell definitions.
+- **Topology Map (optional).** Define segments, LED membership, connections between segments and effect propagation directions. Reference LEDs in the Physical Map. Only effects requiring these relationships become unavailable when the relevant topology is missing or incomplete.
+
+V1.5 Hex Pulse groups 74 segments of 12 LEDs and infers joins from endpoint proximity. In V2, nearby paths may be independent. Use explicit connections for such effects. Verify that an effect cannot cross between unconnected paths even when their endpoints are close, and that omitting topology leaves coordinate-based effects available.
 
 ## Safety boundary
 
