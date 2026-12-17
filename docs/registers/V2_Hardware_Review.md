@@ -25,7 +25,7 @@ Owner's objective: final reusable control, power and firmware platform for Honey
 | Area | Functional direction | Status |
 |---|---|---|
 | MCU and PCB | Evaluate a faster, compact MCU with more Flash/RAM and optional PSRAM, SDK die temperature, audio interfaces and parallel LED outputs; preserve ESP-NOW/ENP compatibility. Select MCU after requirements and resource budget. Compact serviceable universal PCB. | REVIEW |
-| Voice and audio | Remove VC-02 and piezo buzzer; integrated offline wake word and command recognition; one speaker, owner-selected existing PAM8302A analog mono Class D amplifier module on the 5 V rail, audio files in device memory. Multiple files per event, sequential or randomized selection; avoid a fixed repeated response. Evaluate shuffle without replacement, volume, bounded playback, emergency priority and self-trigger prevention. Preserve separate recognition/admission/execution semantics and existing wake overlay/standby policy. Existing compact wired speaker shown by owner is the provisional speaker candidate; exact model/specifications unverified. MCU analog audio source/interface remains open. | AMPLIFIER SELECTED; SPEAKER PROVISIONAL; OTHER DESIGN OPEN |
+| Voice and audio | Remove VC-02 and piezo buzzer; integrated offline wake word and command recognition; one speaker, owner-selected existing PAM8302A analog mono Class D amplifier module on the 5 V rail, audio files in device memory. One of 3–5 recordings per voice request and outcome, in a dedicated data partition independent of firmware OTA (§§11.4–11.5). For other events, evaluate sequential or randomized selection and avoid a fixed repeated response. Evaluate shuffle without replacement, volume, bounded playback, emergency priority and self-trigger prevention. Preserve separate recognition/admission/execution semantics and existing wake overlay/standby policy. Existing compact wired speaker shown by owner is the provisional speaker candidate; exact model/specifications unverified. MCU analog audio source/interface remains open. | AMPLIFIER SELECTED; SPEAKER PROVISIONAL; OTHER DESIGN OPEN |
 | LED supply | Owner-approved single high-side N-channel switch (IRLB3036PBF + LTC7001), continuous common GND; retain existing DATA/OE sequencing. No additional isolator, PhotoMOS, second power MOSFET or separate DC/DC in the baseline. Verify DATA/BI off-state levels, leakage and power sequencing in Stage II/III. | CONCEPT CLOSED; QUALIFICATION OPEN |
 | Logic rails | Owner-approved topology: 12 V main input feeds LED power path and one 12-to-5 V DC/DC; 5 V supplies MCU board, audio amplifier, level shifters and gate driver if compatible. MCU-board 3.3 V regulator supplies MCU, ACS725 (14 mA max), two GX18B20S, EC11 bias and compatible microphone. Remove separate 3.3 V DC/DC subject to regulator load, peak current, noise, ADC accuracy, thermal and startup qualification; revisit only if a demonstrated incompatibility requires owner review. Common uninterrupted GND; no dedicated voltage/PG telemetry. Verify USB/service backfeed, reset-safe LED outputs and audio/RF coexistence. DC/DC/regulator models, remaining loads and standby consumption TBD. | CONCEPT CLOSED; DESIGN OPEN |
 | Energy measurement | One total DC current channel only; improve sensitivity, compact PCB integration and validity; retain nominal voltage for estimated DC power/energy, PSU loss model and external statistics. Owner-selected ACS725LLCTR-30AU-S (0–30 A, 88 mV/A, 3.3 V, 10 mA typical / 14 mA maximum). High-side total input sensing immediately after the positive terminal and before all consumers. No additional FAULT branch. Qualify low-current offset/noise, ADC compatibility, thermal performance, primary copper, permissible current and independent protection. See [ACS725 datasheet](https://www.allegromicro.com/~/media/Files/Datasheets/ACS725-Datasheet.pdf) and [ACS37030/32 datasheet](https://www.allegromicro.com/-/media/files/datasheets/acs37030-32-datasheet.pdf). | CONCEPT APPROVED; QUALIFICATION OPEN |
@@ -138,6 +138,58 @@ Command vocabulary, model versions, MCU resources and recognition performance re
 ### 11.3 Voice session management — owner approved
 
 One wake word opens a session for multiple consecutive voice commands. Start a configurable inactivity timer when the session opens and restart it after each voice command. The initial timeout is 5 seconds. On expiry, end the session and resume waiting for the wake word. Each command follows the existing Control and Safety checks independently.
+
+### 11.4 English command and reply baseline
+
+Preserve the spoken triggers from the owner's `HoneyComb_VC02_Massive_Import_V1.txt` (5 December 2026, both copies identical). These 30 entries document the import, without proving which firmware was flashed. The last column preserves original dialogue for reuse where the outcome matches. It does not define a universal success response. The separate wake phrase follows §11.2. In particular, `wake up` means POWER_ON within a session.
+
+| Operation or effect | Spoken trigger | Original VC-02 reply |
+|---|---|---|
+| PowerOn | wake up | You summoned me. Again. |
+| PowerOff | sleep | Finally, some fucking peace. |
+| AnimationNext | next animation | Bored already? How predictable. |
+| AnimationPrevious | previous animation | Evolution in reverse. |
+| BrightnessUp | more brightness | Compensating for your dark thoughts. |
+| BrightnessDoubleUp | brightness double up | Subtlety was never your strength. |
+| BrightnessMax | brightness max | Fuck the electricity bill. |
+| BrightnessDown | less brightness | Hiding the evidence, are we? |
+| BrightnessDoubleDown | brightness double down | Preparing the interrogation room. |
+| BrightnessMin | brightness min | Ah, the darkness within. |
+| ParameterUp | parameter plus | More of whatever this is. |
+| ParameterDoubleUp | parameter double up | Engineering by brute force. |
+| ParameterMax | parameter max | Restraint is for cowards. |
+| ParameterDown | parameter minus | A rare moment of restraint. |
+| ParameterDoubleDown | parameter double down | Half measures are apparently insufficient. |
+| ParameterMin | parameter min | Lowering your expectations. Again. |
+| White Light | animation light | How terribly conventional. |
+| Rainbow Wave | animation rainbow | Weaponised happiness. |
+| Night Sky | animation stars | Dead stars. Living electricity bills. |
+| Flame | animation flame | Arson without the paperwork. |
+| Red Alert | animation alert | Panic with excellent lighting. |
+| Three Bodies | animation orbit | Gravity. What could possibly go wrong? |
+| Waterfall | animation waterfall | All the water, none of the drowning. |
+| Lava Lamp | animation lava | Volcanic activity. Landlord not informed. |
+| Chaos | animation chaos | Finally, a reflection of your life. |
+| Aurora | animation aurora | Norway. Without the bloody airfare. |
+| Ripple | animation ripple | Disturbing the peace. Elegantly. |
+| Eclipse | animation eclipse | Cancelling the sun. You're welcome. |
+| Hex Pulse | animation hexagon | Behold. Geometry with attitude. |
+| Meteor | animation meteor | Extinction event. Now in RGB. |
+
+Cross-check against [V1.5 input](../en/07_Input_and_Audio_Feedback.md) and the [animation catalogue](Animation_Catalogue.csv). The import covers 16 general commands and 14 effects. Preserve the existing effect identities even where names differ. Eclipse requires an explicitly enabled profile. Keep its trigger reserved and report unavailability when disabled. Matrix has a V1.5 input ID (0x5E) but no phrase in this import. Matrix, Fire Simulation, Snow Fall, Confetti, Hexagonal Waves and Glitter Rainbow need separate English wording if retained in V2. Do not assign new phrases by inference.
+
+### 11.5 Spoken replies and independent storage
+
+Every user voice request in a session gets one spoken reply selected from 3–5 distinct recordings appropriate to the request and outcome. Include refusals, unavailable actions and unrecognized requests. Equivalent outcomes may share recordings where the meaning remains accurate. Recognition or admission alone cannot justify an execution claim. A busy player must not silently discard a reply. Preserve §11.3, prevent self-triggering and keep Safety independent of playback. This review covers voice interaction. Spoken feedback for other input channels remains open.
+
+Store recordings in a dedicated data partition outside both firmware OTA slots and OTA metadata. Normal firmware OTA must leave recordings intact. Support replacement of the audio set independently of the application. Check the command-to-file mapping, file readability and variant counts before release. Verify that firmware OTA preserves the audio set and that an audio update leaves both application slots unchanged. Codec, filesystem, update transport, playback scheduling and partition size remain open.
+
+#### JinnyLamp comparison at [ad53ed8](https://github.com/AnyDr/JinnyLamp/tree/ad53ed8aaf8ea93b30f78ad7e75988de90c6fc67)
+
+- The active `spiffs_storage/v` tree contains 53 WAV files totaling 1,543,030 bytes (11,358–55,390 each). All 53 headers indicate mono 16 kHz IMA ADPCM. Their declared 3,017,668 samples represent 188.6 seconds or 6,035,336 bytes of raw PCM16, about 3.91 times the stored size. Exclude the separate BAD backup. Header checks do not establish sound quality.
+- `main/voice_events.c` randomly selects unused variants per event using a RAM mask, then starts another cycle. Some events have only one file. Selection precedes playback. `main/audio_player.c` uses a nonblocking semaphore and a playback task. `main/voice_fsm.c` ends the session on a result, can skip busy replies and posts CMD_OK before any command execution. Reusing that flow would violate §§11.3–11.5. Shuffle without replacement remains a candidate.
+- `partitions/partitions_voice.csv` defines 2,432 KiB SPIFFS storage at 0x5A0000. Files alone use 62% before filesystem overhead. `main/ota_portal.c` writes application firmware. The separate SPIFFS image workflow in `docs/Storage_instructions.md` lists obsolete geometry (0x560000 overlaps the model partition in this CSV). Do not use that flash command.
+- At Jinny's mean file size, 30 independent sets of 3–5 clips need about 2.50–4.16 MiB before filesystem overhead, additional events or sharing. For 35 commands (16 general and 19 selectable effects), the same estimate is 2.92–4.86 MiB. Size the actual partition from the final encoded set and filesystem image. These are planning estimates only.
 
 ## Parallel DATA and presentation timing qualification
 
