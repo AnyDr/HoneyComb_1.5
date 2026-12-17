@@ -214,7 +214,7 @@ V2 targets arbitrary planar LED layouts. The physical map is authoritative for s
 
 Evaluate spatial effects across the entire layout at a common presentation time. Use the electrical address to route each pixel to the correct output. Consecutive addresses need not be physical neighbours. Changing branch assignments or reversing wiring while updating the map must preserve the scene at each physical position. Check this by comparing colours by physical position at identical effect settings, time and random seed across equivalent mappings.
 
-Map file format, provisioning, effect behaviour across layout sizes and resource limits remain open. The 60 FPS target applies to the reference installation (§12). Validate other layouts against controller and power limits.
+Map file format, provisioning, individual effect parameter choices and resource limits remain open. The 60 FPS target applies to the reference installation (§12). Validate other layouts against controller and power limits.
 
 ### 13.2 Physical Map and Topology Map — owner approved
 
@@ -230,6 +230,12 @@ Store each LED centre as two `uint16_t` coordinates. Use one positive scale in m
 Render directly in map units. Precompute conversions of physical effect parameters when loading a map, initializing an effect or changing its settings. Keep coordinate rescaling out of the per-LED frame loop. Preserve fractional motion where rounding would otherwise stall a slow effect.
 
 Check intermediate arithmetic for each effect over its supported range. For example, the maximum squared XY distance is 8,589,672,450. Widen before multiplication and addition where needed or prove tighter bounds. Verify equivalent physical behaviour across scales within quantization limits. Use existing diagnostics to measure render time and frame drops against the 60 FPS reference target on the selected MCU. Performance remains unverified.
+
+### 13.4 Hybrid Scale — owner approved
+
+Each effect defines which spatial parameters use physical units (e.g. mm or mm/s) and which use a fraction of a specified dimension of the whole installation (e.g. width or height). An effect may combine both. For example, Snow Fall could keep a fixed physical flake radius while scaling fall speed with layout height to preserve traversal time. This example leaves the individual effect settings open.
+
+Resolve these parameters in map units as described in §13.3. Changing only the coordinate scale must preserve the physical scene within quantization limits. When testing different installation sizes, check that absolute parameters retain their physical values and relative parameters retain their specified proportions across all DATA branches.
 
 ## Safety boundary
 
