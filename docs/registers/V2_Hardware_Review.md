@@ -239,9 +239,20 @@ Resolve these parameters in map units as described in §13.3. Changing only the 
 
 ### 13.5 Installation orientation — owner approved
 
-Support installation rotation from 0° through 359°, including 30° and 60°. Apply the configured rotation to the entire Physical Map once at load time, starting from the original coordinates. Preserve electrical addresses and topology connections. Use the resulting positions and bounds for spatial effects and Hybrid Scale. Apply no installation rotation in the per-frame render loop.
+Support installation rotation from 0° through 359°, including 30° and 60°. Apply the configured rotation to the entire Physical Map once at load time, after any configured reflections (§13.6). Preserve electrical addresses and topology connections. Use the resulting positions and bounds for spatial effects and Hybrid Scale. Apply no installation rotation in the per-frame render loop.
 
 Check the rotated coordinate span against the shared scale and `uint16_t` limits before accepting the map. Prevent clipping and wraparound. Verify that reloading the same map produces identical positions and that Snow Fall moves physically downward and Flame upward across branches at representative mounting angles.
+
+### 13.6 Map reflection — owner approved
+
+At map load, start from the original coordinates and apply the two independent options below before installation rotation. Use the original bounds of the entire Physical Map across all DATA branches.
+
+- `Mirror X` reverses left and right using `x' = xmin + (xmax - x)`.
+- `Mirror Y` reverses top and bottom using `y' = ymin + (ymax - y)`.
+
+Preserve each LED's branch, index and topology connections. Reuse the same map for a mirrored installation only when the electrical addresses still correspond to the mirrored physical positions. No per-frame reflection is required.
+
+Verify all four flag combinations on an asymmetric multi-branch map. With both options enabled, the result must match a 180° rotation about the original bounding box centre. Check reflection order with a single enabled option followed by a 90° rotation.
 
 ## Safety boundary
 
