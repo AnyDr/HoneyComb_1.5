@@ -237,6 +237,12 @@ Each effect defines which spatial parameters use physical units (e.g. mm or mm/s
 
 Resolve these parameters in map units as described in §13.3. Changing only the coordinate scale must preserve the physical scene within quantization limits. When testing different installation sizes, check that absolute parameters retain their physical values and relative parameters retain their specified proportions across all DATA branches.
 
+### 13.5 Installation orientation — owner approved
+
+Support installation rotation from 0° through 359°, including 30° and 60°. Apply the configured rotation to the entire Physical Map once at load time, starting from the original coordinates. Preserve electrical addresses and topology connections. Use the resulting positions and bounds for spatial effects and Hybrid Scale. Apply no installation rotation in the per-frame render loop.
+
+Check the rotated coordinate span against the shared scale and `uint16_t` limits before accepting the map. Prevent clipping and wraparound. Verify that reloading the same map produces identical positions and that Snow Fall moves physically downward and Flame upward across branches at representative mounting angles.
+
 ## Safety boundary
 
 Deferring a redesign does not defer a present safety defect. Existing backfeed, reset-state, current measurement and electrical safety concerns remain subject to V1.5 risk assessment and safe qualification. No full-load operation is authorized by this register; firmware or high-side switching alone does not establish protection against signal-path backfeed. V1.5 hardware changes require separate agreement.
