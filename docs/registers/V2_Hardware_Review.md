@@ -254,6 +254,12 @@ Preserve each LED's branch, index and topology connections. Reuse the same map f
 
 Verify all four flag combinations on an asymmetric multi-branch map. With both options enabled, the result must match a 180° rotation about the original bounding box centre. Check reflection order with a single enabled option followed by a 90° rotation.
 
+## Deferred review after HoneyComb V2.0 — universal LED controller
+
+After completing the current HoneyComb V2.0 cycle, assess whether its hardware and firmware can form an all-in-one controller for different LED installations. The installer would connect the LED strips and an external power supply, then configure the LED count, physical geometry, branch mapping and other strip parameters. All other HoneyComb functions would remain unchanged.
+
+Evaluate whether maximum connected load and/or maximum LED count can be the only output limits. This is a feasibility question for the later review. It adds no requirements or implementation work to the current V2.0 cycle.
+
 ## Safety boundary
 
 Deferring a redesign does not defer a present safety defect. Existing backfeed, reset-state, current measurement and electrical safety concerns remain subject to V1.5 risk assessment and safe qualification. No full-load operation is authorized by this register; firmware or high-side switching alone does not establish protection against signal-path backfeed. V1.5 hardware changes require separate agreement.
